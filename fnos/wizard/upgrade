@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "升级 ImageFind",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "升级会保留数据库、AI 索引、模型、访问配置和管理员密码。密码请在 ImageFind 个人中心内修改。"
+      }
+    ]
+  }
+]

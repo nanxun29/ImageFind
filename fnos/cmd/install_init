@@ -1,0 +1,5 @@
+#!/bin/bash
+
+# Pre-install runs before fnOS has guaranteed that TRIM_PKGVAR exists and is
+# writable by the package account. Runtime startup creates its own data tree.
+exit 0

@@ -1,0 +1,42 @@
+{
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "document": {
+    "width": 1440,
+    "height": 1464
+  },
+  "topbar": {
+    "x": 0,
+    "y": 0,
+    "width": 1440,
+    "height": 64
+  },
+  "sidebar": {
+    "x": 0,
+    "y": 64,
+    "width": 224,
+    "height": 836
+  },
+  "content": {
+    "x": 224,
+    "y": 0,
+    "width": 1216,
+    "height": 1464
+  },
+  "page": {
+    "x": 224,
+    "y": 64,
+    "width": 1216,
+    "height": 1400
+  },
+  "videoGrid": {
+    "x": 256,
+    "y": 259,
+    "width": 1152,
+    "height": 220
+  },
+  "tagGroups": null,
+  "mobileMore": null
+}

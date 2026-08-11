@@ -1,0 +1,42 @@
+[
+  {
+    "name": "mobile-390",
+    "width": 390,
+    "height": 844,
+    "geometry": {
+      "viewportWidth": 390,
+      "documentWidth": 390,
+      "stage": {
+        "x": 0,
+        "width": 390,
+        "height": 219.375,
+        "right": 390
+      },
+      "ratio": 1.7777777777777777,
+      "backVisible": true,
+      "fullscreenVisible": true,
+      "controlsBelow44": 0
+    },
+    "errors": []
+  },
+  {
+    "name": "desktop-1440",
+    "width": 1440,
+    "height": 900,
+    "geometry": {
+      "viewportWidth": 1440,
+      "documentWidth": 1440,
+      "stage": {
+        "x": 0,
+        "width": 1440,
+        "height": 810,
+        "right": 1440
+      },
+      "ratio": 1.7777777777777777,
+      "backVisible": true,
+      "fullscreenVisible": true,
+      "controlsBelow44": 3
+    },
+    "errors": []
+  }
+]

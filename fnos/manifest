@@ -1,0 +1,14 @@
+appname=imagefind
+version=0.5.45
+display_name=ImageFind
+desc=支持本地、AList 加密与直连的私有 AI 媒体库
+platform=x86
+source=thirdparty
+maintainer=ImageFind Contributors
+os_min_version=1.2.0
+desktop_uidir=ui
+desktop_applaunchname=imagefind.Application
+checkport=false
+ctl_stop=true
+disable_authorization_path=false
+install_dep_apps=python312,nxsir.postgresql

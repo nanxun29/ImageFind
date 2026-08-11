@@ -1,0 +1,17 @@
+{
+  ".url": {
+    "imagefind.Application": {
+      "title": "ImageFind",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "",
+      "url": "/app/imagefind/",
+      "gatewayPrefix": "/app/imagefind",
+      "gatewaySocket": "imagefind.sock",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}

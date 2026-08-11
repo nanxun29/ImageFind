@@ -1,0 +1,37 @@
+{
+  "viewport": {
+    "width": 320,
+    "height": 780
+  },
+  "document": {
+    "width": 320,
+    "height": 780
+  },
+  "topbar": {
+    "x": 0,
+    "y": 0,
+    "width": 0,
+    "height": 0
+  },
+  "sidebar": {
+    "x": 0,
+    "y": 0,
+    "width": 0,
+    "height": 0
+  },
+  "content": {
+    "x": 0,
+    "y": 0,
+    "width": 320,
+    "height": 780
+  },
+  "page": {
+    "x": 0,
+    "y": 0,
+    "width": 320,
+    "height": 2967
+  },
+  "videoGrid": null,
+  "tagGroups": null,
+  "mobileMore": null
+}

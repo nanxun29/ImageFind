@@ -1,0 +1,18 @@
+[
+  {
+    "stepTitle": "卸载 ImageFind",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "默认保留数据库、索引和模型，方便以后重新安装。无论如何选择，都不会删除共享目录或其他资料库中的源视频。"
+      },
+      {
+        "type": "switch",
+        "field": "wizard_clear_data",
+        "label": "清除应用内部数据",
+        "initValue": "false",
+        "helpText": "清除数据库、索引、缩略图、缓存、已下载模型、凭据和日志。"
+      }
+    ]
+  }
+]
