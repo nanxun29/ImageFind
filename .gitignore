@@ -1,8 +1,10 @@
 .venv/
+.downloads/
 .data/
 data/
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 ui-prototype/node_modules/
 ui-prototype/dist/
 .npm-cache/
