@@ -151,7 +151,7 @@ class Scanner:
             with self.db.read() as conn:
                 upload_row = conn.execute(
                     "SELECT title,collection_id,collection_parent_id,tag_ids_json,content_sha256,deduplicated,"
-                    "storage_backend,external_target_path,external_size_bytes,size_bytes "
+                    "storage_backend,external_staged_path,external_target_path,external_size_bytes,size_bytes "
                     "FROM uploads WHERE id=?",
                     (upload_id,),
                 ).fetchone()
@@ -307,6 +307,27 @@ class Scanner:
                     )
                     conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
             self.jobs.update(job_id, 1, "文件已加入媒体库，视频资料解析已排队")
+            if upload_id and upload_row:
+                upload_data = dict(upload_row)
+                try:
+                    if upload_data.get("storage_backend") == "openlist_native" and self.openlist_native:
+                        self.openlist_native.cleanup(
+                            source_id, upload_id, upload_data.get("external_staged_path")
+                        )
+                    with self.db.transaction() as conn:
+                        row = conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload_id,)).fetchone()
+                        if row:
+                            from pathlib import Path
+
+                            Path(row["temp_path"]).unlink(missing_ok=True)
+                        conn.execute(
+                            "UPDATE uploads SET recovery_state='released',recovery_mode=NULL,updated_at=? WHERE id=?",
+                            (utcnow(), upload_id),
+                        )
+                except OSError:
+                    # Cataloging is already committed. Keep the recovery state
+                    # visible so an administrator can explicitly discard it.
+                    pass
         except Exception as exc:
             if upload_id:
                 with self.db.transaction() as conn:

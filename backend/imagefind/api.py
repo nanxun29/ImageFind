@@ -297,6 +297,11 @@ class UploadUpdateBody(BaseModel):
     tag_ids: list[str] | None = Field(default=None, max_length=500)
 
 
+class UploadBulkActionBody(BaseModel):
+    upload_ids: list[str] = Field(min_length=1, max_length=200)
+    action: Literal["cancel", "retry"]
+
+
 class DownloadCreateBody(BaseModel):
     url: str = Field(min_length=1, max_length=8192)
     source_id: str
@@ -1896,6 +1901,34 @@ async def events(
 async def search(
     body: SearchBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
 ):
+    rebuild = app.db.setting("audio_rebuild", {})
+    if isinstance(rebuild, dict) and rebuild.get("status") in {"running", "failed"}:
+        if rebuild.get("status") == "running":
+            with app.db.read() as conn:
+                remaining = int(conn.execute(
+                    "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision<?",
+                    (SPEECH_INDEX_REVISION,),
+                ).fetchone()[0])
+                active = int(conn.execute(
+                    "SELECT count(*) FROM jobs WHERE kind='transcribe_audio' AND status IN ('queued','running')"
+                ).fetchone()[0])
+                failed = int(conn.execute(
+                    "SELECT count(*) FROM jobs WHERE kind='transcribe_audio' AND status='failed' AND finished_at>=?",
+                    (rebuild.get("started_at") or "",),
+                ).fetchone()[0])
+            if active == 0:
+                status = "completed" if remaining == 0 else "failed"
+                rebuild = {**rebuild, "status": status, "remaining": remaining, "failed_jobs": failed, "finished_at": utcnow()}
+                app.db.set_setting("audio_rebuild", rebuild)
+        if rebuild.get("status") == "completed":
+            rebuild = {}
+        else:
+            requested = set(body.recognition_types or [])
+            if "audio" in requested:
+                message = "音频索引全库重建存在失败任务，修复前音频搜索保持暂停" if rebuild.get("status") == "failed" else "音频索引正在全库重建，音频搜索暂时不可用"
+                raise HTTPException(409, message)
+            if body.recognition_types is None:
+                body.recognition_types = ["visual", "ocr", "person", "subtitle", "metadata"]
     image_path = None
     if body.image_id:
         if not app.embeddings.status()["visual_ready"]:
@@ -2089,6 +2122,61 @@ def reconcile_speech_quality(
     result = app.reconcile_audio_quality()
     queued = app.reconcile_ai()
     return {**result, "queued": len(queued)}
+
+
+@router.post("/v1/speech/rebuild", status_code=202)
+def rebuild_all_speech(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    if not app.models.runnable_component_versions().get("audio"):
+        raise HTTPException(409, "Small 音频模型尚未安装")
+    if app.settings.audio_model_variant != "small":
+        try:
+            app.models.set_audio_variant("small")
+        except (ValueError, ModelUnavailable, SpeechStageError) as exc:
+            raise HTTPException(409, str(exc)) from exc
+    cancelled = app.jobs.cancel_by_kind("transcribe_audio")
+    with app.db.transaction() as conn:
+        total = int(conn.execute("SELECT count(*) FROM videos WHERE available=1").fetchone()[0])
+        conn.execute("UPDATE videos SET audio_model_version=NULL,audio_index_revision=0 WHERE available=1")
+    state = {
+        "status": "running",
+        "model_variant": "small",
+        "index_revision": SPEECH_INDEX_REVISION,
+        "total": total,
+        "started_at": utcnow(),
+    }
+    app.db.set_setting("audio_rebuild", state)
+    queued = app.reconcile_ai()
+    return {**state, "cancelled": len(cancelled), "queued": len(queued)}
+
+
+@router.get("/v1/speech/rebuild")
+def speech_rebuild_status(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    state = app.db.setting("audio_rebuild", {"status": "idle"})
+    if not isinstance(state, dict) or state.get("status") != "running":
+        return state
+    with app.db.read() as conn:
+        completed = int(conn.execute(
+            "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision>=?",
+            (SPEECH_INDEX_REVISION,),
+        ).fetchone()[0])
+        remaining = int(conn.execute(
+            "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision<?",
+            (SPEECH_INDEX_REVISION,),
+        ).fetchone()[0])
+        active = int(conn.execute(
+            "SELECT count(*) FROM jobs WHERE kind='transcribe_audio' AND status IN ('queued','running')"
+        ).fetchone()[0])
+    state = {**state, "completed": completed, "remaining": remaining, "active_jobs": active}
+    if remaining == 0 and active == 0:
+        state = {**state, "status": "completed", "finished_at": utcnow()}
+        app.db.set_setting("audio_rebuild", state)
+    return state
 
 
 @router.get("/v1/videos/{video_id}/transcript")
@@ -2556,10 +2644,19 @@ async def list_uploads(
     limit: int = 100,
     page: int | None = None,
     page_size: int = 10,
+    status: str = "all",
+    source_id: str | None = None,
+    query: str = "",
 ):
     if page is not None:
         return await _background_api_with_fallback(
-            app.uploads.paginate, app.uploads.cached_paginate, page, page_size
+            app.uploads.paginate,
+            app.uploads.cached_paginate,
+            page,
+            page_size,
+            status,
+            source_id,
+            query,
         )
     return await _background_api_with_fallback(
         app.uploads.list, app.uploads.cached_list, limit
@@ -2658,6 +2755,39 @@ def cancel_upload(
         raise HTTPException(404, "上传任务不存在") from exc
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+@router.delete("/v1/uploads/{upload_id}/recovery", status_code=204)
+def discard_upload_recovery(
+    upload_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    try:
+        app.uploads.discard(upload_id)
+    except KeyError as exc:
+        raise HTTPException(404, "上传任务不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/v1/uploads/bulk-actions")
+def bulk_upload_actions(
+    body: UploadBulkActionBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    results = []
+    for upload_id in dict.fromkeys(body.upload_ids):
+        try:
+            if body.action == "cancel":
+                app.uploads.cancel(upload_id)
+            else:
+                app.uploads.retry(upload_id)
+            results.append({"id": upload_id, "ok": True})
+        except (KeyError, ValueError) as exc:
+            results.append({"id": upload_id, "ok": False, "error": str(exc) or "上传任务不存在"})
+    return {"results": results}
 
 
 @router.get("/v1/downloads/runtime")

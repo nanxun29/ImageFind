@@ -379,7 +379,6 @@ class OpenListNativeService:
         if config.encrypted:
             encrypted_root = job_root / "encrypted"
             encrypted_file = self.sources.rclone.encrypt_to_local(source, input_path, target_key, encrypted_root)
-            input_path.unlink(missing_ok=True)
             physical_relative = encrypted_file.relative_to(encrypted_root).as_posix()
             local_file = encrypted_file
             source_path = _remote_join(config.source_path, upload_id, "encrypted", physical_relative)
@@ -389,7 +388,7 @@ class OpenListNativeService:
             direct_root.mkdir(parents=True, exist_ok=True)
             local_file = direct_root / PurePosixPath(target_key).name
             if input_path.resolve() != local_file.resolve():
-                os.replace(input_path, local_file)
+                shutil.copy2(input_path, local_file)
             physical_relative = target_key
             source_path = _remote_join(config.source_path, upload_id, "direct", local_file.name)
             target_path = _remote_join(config.target_path, target_key)
@@ -648,8 +647,7 @@ class OpenListNativeService:
         shutil.rmtree(job_root, ignore_errors=True)
 
     def cancel(self, source_id: str, upload_id: str, task_id: str | None, staged_path: str | None) -> None:
-        try:
-            if task_id:
-                self.client(source_id).cancel_copy_task(task_id)
-        finally:
-            self.cleanup(source_id, upload_id, staged_path)
+        # Cancellation stops work but preserves recovery copies until an
+        # administrator explicitly discards the task and its data.
+        if task_id:
+            self.client(source_id).cancel_copy_task(task_id)

@@ -89,9 +89,21 @@ def aggregate_transcript_quality(
     if short_ratio >= 0.65 and len(texts) >= 10:
         flags.append("whole_short_segment_dominance")
         penalty += 0.35
-    if any(text in _ENDING_HALLUCINATIONS for text, _count in repeated):
+    ending_counts = tuple(
+        sorted((text, count) for text, count in counts.items() if text in _ENDING_HALLUCINATIONS)
+    )
+    weak_speech_ending = any(
+        _phrase_key(item.get("text")) in _ENDING_HALLUCINATIONS
+        and item.get("speech_ratio") is not None
+        and float(item.get("speech_ratio") or 0) < 0.20
+        for item in segments
+    )
+    if any(count >= 2 for _text, count in ending_counts) or weak_speech_ending:
         flags.append("whole_ending_hallucination")
         penalty += 0.45
+    reported = dict(repeated)
+    reported.update(dict(ending_counts))
+    repeated = tuple(sorted(reported.items(), key=lambda item: (-item[1], item[0])))[:12]
     flags.extend(f"repeated_phrase:{text}:{count}" for text, count in repeated)
     score = max(0.0, min(1.0, float(1.0 if base_score is None else base_score) - penalty))
     return AggregateTranscriptQuality(round(score, 3), tuple(dict.fromkeys(flags)), repeated, round(short_ratio, 3))

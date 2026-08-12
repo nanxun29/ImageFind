@@ -58,7 +58,7 @@ class UploadService:
         self._progress_state: dict[str, tuple[float, int]] = {}
         self._list_cache_lock = threading.Lock()
         self._list_cache: list[dict] = []
-        self._page_cache: dict[tuple[int, int], dict] = {}
+        self._page_cache: dict[tuple[int, int, str, str, str], dict] = {}
         self.storage_usage = None
 
     def _lock(self, upload_id: str) -> threading.Lock:
@@ -82,6 +82,18 @@ class UploadService:
     @staticmethod
     def _public(item: dict) -> dict:
         result = dict(item)
+        status = result["status"]
+        recovery_state = str(result.get("recovery_state") or "")
+        if status in {"failed", "cancelled"} and recovery_state in {"", "receiving"}:
+            original = Path(str(result.get("temp_path") or "")).is_file()
+            encrypted = bool(
+                result.get("external_local_path")
+                and Path(str(result["external_local_path"])).is_file()
+            )
+            catalog = bool(result.get("failure_stage") == "catalog" and result.get("target_key"))
+            recovery_state = "available" if original or encrypted else "catalog" if catalog else "missing"
+            result["recovery_state"] = recovery_state
+            result["recovery_mode"] = "original" if original else "encrypted" if encrypted else "catalog" if catalog else None
         result["deduplicated"] = bool(result.get("deduplicated", False))
         result.pop("temp_path", None)
         result.pop("target_key", None)
@@ -95,7 +107,6 @@ class UploadService:
         result.pop("external_error", None)
         external_task_id = result.pop("external_task_id", None)
         result["external_task_ref"] = external_task_id[-8:] if external_task_id else None
-        status = result["status"]
         failure_stage = result.get("failure_stage")
         phase = result.get("phase") or status
         if phase == "indexing":
@@ -160,8 +171,11 @@ class UploadService:
                 "label": "加入媒体库并排队 AI",
             },
         ]
+        recovery_state = str(result.get("recovery_state") or "")
         result["can_cancel"] = status in {"receiving", "queued", "transferring"} and failure_stage != "commit"
-        result["can_retry"] = status == "failed"
+        result["can_retry"] = status == "failed" and recovery_state in {"available", "catalog"}
+        result["can_discard"] = status in {"failed", "cancelled", "completed"}
+        result["requires_reupload"] = status == "failed" and recovery_state == "missing"
         return result
 
     def list(self, limit: int = 100) -> list[dict]:
@@ -193,23 +207,51 @@ class UploadService:
             "status_items": [dict(item) for item in value.get("status_items", [])],
         }
 
-    def paginate(self, page: int = 1, page_size: int = 10) -> dict:
+    def paginate(
+        self,
+        page: int = 1,
+        page_size: int = 10,
+        status: str = "all",
+        source_id: str | None = None,
+        query: str = "",
+    ) -> dict:
         """Return one history page plus the small live-state set used by global UI."""
 
         page = max(1, page)
         page_size = min(max(page_size, 1), 50)
+        status = status if status in {"all", "active", "failed", "completed", "cancelled"} else "all"
+        clauses: list[str] = []
+        params: list[object] = []
+        status_values = {
+            "active": ("receiving", "queued", "transferring", "indexing"),
+            "failed": ("failed",),
+            "completed": ("completed",),
+            "cancelled": ("cancelled",),
+        }.get(status)
+        if status_values:
+            clauses.append("status IN (" + ",".join("?" for _ in status_values) + ")")
+            params.extend(status_values)
+        if source_id:
+            clauses.append("source_id=?")
+            params.append(source_id)
+        query = query.strip()[:200]
+        if query:
+            clauses.append("(filename ILIKE ? OR coalesce(title,'') ILIKE ?)")
+            params.extend((f"%{query}%", f"%{query}%"))
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with self.db.read() as conn:
             counts = conn.execute(
                 "SELECT count(*) AS total,"
                 "count(*) FILTER (WHERE status IN ('receiving','queued','transferring','indexing')) AS active_count,"
-                "count(*) FILTER (WHERE status='failed') AS failed_count FROM uploads"
+                "count(*) FILTER (WHERE status='failed') AS failed_count FROM uploads" + where,
+                tuple(params),
             ).fetchone()
             total = int(counts["total"])
             pages = max(1, (total + page_size - 1) // page_size)
             page = min(page, pages)
             rows = conn.execute(
-                "SELECT * FROM uploads ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
-                (page_size, (page - 1) * page_size),
+                "SELECT * FROM uploads" + where + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                (*params, page_size, (page - 1) * page_size),
             ).fetchall()
             status_rows = conn.execute(
                 "SELECT * FROM uploads "
@@ -229,20 +271,27 @@ class UploadService:
             "pages": pages,
         }
         with self._list_cache_lock:
-            cache_key = (page, page_size)
+            cache_key = (page, page_size, status, source_id or "", query)
             self._page_cache.pop(cache_key, None)
             self._page_cache[cache_key] = self._copy_page(result)
             while len(self._page_cache) > 16:
                 self._page_cache.pop(next(iter(self._page_cache)))
         return result
 
-    def cached_paginate(self, page: int = 1, page_size: int = 10) -> dict:
+    def cached_paginate(
+        self,
+        page: int = 1,
+        page_size: int = 10,
+        status: str = "all",
+        source_id: str | None = None,
+        query: str = "",
+    ) -> dict:
         """Return the last matching page snapshot during database pressure."""
 
         page = max(1, page)
         page_size = min(max(page_size, 1), 50)
         with self._list_cache_lock:
-            cached = self._page_cache.get((page, page_size))
+            cached = self._page_cache.get((page, page_size, status, source_id or "", query.strip()[:200]))
             if cached is not None:
                 return self._copy_page(cached)
         return {
@@ -631,13 +680,47 @@ class UploadService:
                     "UPDATE uploads SET status='cancelled',phase='cancelled',message='已取消',updated_at=? WHERE id=?",
                     (utcnow(), upload_id),
                 )
-            if upload["status"] in {"receiving", "queued", "failed"}:
-                Path(upload["temp_path"]).unlink(missing_ok=True)
+            self._refresh_recovery_state(upload_id)
+
+    def _refresh_recovery_state(self, upload_id: str) -> str:
+        upload = self._get(upload_id)
+        original = Path(upload["temp_path"]).is_file()
+        encrypted = bool(
+            upload.get("external_local_path") and Path(str(upload["external_local_path"])).is_file()
+        )
+        catalog = bool(upload.get("failure_stage") == "catalog" and upload.get("target_key"))
+        state = "available" if original or encrypted else "catalog" if catalog else "missing"
+        mode = "original" if original else "encrypted" if encrypted else "catalog" if catalog else None
+        self.db.write_with_retry(
+            lambda conn: conn.execute(
+                "UPDATE uploads SET recovery_state=?,recovery_mode=?,updated_at=? WHERE id=?",
+                (state, mode, utcnow(), upload_id),
+            )
+        )
+        return state
+
+    def discard(self, upload_id: str) -> None:
+        """Explicitly delete a terminal task and all retained recovery copies."""
+        with self._lock(upload_id):
+            upload = self._get(upload_id)
+            if upload["status"] not in {"failed", "cancelled", "completed"}:
+                raise ValueError("任务仍在执行，请先取消")
+            if upload.get("storage_backend") == "openlist_native" and self.openlist_native is not None:
+                self.openlist_native.cleanup(
+                    upload["source_id"], upload_id, upload.get("external_staged_path")
+                )
+            Path(upload["temp_path"]).unlink(missing_ok=True)
+            with self.db.transaction() as conn:
+                conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
+                conn.execute("DELETE FROM uploads WHERE id=?", (upload_id,))
 
     def retry(self, upload_id: str) -> str:
         upload = self._get(upload_id)
         if upload["status"] != "failed":
             raise ValueError("该上传任务不能重试")
+        if self._refresh_recovery_state(upload_id) == "missing":
+            raise ValueError("恢复副本不存在，请重新上传源文件")
+        upload = self._get(upload_id)
         with self.db.transaction() as conn:
             if upload.get("failure_stage") == "catalog" and upload.get("target_key"):
                 job_id = self.jobs.enqueue(
@@ -1108,9 +1191,6 @@ class UploadService:
                 # OpenList move succeeded but before refresh_path was queued.
                 self._before_commit(upload_id, str(target_key))
                 self._queue_refresh(upload, upload_id, str(target_key), deduplicated=False)
-                self.openlist_native.cleanup(
-                    upload["source_id"], upload_id, upload.get("external_staged_path")
-                )
                 return
             if not staged_ready:
                 raise RuntimeError("OpenList 暂存目标不存在或长度不一致")
@@ -1123,7 +1203,6 @@ class UploadService:
                 external_size,
             )
             self._queue_refresh(upload, upload_id, str(target_key), deduplicated=False)
-            self.openlist_native.cleanup(upload["source_id"], upload_id, upload.get("external_staged_path"))
         except JobRetry:
             raise
         except (JobCancelled, TransferCancelled):
@@ -1304,6 +1383,7 @@ class UploadService:
                     )
 
             self.db.write_with_retry(fail)
+            self._refresh_recovery_state(upload_id)
             raise
         finally:
             with self._progress_guard:
@@ -1469,14 +1549,14 @@ class UploadService:
         with self.db.read() as conn:
             rows = conn.execute(
                 "SELECT id,temp_path FROM uploads WHERE expires_at<? "
-                "AND status IN ('receiving','failed','cancelled','completed')",
+                "AND status='completed' AND recovery_state='released'",
                 (now,),
             ).fetchall()
         for row in rows:
             Path(row["temp_path"]).unlink(missing_ok=True)
         with self.db.transaction() as conn:
             removed = conn.execute(
-                "DELETE FROM uploads WHERE expires_at<? AND status IN ('receiving','failed','cancelled','completed')",
+                "DELETE FROM uploads WHERE expires_at<? AND status='completed' AND recovery_state='released'",
                 (now,),
             ).rowcount
             cutoff = (datetime.now(UTC) - timedelta(days=self.settings.upload_incomplete_days)).isoformat()

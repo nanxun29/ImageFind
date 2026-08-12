@@ -1,0 +1,4674 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-08-12T10:20:43Z",
+  "database_writes": false,
+  "runs": [
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 1,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 1,
+          "start_ms": 4170,
+          "duration_ms": 930,
+          "speech_ratio": 0.4839,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "用意啊",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "用意啊",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.428,
+          "rtf": 3.686,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 2,
+          "window_seconds": 2.91,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 2,
+          "start_ms": 6660,
+          "duration_ms": 2910,
+          "speech_ratio": 0.6289,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 2910
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 2910,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.062,
+          "rtf": 1.052,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 3,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 3,
+          "start_ms": 11730,
+          "duration_ms": 930,
+          "speech_ratio": 0.6452,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "太好了",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "太好了",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.137,
+          "rtf": 3.373,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 4,
+          "window_seconds": 4.65,
+          "max_new_tokens": 31,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 4,
+          "start_ms": 15180,
+          "duration_ms": 4650,
+          "speech_ratio": 0.4129,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "他居然太少了",
+              "start_ms": 0,
+              "end_ms": 4650
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "他居然太少了",
+              "start_ms": 0,
+              "end_ms": 4650,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.781,
+          "rtf": 0.813,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 1,
+          "total": 8,
+          "fraction": 0.125,
+          "chunk_index": 1,
+          "window_count": 4,
+          "media_seconds": 20.0,
+          "inference_seconds": 13.407,
+          "rtf": 0.67,
+          "segments": [
+            {
+              "text": "用意啊",
+              "start_ms": 4170,
+              "end_ms": 5100,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "謝謝",
+              "start_ms": 6660,
+              "end_ms": 9570,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "太好了",
+              "start_ms": 11730,
+              "end_ms": 12660,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "他居然太少了",
+              "start_ms": 15180,
+              "end_ms": 19830,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_1",
+        "start_ms": 145000,
+        "end_ms": 165000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 1,
+          "window_seconds": 2.67,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 1,
+          "start_ms": 22190,
+          "duration_ms": 2670,
+          "speech_ratio": 0.3034,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "哦",
+              "start_ms": 0,
+              "end_ms": 2670
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "哦",
+              "start_ms": 0,
+              "end_ms": 2670,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.083,
+          "rtf": 1.155,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 2,
+          "window_seconds": 3.84,
+          "max_new_tokens": 28,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 2,
+          "start_ms": 26360,
+          "duration_ms": 3840,
+          "speech_ratio": 0.3828,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 3840
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 3840,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.165,
+          "rtf": 0.824,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 3,
+          "window_seconds": 3.72,
+          "max_new_tokens": 27,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 3,
+          "start_ms": 31790,
+          "duration_ms": 3720,
+          "speech_ratio": 0.3306,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "吃了",
+              "start_ms": 0,
+              "end_ms": 3720
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "吃了",
+              "start_ms": 0,
+              "end_ms": 3720,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.425,
+          "rtf": 0.921,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 4,
+          "window_seconds": 2.67,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 4,
+          "start_ms": 37310,
+          "duration_ms": 2670,
+          "speech_ratio": 0.5393,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "这好久没射",
+              "start_ms": 0,
+              "end_ms": 2670
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "这好久没射",
+              "start_ms": 0,
+              "end_ms": 2670,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.428,
+          "rtf": 1.284,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 2,
+          "total": 8,
+          "fraction": 0.25,
+          "chunk_index": 2,
+          "window_count": 4,
+          "media_seconds": 20.0,
+          "inference_seconds": 13.1,
+          "rtf": 0.655,
+          "segments": [
+            {
+              "text": "哦",
+              "start_ms": 22190,
+              "end_ms": 24860,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "好",
+              "start_ms": 26360,
+              "end_ms": 30200,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "吃了",
+              "start_ms": 31790,
+              "end_ms": 35510,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "这好久没射",
+              "start_ms": 37310,
+              "end_ms": 39980,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_2",
+        "start_ms": 348000,
+        "end_ms": 368000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 1,
+          "window_seconds": 0.81,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 1,
+          "start_ms": 44680,
+          "duration_ms": 810,
+          "speech_ratio": 0.4074,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "是吧",
+              "start_ms": 0,
+              "end_ms": 810
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "是吧",
+              "start_ms": 0,
+              "end_ms": 810,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.15,
+          "rtf": 3.888,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 2,
+          "window_seconds": 0.81,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 2,
+          "start_ms": 46810,
+          "duration_ms": 810,
+          "speech_ratio": 0.4074,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 810
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 810,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 2.976,
+          "rtf": 3.674,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 3,
+          "window_seconds": 0.72,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 3,
+          "start_ms": 53980,
+          "duration_ms": 720,
+          "speech_ratio": 0.3333,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 720
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 720,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 2.947,
+          "rtf": 4.093,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 4,
+          "window_seconds": 3.99,
+          "max_new_tokens": 28,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 4,
+          "start_ms": 55840,
+          "duration_ms": 3990,
+          "speech_ratio": 0.4586,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "来, I call",
+              "start_ms": 0,
+              "end_ms": 3990
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "来, I call",
+              "start_ms": 0,
+              "end_ms": 3990,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.555,
+          "rtf": 0.891,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 3,
+          "total": 8,
+          "fraction": 0.375,
+          "chunk_index": 3,
+          "window_count": 4,
+          "media_seconds": 20.0,
+          "inference_seconds": 12.626,
+          "rtf": 0.631,
+          "segments": [
+            {
+              "text": "是吧",
+              "start_ms": 44680,
+              "end_ms": 45490,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "謝謝",
+              "start_ms": 46810,
+              "end_ms": 47620,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "啊",
+              "start_ms": 53980,
+              "end_ms": 54700,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "来, I call",
+              "start_ms": 55840,
+              "end_ms": 59830,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_1",
+        "start_ms": 0,
+        "end_ms": 20000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 1,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 1,
+          "start_ms": 64080,
+          "duration_ms": 930,
+          "speech_ratio": 0.6452,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝觀看",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝觀看",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.214,
+          "rtf": 3.456,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 2,
+          "window_seconds": 0.81,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 2,
+          "start_ms": 67290,
+          "duration_ms": 810,
+          "speech_ratio": 0.4815,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝觀看",
+              "start_ms": 0,
+              "end_ms": 810
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝觀看",
+              "start_ms": 0,
+              "end_ms": 810,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.107,
+          "rtf": 3.836,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 3,
+          "window_seconds": 4.26,
+          "max_new_tokens": 30,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 3,
+          "start_ms": 75720,
+          "duration_ms": 4260,
+          "speech_ratio": 0.7183,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我只想要你和我一起去",
+              "start_ms": 0,
+              "end_ms": 4260
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我只想要你和我一起去",
+              "start_ms": 0,
+              "end_ms": 4260,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.96,
+          "rtf": 0.929,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 4,
+          "total": 8,
+          "fraction": 0.5,
+          "chunk_index": 4,
+          "window_count": 3,
+          "media_seconds": 20.0,
+          "inference_seconds": 10.28,
+          "rtf": 0.514,
+          "segments": [
+            {
+              "text": "謝謝觀看",
+              "start_ms": 64080,
+              "end_ms": 65010,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "謝謝觀看",
+              "start_ms": 67290,
+              "end_ms": 68100,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "我只想要你和我一起去",
+              "start_ms": 75720,
+              "end_ms": 79980,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_2",
+        "start_ms": 85000,
+        "end_ms": 105000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 1,
+          "window_seconds": 0.78,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 1,
+          "start_ms": 81230,
+          "duration_ms": 780,
+          "speech_ratio": 0.5769,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 780
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 780,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.214,
+          "rtf": 4.12,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 2,
+          "window_seconds": 1.8,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 2,
+          "start_ms": 83720,
+          "duration_ms": 1800,
+          "speech_ratio": 0.6833,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 1800
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 1800,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.204,
+          "rtf": 1.78,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 3,
+          "window_seconds": 5.85,
+          "max_new_tokens": 36,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 3,
+          "start_ms": 88430,
+          "duration_ms": 5850,
+          "speech_ratio": 0.6308,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我",
+              "start_ms": 0,
+              "end_ms": 5850
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我",
+              "start_ms": 0,
+              "end_ms": 5850,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.109,
+          "rtf": 0.531,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 5,
+          "total": 8,
+          "fraction": 0.625,
+          "chunk_index": 5,
+          "window_count": 3,
+          "media_seconds": 20.0,
+          "inference_seconds": 9.526,
+          "rtf": 0.476,
+          "segments": [
+            {
+              "text": "哇",
+              "start_ms": 81230,
+              "end_ms": 82010,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "謝謝",
+              "start_ms": 83720,
+              "end_ms": 85520,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "我",
+              "start_ms": 88430,
+              "end_ms": 94280,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_1",
+        "start_ms": 50000,
+        "end_ms": 70000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 6,
+          "window_index": 1,
+          "window_seconds": 2.22,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 6,
+          "window_index": 1,
+          "start_ms": 111490,
+          "duration_ms": 2220,
+          "speech_ratio": 0.6081,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 2220
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 2220,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.132,
+          "rtf": 1.411,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 6,
+          "window_index": 2,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 6,
+          "window_index": 2,
+          "start_ms": 115750,
+          "duration_ms": 930,
+          "speech_ratio": 0.4839,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.259,
+          "rtf": 3.505,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 6,
+          "total": 8,
+          "fraction": 0.75,
+          "chunk_index": 6,
+          "window_count": 2,
+          "media_seconds": 20.0,
+          "inference_seconds": 6.391,
+          "rtf": 0.32,
+          "segments": [
+            {
+              "text": "哇",
+              "start_ms": 111490,
+              "end_ms": 113710,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "謝謝",
+              "start_ms": 115750,
+              "end_ms": 116680,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_2",
+        "start_ms": 310000,
+        "end_ms": 330000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 7,
+          "window_index": 1,
+          "window_seconds": 1.41,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 7,
+          "window_index": 1,
+          "start_ms": 134700,
+          "duration_ms": 1410,
+          "speech_ratio": 0.4468,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 1410
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 1410,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.119,
+          "rtf": 2.212,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 7,
+          "window_index": 2,
+          "window_seconds": 0.78,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 7,
+          "window_index": 2,
+          "start_ms": 139200,
+          "duration_ms": 780,
+          "speech_ratio": 0.4615,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 780
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 780,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.021,
+          "rtf": 3.873,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 7,
+          "total": 8,
+          "fraction": 0.875,
+          "chunk_index": 7,
+          "window_count": 2,
+          "media_seconds": 20.0,
+          "inference_seconds": 6.14,
+          "rtf": 0.307,
+          "segments": [
+            {
+              "text": "啊",
+              "start_ms": 134700,
+              "end_ms": 136110,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "哇",
+              "start_ms": 139200,
+              "end_ms": 139980,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_1",
+        "start_ms": 188000,
+        "end_ms": 208000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_vad_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 113.185,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.707,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 8,
+          "window_index": 1,
+          "window_seconds": 0.72,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 8,
+          "window_index": 1,
+          "start_ms": 145340,
+          "duration_ms": 720,
+          "speech_ratio": 0.3333,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 720
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "謝謝",
+              "start_ms": 0,
+              "end_ms": 720,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.065,
+          "rtf": 4.257,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 8,
+          "total": 8,
+          "fraction": 1.0,
+          "chunk_index": 8,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 3.065,
+          "rtf": 0.153,
+          "segments": [
+            {
+              "text": "謝謝",
+              "start_ms": 145340,
+              "end_ms": 146060,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        },
+        {
+          "event": "complete",
+          "detected_language": "zh",
+          "quality_score": 0.3,
+          "rejected_segments": 0,
+          "quality_flags": [
+            "whole_repeated_phrase",
+            "whole_short_segment_dominance",
+            "repeated_phrase:謝謝:5",
+            "repeated_phrase:哇:3"
+          ],
+          "inference_diagnostics": {
+            "requested_device": "GPU",
+            "actual_device": "GPU.0",
+            "primary_backend": "direct_generate",
+            "model_variant": "small",
+            "num_beams": 1,
+            "segmentation": "vad",
+            "quality_score_semantics": "rule_check",
+            "language_candidates": [
+              "en",
+              "zh",
+              "en"
+            ],
+            "selected_language": "zh",
+            "fallback_scope": null,
+            "fallback_reason": null
+          }
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_2",
+        "start_ms": 240000,
+        "end_ms": 260000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 1,
+          "start_ms": 0,
+          "duration_ms": 20000,
+          "speech_ratio": 0.2853,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "来用力啊啊 甩死我了 死着呀太骚了",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "来用力啊啊 甩死我了 死着呀太骚了",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 5.42,
+          "rtf": 0.271,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 1,
+          "total": 8,
+          "fraction": 0.125,
+          "chunk_index": 1,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 5.42,
+          "rtf": 0.271,
+          "segments": [
+            {
+              "text": "来用力啊啊 甩死我了 死着呀太骚了",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_1",
+        "start_ms": 145000,
+        "end_ms": 165000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 1,
+          "start_ms": 20000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.2823,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我吃了你了就好久没吃了",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我吃了你了就好久没吃了",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 4.076,
+          "rtf": 0.204,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 2,
+          "total": 8,
+          "fraction": 0.25,
+          "chunk_index": 2,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 4.076,
+          "rtf": 0.204,
+          "segments": [
+            {
+              "text": "我吃了你了就好久没吃了",
+              "start_ms": 20000,
+              "end_ms": 40000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_2",
+        "start_ms": 348000,
+        "end_ms": 368000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 1,
+          "start_ms": 40000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.1622,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好棒它好軟喔它是硬的",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好棒它好軟喔它是硬的",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 4.436,
+          "rtf": 0.222,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 3,
+          "total": 8,
+          "fraction": 0.375,
+          "chunk_index": 3,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 4.436,
+          "rtf": 0.222,
+          "segments": [
+            {
+              "text": "好棒它好軟喔它是硬的",
+              "start_ms": 40000,
+              "end_ms": 60000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_1",
+        "start_ms": 0,
+        "end_ms": 20000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 1,
+          "start_ms": 60000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.3483,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我只能把你放在我身上",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我只能把你放在我身上",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.836,
+          "rtf": 0.192,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 4,
+          "total": 8,
+          "fraction": 0.5,
+          "chunk_index": 4,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 3.835,
+          "rtf": 0.192,
+          "segments": [
+            {
+              "text": "我只能把你放在我身上",
+              "start_ms": 60000,
+              "end_ms": 80000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_2",
+        "start_ms": 85000,
+        "end_ms": 105000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 1,
+          "start_ms": 80000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.3438,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "这 is",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "这 is",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.309,
+          "rtf": 0.165,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 5,
+          "total": 8,
+          "fraction": 0.625,
+          "chunk_index": 5,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 3.309,
+          "rtf": 0.165,
+          "segments": [
+            {
+              "text": "这 is",
+              "start_ms": 80000,
+              "end_ms": 100000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_1",
+        "start_ms": 50000,
+        "end_ms": 70000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 6,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 6,
+          "window_index": 1,
+          "start_ms": 100000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.1201,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.261,
+          "rtf": 0.163,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 6,
+          "total": 8,
+          "fraction": 0.75,
+          "chunk_index": 6,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 3.261,
+          "rtf": 0.163,
+          "segments": [
+            {
+              "text": "好",
+              "start_ms": 100000,
+              "end_ms": 120000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_2",
+        "start_ms": 310000,
+        "end_ms": 330000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 7,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 7,
+          "window_index": 1,
+          "start_ms": 120000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.0931,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 3.061,
+          "rtf": 0.153,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 7,
+          "total": 8,
+          "fraction": 0.875,
+          "chunk_index": 7,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 3.061,
+          "rtf": 0.153,
+          "segments": [
+            {
+              "text": "好",
+              "start_ms": 120000,
+              "end_ms": 140000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_1",
+        "start_ms": 188000,
+        "end_ms": 208000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_gpu_1beam",
+      "model": "small",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "continuous",
+      "elapsed_seconds": 67.116,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.419,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 8,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 8,
+          "window_index": 1,
+          "start_ms": 140000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.0691,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我用筍子刷筍",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我用筍子刷筍",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 4.24,
+          "rtf": 0.212,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 8,
+          "total": 8,
+          "fraction": 1.0,
+          "chunk_index": 8,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 4.239,
+          "rtf": 0.212,
+          "segments": [
+            {
+              "text": "我用筍子刷筍",
+              "start_ms": 140000,
+              "end_ms": 160000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        },
+        {
+          "event": "complete",
+          "detected_language": "zh",
+          "quality_score": 1.0,
+          "rejected_segments": 0,
+          "quality_flags": [],
+          "inference_diagnostics": {
+            "requested_device": "GPU",
+            "actual_device": "GPU.0",
+            "primary_backend": "direct_generate",
+            "model_variant": "small",
+            "num_beams": 1,
+            "segmentation": "continuous",
+            "quality_score_semantics": "rule_check",
+            "language_candidates": [
+              "en",
+              "zh",
+              "en"
+            ],
+            "selected_language": "zh",
+            "fallback_scope": null,
+            "fallback_reason": null
+          }
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_2",
+        "start_ms": 240000,
+        "end_ms": 260000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 1,
+          "start_ms": 0,
+          "duration_ms": 20000,
+          "speech_ratio": 0.2853,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "来 用力啊啊 帮你撕啊 撕着呀太扫了啊",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "来 用力啊啊 帮你撕啊 撕着呀太扫了啊",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 17.108,
+          "rtf": 0.855,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 1,
+          "total": 8,
+          "fraction": 0.125,
+          "chunk_index": 1,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 17.108,
+          "rtf": 0.855,
+          "segments": [
+            {
+              "text": "来 用力啊啊 帮你撕啊 撕着呀太扫了啊",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_1",
+        "start_ms": 145000,
+        "end_ms": 165000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 1,
+          "start_ms": 20000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.2823,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好久没射了",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好久没射了",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 13.523,
+          "rtf": 0.676,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 2,
+          "total": 8,
+          "fraction": 0.25,
+          "chunk_index": 2,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 13.522,
+          "rtf": 0.676,
+          "segments": [
+            {
+              "text": "好久没射了",
+              "start_ms": 20000,
+              "end_ms": 40000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_2",
+        "start_ms": 348000,
+        "end_ms": 368000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 1,
+          "start_ms": 40000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.1622,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好吃好吃好吃好吃",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好吃好吃好吃好吃",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 12.862,
+          "rtf": 0.643,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 3,
+          "total": 8,
+          "fraction": 0.375,
+          "chunk_index": 3,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 12.862,
+          "rtf": 0.643,
+          "segments": [
+            {
+              "text": "好吃好吃好吃好吃",
+              "start_ms": 40000,
+              "end_ms": 60000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_1",
+        "start_ms": 0,
+        "end_ms": 20000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 1,
+          "start_ms": 60000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.3483,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我只想念你,我只想念你",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我只想念你,我只想念你",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 13.738,
+          "rtf": 0.687,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 4,
+          "total": 8,
+          "fraction": 0.5,
+          "chunk_index": 4,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 13.738,
+          "rtf": 0.687,
+          "segments": [
+            {
+              "text": "我只想念你,我只想念你",
+              "start_ms": 60000,
+              "end_ms": 80000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_2",
+        "start_ms": 85000,
+        "end_ms": 105000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 1,
+          "start_ms": 80000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.3438,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "这一切",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "这一切",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 11.497,
+          "rtf": 0.575,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 5,
+          "total": 8,
+          "fraction": 0.625,
+          "chunk_index": 5,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 11.496,
+          "rtf": 0.575,
+          "segments": [
+            {
+              "text": "这一切",
+              "start_ms": 80000,
+              "end_ms": 100000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_1",
+        "start_ms": 50000,
+        "end_ms": 70000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 6,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 6,
+          "window_index": 1,
+          "start_ms": 100000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.1201,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好 再来一次",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好 再来一次",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 13.984,
+          "rtf": 0.699,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 6,
+          "total": 8,
+          "fraction": 0.75,
+          "chunk_index": 6,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 13.984,
+          "rtf": 0.699,
+          "segments": [
+            {
+              "text": "好 再来一次",
+              "start_ms": 100000,
+              "end_ms": 120000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_2",
+        "start_ms": 310000,
+        "end_ms": 330000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 7,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 7,
+          "window_index": 1,
+          "start_ms": 120000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.0931,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 12.339,
+          "rtf": 0.617,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 7,
+          "total": 8,
+          "fraction": 0.875,
+          "chunk_index": 7,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 12.339,
+          "rtf": 0.617,
+          "segments": [
+            {
+              "text": "好",
+              "start_ms": 120000,
+              "end_ms": 140000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_1",
+        "start_ms": 188000,
+        "end_ms": 208000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "small_context_cpu_5beam",
+      "model": "small",
+      "device": "CPU",
+      "beam": 5,
+      "segmentation": "continuous",
+      "elapsed_seconds": 153.237,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 0.958,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 8,
+          "window_index": 1,
+          "window_seconds": 20.0,
+          "max_new_tokens": 92,
+          "device": "CPU",
+          "num_beams": 5,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 8,
+          "window_index": 1,
+          "start_ms": 140000,
+          "duration_ms": 20000,
+          "speech_ratio": 0.0691,
+          "language_candidates": [
+            "en",
+            "zh",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "鸡蛋",
+              "start_ms": 0,
+              "end_ms": 20000
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "鸡蛋",
+              "start_ms": 0,
+              "end_ms": 20000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "CPU",
+          "beam": 5,
+          "elapsed_seconds": 13.262,
+          "rtf": 0.663,
+          "segmentation": "continuous"
+        },
+        {
+          "event": "chunk",
+          "index": 8,
+          "total": 8,
+          "fraction": 1.0,
+          "chunk_index": 8,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 13.262,
+          "rtf": 0.663,
+          "segments": [
+            {
+              "text": "鸡蛋",
+              "start_ms": 140000,
+              "end_ms": 160000,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        },
+        {
+          "event": "complete",
+          "detected_language": "zh",
+          "quality_score": 1.0,
+          "rejected_segments": 0,
+          "quality_flags": [],
+          "inference_diagnostics": {
+            "requested_device": "CPU",
+            "actual_device": "CPU",
+            "primary_backend": "direct_generate",
+            "model_variant": "small",
+            "num_beams": 5,
+            "segmentation": "continuous",
+            "quality_score_semantics": "rule_check",
+            "language_candidates": [
+              "en",
+              "zh",
+              "en"
+            ],
+            "selected_language": "zh",
+            "fallback_scope": null,
+            "fallback_reason": null
+          }
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_2",
+        "start_ms": 240000,
+        "end_ms": 260000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 1,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 1,
+          "start_ms": 4170,
+          "duration_ms": 930,
+          "speech_ratio": 0.4839,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "用力啊",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "用力啊",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 10.601,
+          "rtf": 11.399,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 2,
+          "window_seconds": 2.91,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 2,
+          "start_ms": 6660,
+          "duration_ms": 2910,
+          "speech_ratio": 0.6289,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "啊,太難了",
+              "start_ms": 0,
+              "end_ms": 2910
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "啊,太難了",
+              "start_ms": 0,
+              "end_ms": 2910,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 10.682,
+          "rtf": 3.671,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 3,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 3,
+          "start_ms": 11730,
+          "duration_ms": 930,
+          "speech_ratio": 0.6452,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "不如我去",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "不如我去",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 11.491,
+          "rtf": 12.355,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 1,
+          "window_index": 4,
+          "window_seconds": 4.65,
+          "max_new_tokens": 31,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 1,
+          "window_index": 4,
+          "start_ms": 15180,
+          "duration_ms": 4650,
+          "speech_ratio": 0.4129,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "太臊了",
+              "start_ms": 0,
+              "end_ms": 4650
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "太臊了",
+              "start_ms": 0,
+              "end_ms": 4650,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.58,
+          "rtf": 2.92,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 1,
+          "total": 8,
+          "fraction": 0.125,
+          "chunk_index": 1,
+          "window_count": 4,
+          "media_seconds": 20.0,
+          "inference_seconds": 46.351,
+          "rtf": 2.318,
+          "segments": [
+            {
+              "text": "用力啊",
+              "start_ms": 4170,
+              "end_ms": 5100,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "啊,太難了",
+              "start_ms": 6660,
+              "end_ms": 9570,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "不如我去",
+              "start_ms": 11730,
+              "end_ms": 12660,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "太臊了",
+              "start_ms": 15180,
+              "end_ms": 19830,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_1",
+        "start_ms": 145000,
+        "end_ms": 165000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 1,
+          "window_seconds": 2.67,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 1,
+          "start_ms": 22190,
+          "duration_ms": 2670,
+          "speech_ratio": 0.3034,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 2670
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 2670,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 18.571,
+          "rtf": 6.956,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 2,
+          "window_seconds": 3.84,
+          "max_new_tokens": 28,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 2,
+          "start_ms": 26360,
+          "duration_ms": 3840,
+          "speech_ratio": 0.3828,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "快點",
+              "start_ms": 0,
+              "end_ms": 3840
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "快點",
+              "start_ms": 0,
+              "end_ms": 3840,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 19.312,
+          "rtf": 5.029,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 3,
+          "window_seconds": 3.72,
+          "max_new_tokens": 27,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 3,
+          "start_ms": 31790,
+          "duration_ms": 3720,
+          "speech_ratio": 0.3306,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "不是嗎你",
+              "start_ms": 0,
+              "end_ms": 3720
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "不是嗎你",
+              "start_ms": 0,
+              "end_ms": 3720,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 20.124,
+          "rtf": 5.41,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 2,
+          "window_index": 4,
+          "window_seconds": 2.67,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 2,
+          "window_index": 4,
+          "start_ms": 37310,
+          "duration_ms": 2670,
+          "speech_ratio": 0.5393,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好久沒射了",
+              "start_ms": 0,
+              "end_ms": 2670
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好久沒射了",
+              "start_ms": 0,
+              "end_ms": 2670,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 16.428,
+          "rtf": 6.153,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 2,
+          "total": 8,
+          "fraction": 0.25,
+          "chunk_index": 2,
+          "window_count": 4,
+          "media_seconds": 20.0,
+          "inference_seconds": 74.435,
+          "rtf": 3.722,
+          "segments": [
+            {
+              "text": "啊",
+              "start_ms": 22190,
+              "end_ms": 24860,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "快點",
+              "start_ms": 26360,
+              "end_ms": 30200,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "不是嗎你",
+              "start_ms": 31790,
+              "end_ms": 35510,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "好久沒射了",
+              "start_ms": 37310,
+              "end_ms": 39980,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "clear_dialogue_2",
+        "start_ms": 348000,
+        "end_ms": 368000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 1,
+          "window_seconds": 0.81,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 1,
+          "start_ms": 44680,
+          "duration_ms": 810,
+          "speech_ratio": 0.4074,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 810
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 810,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.708,
+          "rtf": 18.158,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 2,
+          "window_seconds": 0.81,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 2,
+          "start_ms": 46810,
+          "duration_ms": 810,
+          "speech_ratio": 0.4074,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 810
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 810,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.426,
+          "rtf": 16.575,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 3,
+          "window_seconds": 0.72,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 3,
+          "start_ms": 53980,
+          "duration_ms": 720,
+          "speech_ratio": 0.3333,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 720
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 720,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.991,
+          "rtf": 19.431,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 3,
+          "window_index": 4,
+          "window_seconds": 3.99,
+          "max_new_tokens": 28,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 3,
+          "window_index": 4,
+          "start_ms": 55840,
+          "duration_ms": 3990,
+          "speech_ratio": 0.4586,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "來哭了",
+              "start_ms": 0,
+              "end_ms": 3990
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "來哭了",
+              "start_ms": 0,
+              "end_ms": 3990,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.546,
+          "rtf": 3.646,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 3,
+          "total": 8,
+          "fraction": 0.375,
+          "chunk_index": 3,
+          "window_count": 4,
+          "media_seconds": 20.0,
+          "inference_seconds": 56.669,
+          "rtf": 2.833,
+          "segments": [
+            {
+              "text": "哇",
+              "start_ms": 44680,
+              "end_ms": 45490,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "拜拜",
+              "start_ms": 46810,
+              "end_ms": 47620,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "好",
+              "start_ms": 53980,
+              "end_ms": 54700,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "來哭了",
+              "start_ms": 55840,
+              "end_ms": 59830,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_1",
+        "start_ms": 0,
+        "end_ms": 20000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 1,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 1,
+          "start_ms": 64080,
+          "duration_ms": 930,
+          "speech_ratio": 0.6452,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.602,
+          "rtf": 15.701,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 2,
+          "window_seconds": 0.81,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 2,
+          "start_ms": 67290,
+          "duration_ms": 810,
+          "speech_ratio": 0.4815,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 810
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 810,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 15.783,
+          "rtf": 19.485,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 4,
+          "window_index": 3,
+          "window_seconds": 4.26,
+          "max_new_tokens": 30,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 4,
+          "window_index": 3,
+          "start_ms": 75720,
+          "duration_ms": 4260,
+          "speech_ratio": 0.7183,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "小白癡",
+              "start_ms": 0,
+              "end_ms": 4260
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "小白癡",
+              "start_ms": 0,
+              "end_ms": 4260,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.916,
+          "rtf": 3.501,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 4,
+          "total": 8,
+          "fraction": 0.5,
+          "chunk_index": 4,
+          "window_count": 3,
+          "media_seconds": 20.0,
+          "inference_seconds": 45.301,
+          "rtf": 2.265,
+          "segments": [
+            {
+              "text": "拜拜",
+              "start_ms": 64080,
+              "end_ms": 65010,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "拜拜",
+              "start_ms": 67290,
+              "end_ms": 68100,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "小白癡",
+              "start_ms": 75720,
+              "end_ms": 79980,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "short_dense_2",
+        "start_ms": 85000,
+        "end_ms": 105000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 1,
+          "window_seconds": 0.78,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 1,
+          "start_ms": 81230,
+          "duration_ms": 780,
+          "speech_ratio": 0.5769,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 780
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "哇",
+              "start_ms": 0,
+              "end_ms": 780,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.221,
+          "rtf": 18.233,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 2,
+          "window_seconds": 1.8,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 2,
+          "start_ms": 83720,
+          "duration_ms": 1800,
+          "speech_ratio": 0.6833,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "谢谢",
+              "start_ms": 0,
+              "end_ms": 1800
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "谢谢",
+              "start_ms": 0,
+              "end_ms": 1800,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.125,
+          "rtf": 7.292,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 5,
+          "window_index": 3,
+          "window_seconds": 5.85,
+          "max_new_tokens": 36,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 5,
+          "window_index": 3,
+          "start_ms": 88430,
+          "duration_ms": 5850,
+          "speech_ratio": 0.6308,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 5850
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "好",
+              "start_ms": 0,
+              "end_ms": 5850,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.591,
+          "rtf": 2.323,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 5,
+          "total": 8,
+          "fraction": 0.625,
+          "chunk_index": 5,
+          "window_count": 3,
+          "media_seconds": 20.0,
+          "inference_seconds": 40.937,
+          "rtf": 2.047,
+          "segments": [
+            {
+              "text": "哇",
+              "start_ms": 81230,
+              "end_ms": 82010,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "谢谢",
+              "start_ms": 83720,
+              "end_ms": 85520,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "好",
+              "start_ms": 88430,
+              "end_ms": 94280,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_1",
+        "start_ms": 50000,
+        "end_ms": 70000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 6,
+          "window_index": 1,
+          "window_seconds": 2.22,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 6,
+          "window_index": 1,
+          "start_ms": 111490,
+          "duration_ms": 2220,
+          "speech_ratio": 0.6081,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "我",
+              "start_ms": 0,
+              "end_ms": 2220
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "我",
+              "start_ms": 0,
+              "end_ms": 2220,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.559,
+          "rtf": 6.108,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 6,
+          "window_index": 2,
+          "window_seconds": 0.93,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 6,
+          "window_index": 2,
+          "start_ms": 115750,
+          "duration_ms": 930,
+          "speech_ratio": 0.4839,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 930
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "拜拜",
+              "start_ms": 0,
+              "end_ms": 930,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 15.26,
+          "rtf": 16.408,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 6,
+          "total": 8,
+          "fraction": 0.75,
+          "chunk_index": 6,
+          "window_count": 2,
+          "media_seconds": 20.0,
+          "inference_seconds": 28.818,
+          "rtf": 1.441,
+          "segments": [
+            {
+              "text": "我",
+              "start_ms": 111490,
+              "end_ms": 113710,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "拜拜",
+              "start_ms": 115750,
+              "end_ms": 116680,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "suspected_hallucination_2",
+        "start_ms": 310000,
+        "end_ms": 330000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 7,
+          "window_index": 1,
+          "window_seconds": 1.41,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 7,
+          "window_index": 1,
+          "start_ms": 134700,
+          "duration_ms": 1410,
+          "speech_ratio": 0.4468,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 1410
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 1410,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 13.975,
+          "rtf": 9.911,
+          "segmentation": "vad"
+        },
+        {
+          "event": "decode_start",
+          "chunk_index": 7,
+          "window_index": 2,
+          "window_seconds": 0.78,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 7,
+          "window_index": 2,
+          "start_ms": 139200,
+          "duration_ms": 780,
+          "speech_ratio": 0.4615,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 780
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "啊",
+              "start_ms": 0,
+              "end_ms": 780,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.25,
+          "rtf": 18.269,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 7,
+          "total": 8,
+          "fraction": 0.875,
+          "chunk_index": 7,
+          "window_count": 2,
+          "media_seconds": 20.0,
+          "inference_seconds": 28.224,
+          "rtf": 1.411,
+          "segments": [
+            {
+              "text": "啊",
+              "start_ms": 134700,
+              "end_ms": 136110,
+              "quality_score": 1.0,
+              "language": "zh"
+            },
+            {
+              "text": "啊",
+              "start_ms": 139200,
+              "end_ms": 139980,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_1",
+        "start_ms": 188000,
+        "end_ms": 208000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    },
+    {
+      "combination": "medium_current_baseline",
+      "model": "medium",
+      "device": "GPU",
+      "beam": 1,
+      "segmentation": "vad",
+      "elapsed_seconds": 393.118,
+      "window_seconds": 20.0,
+      "batch_window_count": 8,
+      "batch_rtf": 2.457,
+      "exit_code": 0,
+      "events": [
+        {
+          "event": "decode_start",
+          "chunk_index": 8,
+          "window_index": 1,
+          "window_seconds": 0.72,
+          "max_new_tokens": 24,
+          "device": "GPU",
+          "num_beams": 1,
+          "batch_size": 1,
+          "cache": true
+        },
+        {
+          "event": "window_result",
+          "chunk_index": 8,
+          "window_index": 1,
+          "start_ms": 145340,
+          "duration_ms": 720,
+          "speech_ratio": 0.3333,
+          "language_candidates": [
+            "jw",
+            "en",
+            "en"
+          ],
+          "forced_language": "zh",
+          "raw_output": [
+            {
+              "text": "嗯",
+              "start_ms": 0,
+              "end_ms": 720
+            }
+          ],
+          "accepted_output": [
+            {
+              "text": "嗯",
+              "start_ms": 0,
+              "end_ms": 720,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ],
+          "quality_score": 1.0,
+          "quality_flags": [],
+          "rejected_segments": 0,
+          "device": "GPU",
+          "beam": 1,
+          "elapsed_seconds": 14.883,
+          "rtf": 20.671,
+          "segmentation": "vad"
+        },
+        {
+          "event": "chunk",
+          "index": 8,
+          "total": 8,
+          "fraction": 1.0,
+          "chunk_index": 8,
+          "window_count": 1,
+          "media_seconds": 20.0,
+          "inference_seconds": 14.883,
+          "rtf": 0.744,
+          "segments": [
+            {
+              "text": "嗯",
+              "start_ms": 145340,
+              "end_ms": 146060,
+              "quality_score": 1.0,
+              "language": "zh"
+            }
+          ]
+        },
+        {
+          "event": "complete",
+          "detected_language": "zh",
+          "quality_score": 0.0,
+          "rejected_segments": 0,
+          "quality_flags": [
+            "whole_repeated_phrase",
+            "whole_short_segment_dominance",
+            "whole_ending_hallucination",
+            "repeated_phrase:拜拜:4",
+            "repeated_phrase:啊:3"
+          ],
+          "inference_diagnostics": {
+            "requested_device": "GPU",
+            "actual_device": "GPU.0",
+            "primary_backend": "direct_generate",
+            "model_variant": "medium",
+            "num_beams": 1,
+            "segmentation": "vad",
+            "quality_score_semantics": "rule_check",
+            "language_candidates": [
+              "jw",
+              "en",
+              "en"
+            ],
+            "selected_language": "zh",
+            "fallback_scope": null,
+            "fallback_reason": null
+          }
+        }
+      ],
+      "stderr_tail": "",
+      "window": {
+        "label": "vad_miss_2",
+        "start_ms": 240000,
+        "end_ms": 260000
+      },
+      "media": "M3316 直男与0-勾引直男体育生3.mp4"
+    }
+  ]
+}
