@@ -12,3 +12,10 @@ def test_jenkins_uses_fast_index_for_every_pip_stage() -> None:
     pipeline = (Path(__file__).parents[1] / "Jenkinsfile").read_text()
     assert "PIP_INDEX_URL = 'https://pypi.tuna.tsinghua.edu.cn/simple'" in pipeline
     assert "PIP_DEFAULT_TIMEOUT = '60'" in pipeline
+
+
+def test_native_amd64_pipeline_does_not_boot_buildx() -> None:
+    pipeline = (Path(__file__).parents[1] / "Jenkinsfile").read_text()
+    assert 'test "$(uname -m)" = x86_64' in pipeline
+    assert "DOCKER_BUILDKIT=0 ./scripts/ci-docker.sh build" in pipeline
+    assert "buildx" not in pipeline
