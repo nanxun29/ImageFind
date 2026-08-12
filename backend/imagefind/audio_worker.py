@@ -15,7 +15,14 @@ from pathlib import Path
 from .accelerator import AcceleratorService
 from .config import Settings
 from .speech import SpeechService, SpeechStageError
-from .speech_quality import normalize_language, pcm16_voiced_regions, select_language, transcript_quality
+from .speech_quality import (
+    aggregate_transcript_quality,
+    normalize_language,
+    pcm16_speech_ratio,
+    pcm16_voiced_regions,
+    select_language,
+    transcript_quality,
+)
 
 
 def _emit(payload: dict) -> None:
@@ -39,6 +46,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--language-policy", choices=("zh_priority", "auto", "zh"), default="zh_priority")
     parser.add_argument("--quality-profile", choices=("speed", "balanced", "accuracy"), default="accuracy")
     parser.add_argument("--model-variant", choices=("small", "medium"), default="small")
+    parser.add_argument("--segmentation", choices=("vad", "continuous"), default="vad")
     return parser.parse_args()
 
 
@@ -240,6 +248,7 @@ def run(args: argparse.Namespace) -> int:
     strongest_voiced_frame = 0
     rejected_candidate_units = 0
     verification_duration_ms = 0
+    accepted_all: list[dict] = []
     with wave.open(str(wav_path), "rb") as handle:
         sample_rate = handle.getframerate()
         total_frames = handle.getnframes()
@@ -273,12 +282,15 @@ def run(args: argparse.Namespace) -> int:
             upper_ms = end_ms - (args.overlap_seconds * 500 if end_frame < total_frames else 0)
             energy = _sample_energy(samples)
             segments = []
-            regions = pcm16_voiced_regions(raw, sample_rate, mode=2)
-            if not regions and energy > 1e-6:
-                regions = pcm16_voiced_regions(raw, sample_rate, mode=1)
+            if args.segmentation == "continuous":
+                regions = [(0, len(raw) // 2, pcm16_speech_ratio(raw, sample_rate, mode=2))]
+            else:
+                regions = pcm16_voiced_regions(raw, sample_rate, mode=2)
+                if not regions and energy > 1e-6:
+                    regions = pcm16_voiced_regions(raw, sample_rate, mode=1)
             windows: list[tuple[list[float], float, int, int]] = []
             for region_start, region_end, speech_ratio in regions:
-                if speech_ratio < 0.08:
+                if speech_ratio < 0.08 and args.segmentation != "continuous":
                     continue
                 if speech_ratio > strongest_voiced_ratio:
                     strongest_voiced_ratio = speech_ratio
@@ -341,6 +353,29 @@ def run(args: argparse.Namespace) -> int:
                     rejected_total += rejected
                     quality_flags.extend(flags)
                     quality_scores.append(candidate_score)
+                    elapsed = time.monotonic() - inference_started
+                    _emit(
+                        {
+                            "event": "window_result",
+                            "chunk_index": index + 1,
+                            "window_index": offset + 1,
+                            "start_ms": window_base_ms,
+                            "duration_ms": window_duration_ms,
+                            "speech_ratio": round(speech_ratio, 4),
+                            "language_candidates": detected,
+                            "forced_language": resolved_language,
+                            "raw_output": raw_segments,
+                            "accepted_output": scored,
+                            "quality_score": candidate_score,
+                            "quality_flags": flags,
+                            "rejected_segments": rejected,
+                            "device": args.device,
+                            "beam": 1 if args.device == "GPU" else speech.generation_beams(quality_profile),
+                            "elapsed_seconds": round(elapsed, 3),
+                            "rtf": round(elapsed / max(0.001, window_duration_ms / 1000), 3),
+                            "segmentation": args.segmentation,
+                        }
+                    )
                     for segment in scored:
                         segment["start_ms"] += window_base_ms
                         segment["end_ms"] += window_base_ms
@@ -349,6 +384,7 @@ def run(args: argparse.Namespace) -> int:
                         midpoint = (segment["start_ms"] + segment["end_ms"]) // 2
                         if lower_ms <= midpoint <= upper_ms:
                             segments.append(segment)
+                            accepted_all.append(dict(segment))
             recognized_segments += len(segments)
             if not segments:
                 if energy > strongest_empty_energy:
@@ -397,20 +433,26 @@ def run(args: argparse.Namespace) -> int:
                 "segmentation": "webrtcvad",
             },
         )
+    aggregate = aggregate_transcript_quality(
+        accepted_all,
+        base_score=round(sum(quality_scores) / len(quality_scores), 3) if quality_scores else None,
+        base_flags=quality_flags,
+    )
     _emit(
         {
             "event": "complete",
             "detected_language": resolved_language,
-            "quality_score": round(sum(quality_scores) / len(quality_scores), 3) if quality_scores else None,
+            "quality_score": aggregate.score,
             "rejected_segments": rejected_total,
-            "quality_flags": list(dict.fromkeys(quality_flags)),
+            "quality_flags": list(aggregate.flags),
             "inference_diagnostics": {
                 "requested_device": args.device,
                 "actual_device": component.get("actual_device") or component.get("device") or args.device,
                 "primary_backend": "direct_generate",
                 "model_variant": model_variant,
                 "num_beams": 1 if args.device == "GPU" else speech.generation_beams(quality_profile),
-                "segmentation": "webrtcvad",
+                "segmentation": args.segmentation,
+                "quality_score_semantics": "rule_check",
                 "language_candidates": detected,
                 "selected_language": resolved_language,
                 "fallback_scope": None,

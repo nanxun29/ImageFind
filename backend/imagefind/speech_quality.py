@@ -43,6 +43,60 @@ class TranscriptQuality:
     units: int
 
 
+@dataclass(frozen=True, slots=True)
+class AggregateTranscriptQuality:
+    score: float
+    flags: tuple[str, ...]
+    repeated_phrases: tuple[tuple[str, int], ...]
+    short_segment_ratio: float
+
+
+_ENDING_HALLUCINATIONS = {
+    "拜拜", "再见", "谢谢观看", "谢谢大家观看", "谢谢大家收看",
+    "感谢观看", "下期再见", "謝謝觀看", "謝謝大家觀看", "謝謝大家收看",
+    "感謝觀看", "下期再見", "我去看看", "thanksforwatching",
+}
+
+
+def _phrase_key(text: object) -> str:
+    value = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return "".join(character for character in value if character.isalnum())
+
+
+def aggregate_transcript_quality(
+    segments: list[dict] | tuple[dict, ...],
+    *,
+    base_score: float | None = None,
+    base_flags: list[str] | tuple[str, ...] = (),
+) -> AggregateTranscriptQuality:
+    """Detect risks that only become visible across a whole transcript."""
+    texts = [_phrase_key(item.get("text")) for item in segments]
+    texts = [text for text in texts if text]
+    flags = list(dict.fromkeys(str(flag) for flag in base_flags if flag))
+    if not texts:
+        return AggregateTranscriptQuality(round(float(base_score or 0.0), 3), tuple(flags), (), 0.0)
+    counts = Counter(texts)
+    repeated = tuple(sorted(
+        ((text, count) for text, count in counts.items() if count >= 3),
+        key=lambda item: (-item[1], item[0]),
+    )[:12])
+    short_ratio = sum(len(text) < 4 for text in texts) / len(texts)
+    repeated_units = sum(count for _text, count in repeated)
+    penalty = 0.0
+    if repeated and (repeated_units >= 6 or repeated_units / len(texts) >= 0.20):
+        flags.append("whole_repeated_phrase")
+        penalty += 0.35
+    if short_ratio >= 0.65 and len(texts) >= 10:
+        flags.append("whole_short_segment_dominance")
+        penalty += 0.35
+    if any(text in _ENDING_HALLUCINATIONS for text, _count in repeated):
+        flags.append("whole_ending_hallucination")
+        penalty += 0.45
+    flags.extend(f"repeated_phrase:{text}:{count}" for text, count in repeated)
+    score = max(0.0, min(1.0, float(1.0 if base_score is None else base_score) - penalty))
+    return AggregateTranscriptQuality(round(score, 3), tuple(dict.fromkeys(flags)), repeated, round(short_ratio, 3))
+
+
 def normalize_language(value: object) -> str | None:
     language = str(value or "").strip().lower()
     if language.startswith("<|") and language.endswith("|>"):
@@ -98,6 +152,9 @@ def transcript_quality_state(
         "no_speech_hallucination",
         "language_script_conflict",
         "untrusted_language",
+        "whole_repeated_phrase",
+        "whole_short_segment_dominance",
+        "whole_ending_hallucination",
     }
     if high_risk.intersection(flags or ()):
         return "low_quality"

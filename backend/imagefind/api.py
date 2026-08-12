@@ -2138,6 +2138,15 @@ def video_transcript(
         int(video["audio_rejected_segments"] or 0),
         quality_flags,
     )
+    repeated_phrases = []
+    for flag in quality_flags:
+        if not isinstance(flag, str) or not flag.startswith("repeated_phrase:"):
+            continue
+        try:
+            phrase, count = flag.removeprefix("repeated_phrase:").rsplit(":", 1)
+            repeated_phrases.append({"text": phrase, "count": int(count)})
+        except (TypeError, ValueError):
+            continue
     if job and job["status"] in {"queued", "running"}:
         status = job["status"]
     elif current:
@@ -2159,6 +2168,9 @@ def video_transcript(
         else "legacy",
         "rejected_segments": int(video["audio_rejected_segments"] or 0),
         "quality_flags": quality_flags,
+        "aggregate_risk": quality_state == "low_quality",
+        "repeated_phrases": repeated_phrases,
+        "quality_score_semantics": "rule_check",
         "items": [dict(row) for row in rows],
         "page": page,
         "page_size": page_size,

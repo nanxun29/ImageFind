@@ -25,7 +25,7 @@ from .database import Database, utcnow
 from .jobs import JobCancelled, JobQueue, JobRetry
 from .media import MediaInput, MediaService
 from .runtime import RuntimeToolManager
-from .speech_quality import normalize_language, transcript_quality_state
+from .speech_quality import aggregate_transcript_quality, normalize_language, transcript_quality_state
 from .text import search_tokens
 
 logger = logging.getLogger(__name__)
@@ -1550,6 +1550,11 @@ class AudioIndexer:
         quality_score = getattr(segments, "quality_score", None)
         rejected_segments = int(getattr(segments, "rejected_segments", 0) or 0)
         quality_flags = list(getattr(segments, "quality_flags", []) or [])
+        aggregate_quality = aggregate_transcript_quality(
+            segments, base_score=quality_score, base_flags=quality_flags
+        )
+        quality_score = aggregate_quality.score
+        quality_flags = list(aggregate_quality.flags)
         quality_state = transcript_quality_state(
             quality_score,
             len(segments),
@@ -1581,7 +1586,9 @@ class AudioIndexer:
                         utcnow(),
                     ),
                 )
-                if tokens:
+                # Risky transcripts remain visible for diagnosis and playback,
+                # but repeated hallucinations must not pollute global search.
+                if tokens and quality_state != "low_quality":
                     conn.execute("INSERT INTO text_fts(entry_id,tokens) VALUES(?,?)", (entry_id, tokens))
             conn.execute(
                 "UPDATE videos SET audio_model_version=?,audio_index_revision=?,audio_detected_language=?,"
