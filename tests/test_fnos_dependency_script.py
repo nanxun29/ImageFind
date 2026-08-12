@@ -29,3 +29,5 @@ def test_docker_build_uses_domestic_dependency_mirrors() -> None:
     assert "mirrors.tuna.tsinghua.edu.cn/debian" in dockerfile
     assert "registry.npmmirror.com" in dockerfile
     assert '--index-url "$PIP_INDEX_URL"' in dockerfile
+    assert 'for attempt in 1 2 3 4' in dockerfile
+    assert 'test "$verified" = 1' in dockerfile
