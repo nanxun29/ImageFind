@@ -3,7 +3,7 @@ set -euo pipefail
 
 PG_BIN=/usr/lib/postgresql/15/bin
 PG_DATA=/data/postgresql
-PG_LOG=/data/postgresql.log
+PG_LOG="$PG_DATA/postgresql.log"
 APP_DATA=/data/imagefind
 PG_CONF=/data/postgres-client.conf
 ADMIN_MARKER=/data/.imagefind-admin-initialized
