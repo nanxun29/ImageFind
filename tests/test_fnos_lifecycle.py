@@ -141,7 +141,7 @@ def test_fnos_wizard_contracts():
     assert ".fnos-wheel-cache/python312" in build_script
     assert "vendor/qdrant" not in build_script
     assert "vendor/ffmpeg" not in build_script
-    assert f"imagefind-{manifest_version}-x86_64.fpk" in build_script
+    assert 'imagefind-${PACKAGE_VERSION}-x86_64.fpk' in build_script
 
 
 def test_generated_fnos_icons_fill_the_opaque_canvas(tmp_path: Path):
