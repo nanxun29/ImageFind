@@ -18,7 +18,7 @@ pipeline {
         PATH = '/home/nanxunai/.local/bin:/usr/local/bin:/usr/bin:/bin'
         FNPACK_BIN = '/home/nanxunai/.local/bin/fnpack'
         REGISTRY_URL = 'reg.nxsir.cn'
-        IMAGE_REPO = 'reg.nxsir.cn/imagefind'
+        IMAGE_REPO = 'reg.nxsir.cn/imagefind/app'
         HARBOR_CREDENTIALS = 'imagefind_key'
         OPENLIST_CREDENTIALS = 'openlist_key'
         NODE_CREDENTIALS = 'bbb939ea-4f01-4b47-aecb-c5ee2a551ef4'
