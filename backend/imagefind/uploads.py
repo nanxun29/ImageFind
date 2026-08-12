@@ -86,14 +86,13 @@ class UploadService:
         recovery_state = str(result.get("recovery_state") or "")
         if status in {"failed", "cancelled"} and recovery_state in {"", "receiving"}:
             original = Path(str(result.get("temp_path") or "")).is_file()
-            encrypted = bool(
-                result.get("external_local_path")
-                and Path(str(result["external_local_path"])).is_file()
-            )
+            encrypted = bool(result.get("external_local_path") and Path(str(result["external_local_path"])).is_file())
             catalog = bool(result.get("failure_stage") == "catalog" and result.get("target_key"))
             recovery_state = "available" if original or encrypted else "catalog" if catalog else "missing"
             result["recovery_state"] = recovery_state
-            result["recovery_mode"] = "original" if original else "encrypted" if encrypted else "catalog" if catalog else None
+            result["recovery_mode"] = (
+                "original" if original else "encrypted" if encrypted else "catalog" if catalog else None
+            )
         result["deduplicated"] = bool(result.get("deduplicated", False))
         result.pop("temp_path", None)
         result.pop("target_key", None)
@@ -136,15 +135,15 @@ class UploadService:
         local_done = phase not in {"receiving", "queued", "encrypting", "local_processing"}
         remote_required = result.get("storage_backend") == "openlist_native"
         remote_done = (
-            (not remote_required)
-            or phase in {"cataloging", "ai_queued", "completed"}
-            or status == "completed"
+            (not remote_required) or phase in {"cataloging", "ai_queued", "completed"} or status == "completed"
         )
         catalog_done = phase in {"ai_queued", "completed"} or status == "completed"
+
         def step_state(done: bool, active: bool) -> str:
             if terminal_state:
                 return terminal_state
             return "completed" if done else "active" if active else "pending"
+
         result["stages"] = [
             {
                 "key": "receiving",
@@ -427,6 +426,7 @@ class UploadService:
         received = list(range(total_chunks)) if staged_path is not None else []
         bytes_received = size_bytes if staged_path is not None else 0
         try:
+
             def insert_upload(conn):
                 conn.execute(
                     "INSERT INTO uploads(id,source_id,relative_path,filename,title,collection_id,collection_parent_id,"
@@ -632,6 +632,7 @@ class UploadService:
             missing = sorted(set(range(upload["total_chunks"])) - set(upload["received_chunks"]))
             if missing:
                 return {"completed": False, "missing_chunks": missing}
+
             def queue_transfer(conn):
                 job_id = self.jobs.enqueue(
                     "transfer_upload",
@@ -685,9 +686,7 @@ class UploadService:
     def _refresh_recovery_state(self, upload_id: str) -> str:
         upload = self._get(upload_id)
         original = Path(upload["temp_path"]).is_file()
-        encrypted = bool(
-            upload.get("external_local_path") and Path(str(upload["external_local_path"])).is_file()
-        )
+        encrypted = bool(upload.get("external_local_path") and Path(str(upload["external_local_path"])).is_file())
         catalog = bool(upload.get("failure_stage") == "catalog" and upload.get("target_key"))
         state = "available" if original or encrypted else "catalog" if catalog else "missing"
         mode = "original" if original else "encrypted" if encrypted else "catalog" if catalog else None
@@ -706,9 +705,7 @@ class UploadService:
             if upload["status"] not in {"failed", "cancelled", "completed"}:
                 raise ValueError("任务仍在执行，请先取消")
             if upload.get("storage_backend") == "openlist_native" and self.openlist_native is not None:
-                self.openlist_native.cleanup(
-                    upload["source_id"], upload_id, upload.get("external_staged_path")
-                )
+                self.openlist_native.cleanup(upload["source_id"], upload_id, upload.get("external_staged_path"))
             Path(upload["temp_path"]).unlink(missing_ok=True)
             with self.db.transaction() as conn:
                 conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
@@ -736,9 +733,7 @@ class UploadService:
                 )
             else:
                 staged_local = (
-                    upload.get("external_local_path")
-                    if upload.get("storage_backend") == "openlist_native"
-                    else None
+                    upload.get("external_local_path") if upload.get("storage_backend") == "openlist_native" else None
                 )
                 if not Path(upload["temp_path"]).is_file() and not (staged_local and Path(staged_local).is_file()):
                     raise ValueError("上传暂存文件不存在，无法重试")
@@ -1058,9 +1053,7 @@ class UploadService:
 
             if not upload.get("external_source_path"):
                 path = Path(upload["temp_path"])
-                paths = self.openlist_native.prepare(
-                    upload["source_id"], upload_id, str(target_key), path
-                )
+                paths = self.openlist_native.prepare(upload["source_id"], upload_id, str(target_key), path)
                 self.db.write_with_retry(
                     lambda conn: conn.execute(
                         "UPDATE uploads SET status='transferring',phase='external_copying',"
@@ -1469,9 +1462,7 @@ class UploadService:
             temp_path = Path(upload["temp_path"])
             external_local = upload.get("external_local_path")
             recoverable_native = bool(
-                upload.get("storage_backend") == "openlist_native"
-                and external_local
-                and Path(external_local).is_file()
+                upload.get("storage_backend") == "openlist_native" and external_local and Path(external_local).is_file()
             )
             if not committed and not temp_path.is_file() and not recoverable_native:
                 expires = datetime.now(UTC) + timedelta(hours=self.settings.upload_failed_hours)
