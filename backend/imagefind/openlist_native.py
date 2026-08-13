@@ -484,6 +484,28 @@ class OpenListNativeService:
     def _verified_object_size(client: AlistClient, path: str) -> int | None:
         return _object_size(client.object_info(path))
 
+    @classmethod
+    def _moved_object_converged(
+        cls,
+        client: AlistClient,
+        original: str,
+        target: str,
+        expected_size: int,
+        *,
+        attempts: int = 12,
+        delay_seconds: float = 0.25,
+    ) -> bool:
+        """Wait briefly for an eventually-consistent provider move to become visible."""
+
+        for attempt in range(attempts):
+            original_missing = client.object_info(original) is None
+            target_size = cls._verified_object_size(client, target)
+            if original_missing and target_size == expected_size:
+                return True
+            if attempt + 1 < attempts:
+                time.sleep(delay_seconds)
+        return False
+
     def trash_object(
         self,
         source_id: str,
@@ -508,15 +530,17 @@ class OpenListNativeService:
             # OpenList can finish a provider-side move after the control-plane
             # request times out. Resolve that ambiguous response from object
             # state before deciding whether compensation is required.
-            if client.object_info(original) is not None or self._verified_object_size(client, target) != expected_size:
+            if not self._moved_object_converged(client, original, target, expected_size):
                 raise
+        if self._moved_object_converged(client, original, target, expected_size):
+            if config.encrypted:
+                self.sources.rclone.stop(source_id)
+            return target
         if client.object_info(original) is not None:
             raise RuntimeError("OpenList 原生回收站移动后源对象仍然存在")
         if self._verified_object_size(client, target) != expected_size:
             raise RuntimeError("OpenList 原生回收站对象长度不一致")
-        if config.encrypted:
-            self.sources.rclone.stop(source_id)
-        return target
+        raise RuntimeError("OpenList 原生回收站移动状态未收敛")
 
     def restore_object(
         self,
