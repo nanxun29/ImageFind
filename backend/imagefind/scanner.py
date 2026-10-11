@@ -256,7 +256,7 @@ class Scanner:
                     )
                 if upload_id:
                     title = str(upload["title"] or "").strip() if upload else ""
-                    if title:
+                    if title and not (upload and upload["deduplicated"]):
                         conn.execute(
                             "INSERT INTO video_metadata(video_id,title,updated_at) VALUES(?,?,?) "
                             "ON CONFLICT(video_id) DO UPDATE SET title=excluded.title,updated_at=excluded.updated_at",
@@ -271,6 +271,7 @@ class Scanner:
                                 conn,
                                 str(upload["collection_id"]),
                                 [video_id],
+                                append=bool(upload["deduplicated"]),
                                 parent_id=(
                                     str(upload["collection_parent_id"])
                                     if upload["collection_parent_id"]
@@ -292,7 +293,7 @@ class Scanner:
                                     f"SELECT id FROM tags WHERE id IN ({placeholders})", selected_tags
                                 ).fetchall()
                             ]
-                            apply_video_tags(conn, [video_id], existing_tags)
+                            apply_video_tags(conn, [video_id], existing_tags, append=bool(upload["deduplicated"]))
                             if len(existing_tags) != len(selected_tags):
                                 warning += "；部分所选分类已不存在"
                     conn.execute(
@@ -301,9 +302,9 @@ class Scanner:
                         "ELSE external_state END,external_progress=CASE WHEN storage_backend='openlist_native' "
                         "THEN 1 ELSE external_progress END,external_status=CASE WHEN storage_backend='openlist_native' "
                         "THEN 'completed' ELSE external_status END,external_error=NULL,external_task_id=NULL,"
-                        "message=?,updated_at=? "
+                        "message=?,updated_at=?,video_id=? "
                         "WHERE id=?",
-                        (f"上传完成，AI 识别已独立排队{warning}", now, upload_id),
+                        (f"上传完成，AI 识别已独立排队{warning}", now, video_id, upload_id),
                     )
                     conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
             self.jobs.update(job_id, 1, "文件已加入媒体库，视频资料解析已排队")

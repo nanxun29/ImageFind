@@ -38,8 +38,8 @@ class RemoteMediaCache:
     """Materialize remote media once for background analysis.
 
     Interactive playback deliberately bypasses this cache.  A complete file is
-    shared by the visual and audio jobs, while partial downloads remain
-    resumable after an application restart.
+    shared by every analysis job for the same video, while partial downloads
+    remain resumable after an application restart.
     """
 
     _CHUNK_BYTES = 1024 * 1024
@@ -124,7 +124,7 @@ class RemoteMediaCache:
 
     def _check_space(self, remaining: int) -> None:
         self.cleanup(force=False, required_bytes=max(0, remaining))
-        available = shutil.disk_usage(self.settings.data_dir).free
+        available = shutil.disk_usage(self.root).free
         reserve = int(float(self.settings.resource_disk_reserve_gb) * 1024**3)
         if available - max(0, remaining) < reserve:
             raise RuntimeError("远程媒体缓存空间不足，无法在保留磁盘安全空间的前提下完成分析")

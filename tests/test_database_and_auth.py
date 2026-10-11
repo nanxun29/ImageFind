@@ -277,8 +277,6 @@ def test_postgres_schema_is_current_idempotent_and_readers_are_read_only(tmp_pat
         conn.executemany(
             "INSERT INTO jobs(id,kind,payload_json,status,priority,run_after,created_at) VALUES(?,?,?,?,?,?,?)",
             (
-                ("legacy-audio-queued", "transcribe_audio", "{}", "queued", 30, "now", "now"),
-                ("legacy-audio-complete", "transcribe_audio", "{}", "completed", 30, "now", "now"),
                 ("legacy-index-queued", "index_video", "{}", "queued", 20, "now", "now"),
                 ("legacy-index-complete", "index_video", "{}", "completed", 20, "now", "now"),
             ),
@@ -300,15 +298,13 @@ def test_postgres_schema_is_current_idempotent_and_readers_are_read_only(tmp_pat
             row["id"]: row["priority"]
             for row in reader.execute(
                 "SELECT id,priority FROM jobs WHERE id IN ("
-                "'legacy-audio-queued','legacy-audio-complete','legacy-index-queued','legacy-index-complete')"
+                "'legacy-index-queued','legacy-index-complete')"
             ).fetchall()
         }
         assert reader.execute(
             "SELECT 1 FROM pg_indexes WHERE indexname='idx_text_entries_raw_text_trgm'"
         ).fetchone()
     assert priorities == {
-        "legacy-audio-queued": 20,
-        "legacy-audio-complete": 30,
         "legacy-index-queued": 10,
         "legacy-index-complete": 20,
     }

@@ -3,6 +3,13 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { appBase } from "./api";
 import "./styles.css";
+// Legacy business forms load first; tokens, chrome and page presentation own the approved UI.
+import "./tokens.css";
+import "./desktop-shell.css";
+import "./mobile-nav.css";
+import "./pages.css";
+import "./controls.css";
+import "./auth.css";
 
 document.documentElement.dataset.imagefindAccess=appBase==="/"?"direct":"gateway";
 
@@ -18,3 +25,4 @@ window.visualViewport?.addEventListener("resize",syncVisualViewport,{passive:tru
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode><App /></React.StrictMode>
 );
+

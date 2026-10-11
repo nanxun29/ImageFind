@@ -1,0 +1,59 @@
+import {MediaCover} from "./ui/MediaCover";
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bookmark, ChevronRight, Film, Folder, Grid2X2, Library, List, MoreVertical, Play, Plus, RefreshCw, SlidersHorizontal } from "./ui/Icons";
+import { api } from '../api';
+import type { Source, TagGroup, Video } from '../types/models';
+import { useIsMobile } from '../hooks/useMediaQuery';
+import { MOBILE_PANEL_EVENT } from './MobileShell';
+import { Select } from './ui/Select';
+import { Sheet } from './ui/Sheet';
+
+const duration=(n?:number)=>n?`${Math.floor(n/60000)}:${String(Math.floor(n/1000)%60).padStart(2,'0')}`:'时长未知';
+const title=(v:Video)=>v.title||v.display_name;
+// 原型媒体卡的元信息行是「分类 · 月日 · 分辨率」（app.js L105 的 mediaCard）。
+const resolution=(v:Video)=>v.width?v.width>=3800?'4K':v.width>=1900?'1080p':`${v.width}px`:'';
+const dateLabel=(v:Video)=>{if(!v.created_at)return '';const d=new Date(v.created_at);return Number.isFinite(d.getTime())?`${d.getMonth()+1}月${String(d.getDate()).padStart(2,'0')}日`:''};
+const metaLine=(v:Video)=>[v.tag_items[0]?.name||v.source_name,dateLabel(v),resolution(v)].filter(Boolean).join(' · ');
+function Cover({video}:{video:Video}){return <MediaCover src={video.thumbnail_url} title={title(video)}/>;}
+export function MediaBrowser({sources,groups,tagId,onTag,onPlay,masked,onManage,onUpload,onChanged,onMessage}:{sources:Source[];groups:TagGroup[];tagId:string;onTag:(id:string)=>void;onPlay:(v:Video)=>void;masked:boolean;onManage:()=>void;onUpload:()=>void;onChanged:()=>void;onMessage:(message:string,error?:boolean)=>void}){
+  const mobile=useIsMobile(),[views,setViews]=useState(()=>{try{return JSON.parse(localStorage.getItem('imagefind:library-views')||'{}') as {desktop?:string;mobile?:string}}catch{return {desktop:'grid',mobile:'grid'}}}),view=views[mobile?'mobile':'desktop']||'grid';
+  const [sort,setSort]=useState(()=>{try{return sessionStorage.getItem('imagefind:library-sort')||'added'}catch{return 'added'}}),[source,setSource]=useState(()=>{try{return sessionStorage.getItem('imagefind:library-source')||''}catch{return ''}}),[items,setItems]=useState<Video[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[more,setMore]=useState(false),[batch,setBatch]=useState(false),[selected,setSelected]=useState<string[]>([]),[panel,setPanel]=useState(false),[filtersOpen,setFiltersOpen]=useState(false),[menu,setMenu]=useState<Video|null>(null),[saving,setSaving]=useState(false);
+  useEffect(()=>{try{sessionStorage.setItem('imagefind:library-sort',sort);sessionStorage.setItem('imagefind:library-source',source)}catch{/* private mode */}},[sort,source]);
+  const sequence=useRef(0),offset=useRef(0),pageSize=24;
+  const fetchPage=useCallback(async(append=false)=>{const ticket=++sequence.current;setBusy(true);setError('');const params=new URLSearchParams({sort,limit:String(pageSize),offset:String(append?offset.current:0)});if(tagId)params.set('tag_ids',tagId);if(source)params.set('source_id',source);try{const next=await api<Video[]>(`/videos?${params}`);if(ticket!==sequence.current)return;offset.current=(append?offset.current:0)+next.length;setItems(old=>append?[...old,...next.filter(n=>!old.some(o=>o.id===n.id))]:next);setMore(next.length===pageSize)}catch(e){if(ticket===sequence.current)setError((e as Error).message)}finally{if(ticket===sequence.current)setBusy(false)}},[sort,source,tagId]);
+  useEffect(()=>{setSelected([]);void fetchPage();const requests=sequence;return()=>{requests.current++}},[fetchPage]);
+  useEffect(()=>{const open=()=>setPanel(true);window.addEventListener(MOBILE_PANEL_EVENT,open);return()=>window.removeEventListener(MOBILE_PANEL_EVENT,open)},[]);
+  const changeView=(value:string)=>{const next={...views,[mobile?'mobile':'desktop']:value};setViews(next);try{localStorage.setItem('imagefind:library-views',JSON.stringify(next))}catch{/* private mode */}};
+  async function save(video:Video){if(saving)return;setSaving(true);try{await api(`/videos/${video.id}/state`,{method:'PATCH',body:JSON.stringify({favorited:!video.favorited})});setItems(rows=>rows.map(v=>v.id===video.id?{...v,favorited:!video.favorited}:v));setMenu(null);onChanged();onMessage(video.favorited?'已取消收藏':'已加入收藏')}catch(e){onMessage((e as Error).message,true)}finally{setSaving(false)}}
+  async function batchSave(){
+    setSaving(true);
+    const succeeded:string[]=[],failed:string[]=[];
+    // The existing bulk endpoint supports removal only; add favorites with the real per-video API.
+    for(const id of selected){try{await api(`/videos/${id}/state`,{method:'PATCH',body:JSON.stringify({favorited:true})});succeeded.push(id)}catch{failed.push(id)}}
+    setItems(rows=>rows.map(v=>succeeded.includes(v.id)?{...v,favorited:true}:v));setSelected(failed);setBatch(failed.length>0);setSaving(false);
+    if(succeeded.length)onChanged();onMessage(failed.length?`已收藏 ${succeeded.length} 部，${failed.length} 部失败，请重试。`:`已收藏 ${succeeded.length} 部视频`,failed.length>0);
+  }
+  // 原型的分类分段是 tabs(['全部','自然','旅行','城市'])（app.js L105）。
+  // 正式版的分类必须来自真实数据：每个标签组给一个入口，点它按该组的首个标签过滤。
+  // 原型里那三个固定演示分类不迁移。
+  const categoryTabs = groups
+    .flatMap(group => group.tags.filter(tag=>tag.video_count>0).map(tag => ({ label: tag.name, tagId: tag.id })))
+    .slice(0,3);
+  const activeCategory = !tagId ? '全部' : categoryTabs.find(item => item.tagId === tagId)?.label ?? '';
+  // 原型（app.js L105）的工具栏只有**一行**：左侧分类分段、右侧排序与视图切换，
+  // 「批量选择」在最右。正式版多出来的「来源」筛选收进右侧的筛选按钮里，
+  // 不再像先前那样把工具栏撑成两行（连标签文案都另起一行）。
+  const sourceFilter=<label className="browser-source"><span>来源</span><Select aria-label="媒体来源" value={source} onChange={e=>setSource(e.target.value)}><option value="">全部来源</option>{sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</Select></label>;
+  const categoryTabsNode=categoryTabs.length>0?<div className="filter-tabs" role="group" aria-label="分类浏览"><button type="button" className={activeCategory==='全部'?'active':''} aria-pressed={activeCategory==='全部'} onClick={()=>onTag('')}>全部</button>{categoryTabs.map(item=><button key={item.tagId} type="button" className={activeCategory===item.label?'active':''} aria-pressed={activeCategory===item.label} onClick={()=>onTag(item.tagId)}>{item.label}</button>)}</div>:null;
+  const sortSelect=<label className="browser-sort"><span className="sr-only">排序</span><Select aria-label="媒体排序" value={sort} onChange={e=>setSort(e.target.value)}><option value="added">最近添加</option><option value="updated">最近更新</option><option value="last_played">最近观看</option></Select></label>;
+  const viewToggle=<div className="browser-view" role="group" aria-label="资料库视图"><button type="button" aria-pressed={view==='grid'} onClick={()=>changeView('grid')}><Grid2X2/>{mobile?'双列':'网格'}</button><button type="button" aria-pressed={view==='single'} onClick={()=>changeView('single')}><List/>单列</button></div>;
+  const batchToggle=<button type="button" className="secondary browser-batch-toggle" onClick={()=>{setBatch(!batch);setSelected([]);setPanel(false)}}>{batch?'完成选择':'批量选择'}</button>;
+  const filterToggle=<button type="button" className={`icon-button browser-filter-toggle${filtersOpen||source?' active':''}`} aria-expanded={filtersOpen} aria-label="按媒体来源筛选" onClick={()=>setFiltersOpen(value=>!value)}><SlidersHorizontal/></button>;
+  const controls=<>{categoryTabsNode}{filterToggle}{filtersOpen&&sourceFilter}{sortSelect}{viewToggle}{batchToggle}{mobile&&<button type="button" className="secondary" onClick={()=>{setPanel(false);onManage()}}>管理来源</button>}</>;
+  return <section className="media-browser">{mobile&&<h1 className="sr-only">资料库</h1>}<header className="browser-heading"><div><h1>资料库</h1><p>所有喜欢的影像，都在这里。</p></div><div className="page-heading-actions"><button type="button" className="secondary" onClick={onManage}><Folder/>媒体来源</button><button type="button" className="primary" onClick={onUpload}><Plus/>添加视频</button></div></header>
+    {/* 原型（app.js L105）在页头下方有一条 `.source-strip`：品牌图标 + 媒体库名 +
+        「N 部视频 · M 个媒体来源 · 本地私密存储」+ 右侧「管理来源 →」。 */}
+    {!mobile&&<div className="source-strip"><Library/><div className="grow"><h3>我的媒体库</h3><p>{items.length} 部视频 · {sources.length} 个媒体来源 · 本地私密存储</p></div><button type="button" className="secondary" onClick={onManage}>管理来源<ChevronRight/></button></div>}
+    {!mobile&&<div className="browser-toolbar">{controls}</div>}{panel&&<Sheet title="筛选与管理" onClose={()=>setPanel(false)}><div className="browser-filters">{controls}</div></Sheet>}{batch&&<div className="browser-batch"><span>已选 {selected.length} 部</span><button className="secondary" onClick={()=>setSelected(items.map(v=>v.id))}>全选当前列表</button><button className="primary" disabled={!selected.length||saving} onClick={()=>void batchSave()}>加入收藏</button></div>}{error&&<div className="error banner" role="alert">{error}<button className="secondary" onClick={()=>void fetchPage()}>重试</button></div>}
+    <div className={`browser-grid ${view==='single'?'browser-single':''} ${masked?'masked':''}`}>{items.map(video=><article key={video.id} className="browser-card">{batch&&<label className="browser-select"><input type="checkbox" checked={selected.includes(video.id)} aria-label={`选择 ${title(video)}`} onChange={e=>setSelected(ids=>e.target.checked?[...ids,video.id]:ids.filter(id=>id!==video.id))}/></label>}<button type="button" className="browser-cover" aria-label={`播放 ${title(video)}`} onClick={()=>onPlay(video)}><Cover video={video}/>{!!video.duration_ms&&<span className="duration">{duration(video.duration_ms)}</span>}</button><div className="browser-info"><button type="button" className="browser-title" onClick={()=>onPlay(video)}><h3>{title(video)}</h3></button>{(!mobile||view==='single')&&<><p>{view==='single'?metaLine(video):metaLine(video)}{view==='single'?` · ${duration(video.duration_ms)}`:''}</p>{view==='single'&&<p className="browser-description">{video.description||'暂未填写视频简介。'}</p>}<div className="browser-actions">{view==='single'&&<button className="primary" onClick={()=>onPlay(video)}><Play/>播放</button>}<button className="secondary" aria-label={`${video.favorited?'取消收藏':'收藏'} ${title(video)}`} aria-pressed={video.favorited} disabled={saving} onClick={()=>void save(video)}><Bookmark/>{view==='single'?(video.favorited?'已收藏':'收藏'):null}</button><button className="icon-button" aria-label={`${title(video)}的更多操作`} onClick={()=>setMenu(video)}><MoreVertical/></button></div></>}</div></article>)}</div>{busy&&<p className="browser-loading" role="status"><RefreshCw className="spin"/>正在读取媒体…</p>}{!busy&&!error&&!items.length&&<div className="empty"><Film/><h3>没有符合条件的视频</h3><p>调整筛选条件，或通过上传与来源扫描添加媒体。</p></div>}{more&&<button className="secondary browser-more" disabled={busy} onClick={()=>void fetchPage(true)}>加载更多</button>}{menu&&<Sheet title={title(menu)} onClose={()=>setMenu(null)}><div className="browser-filters"><button className="primary" onClick={()=>{setMenu(null);onPlay(menu)}}><Play/>播放</button><button className="secondary" disabled={saving} onClick={()=>void save(menu)}><Bookmark/>{menu.favorited?'取消收藏':'加入收藏'}</button><p>在视频详情中编辑资料、管理标签或加入合集。</p></div></Sheet>}{mobile&&<button className="sr-only" onClick={()=>setPanel(true)}><SlidersHorizontal/>筛选与管理</button>}</section>;
+}

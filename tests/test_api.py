@@ -4,12 +4,10 @@ import json
 from pathlib import Path
 
 import httpx
-import imagefind.api as api_module
 from imagefind import __version__
 from imagefind.config import Settings
 from imagefind.database import utcnow
 from imagefind.main import create_app
-from imagefind.speech import SPEECH_INDEX_REVISION
 from imagefind.text import search_tokens
 
 
@@ -323,13 +321,13 @@ def _seed_local_search(app, tmp_path: Path) -> tuple[str, str, bytes]:
                 (entry_id, video_id, frame_id, kind, 40_000, 48_000, "海边日落", tokens, now),
             )
             conn.execute("INSERT INTO text_fts(entry_id,tokens) VALUES(?,?)", (entry_id, tokens))
-        audio_tokens = " ".join(search_tokens("海浪声音"))
+        subtitle_tokens = " ".join(search_tokens("海浪声音"))
         conn.execute(
             "INSERT INTO text_entries(id,video_id,frame_id,kind,start_ms,end_ms,raw_text,tokens,created_at) "
-            "VALUES('text-audio',?,?, 'audio',?,?,?,?,?)",
-            (video_id, frame_id, 65_000, 68_000, "远处传来海浪声音", audio_tokens, now),
+            "VALUES('text-subtitle-2',?,?, 'subtitle',?,?,?,?,?)",
+            (video_id, frame_id, 65_000, 68_000, "远处传来海浪声音", subtitle_tokens, now),
         )
-        conn.execute("INSERT INTO text_fts(entry_id,tokens) VALUES('text-audio',?)", (audio_tokens,))
+        conn.execute("INSERT INTO text_fts(entry_id,tokens) VALUES('text-subtitle-2',?)", (subtitle_tokens,))
     _, token = service.auth.create_api_token("test")
     return token, video_id, video_bytes
 
@@ -480,15 +478,15 @@ def test_search_match_sources_local_range_and_hls_paths(tmp_path: Path):
             assert item["match_sources"] == ["filename", "subtitle"]
             assert {detail["type"] for detail in item["match_details"]} == {"metadata", "subtitle"}
 
-            audio = await client.post(
+            subtitle_search = await client.post(
                 "/api/v1/search",
                 headers=headers,
-                json={"text": "海浪声音", "recognition_types": ["audio"]},
+                json={"text": "海浪声音", "recognition_types": ["subtitle"]},
             )
-            audio_item = audio.json()["items"][0]
-            assert audio_item["match_sources"] == ["audio"]
-            assert audio_item["segment_start_ms"] == 65_000
-            assert audio_item["match_details"][0]["text"] == "远处传来海浪声音"
+            subtitle_item = subtitle_search.json()["items"][0]
+            assert subtitle_item["match_sources"] == ["subtitle"]
+            assert subtitle_item["segment_start_ms"] == 65_000
+            assert subtitle_item["match_details"][0]["text"] == "远处传来海浪声音"
             excluded = await client.post(
                 "/api/v1/search",
                 headers=headers,
@@ -525,148 +523,6 @@ def test_search_match_sources_local_range_and_hls_paths(tmp_path: Path):
             assert segment.content == b"segment"
             assert (await client.get("/api/v1/previews/not-safe/index.m3u8", headers=headers)).status_code == 404
             assert (await client.get("/api/v1/previews/abc123/metadata.json", headers=headers)).status_code == 404
-
-    asyncio.run(scenario())
-
-
-def test_audio_search_has_an_independent_candidate_budget_and_simplified_traditional_variants(
-    tmp_path: Path,
-):
-    settings = Settings(data_dir=tmp_path, embedding_backend="hash", scan_interval_seconds=86400)
-    settings.prepare()
-    app = create_app(settings)
-    token, video_id, _ = _seed_local_search(app, tmp_path)
-    service = app.state.services
-    now = utcnow()
-    simplified = "繁体关键词"
-    traditional = "繁體關鍵詞"
-    with service.db.transaction() as conn:
-        for index in range(520):
-            tokens = " ".join(search_tokens(traditional))
-            entry_id = f"crowding-ocr-{index:03d}"
-            conn.execute(
-                "INSERT INTO text_entries(id,video_id,frame_id,kind,start_ms,end_ms,raw_text,tokens,created_at) "
-                "VALUES(?,?,?,'ocr',0,1000,?,?,?)",
-                (entry_id, video_id, "local-frame", traditional, tokens, now),
-            )
-        tokens = " ".join(search_tokens(simplified))
-        conn.execute(
-            "INSERT INTO text_entries(id,video_id,frame_id,kind,start_ms,end_ms,raw_text,tokens,created_at) "
-            "VALUES('audio-simplified',?,?, 'audio',66000,69000,?,?,?)",
-            (video_id, "local-frame", f"这里说的是{simplified}", tokens, now),
-        )
-
-    async def scenario():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            response = await client.post(
-                "/api/v1/search",
-                headers={"Authorization": f"Bearer {token}"},
-                json={"text": traditional},
-            )
-            assert response.status_code == 200
-            item = response.json()["items"][0]
-            assert "audio" in item["match_sources"]
-            assert any(detail["type"] == "audio" for detail in item["match_details"])
-
-    asyncio.run(scenario())
-
-
-def test_transcript_coverage_pagination_and_manual_reindex(tmp_path: Path, monkeypatch):
-    settings = Settings(data_dir=tmp_path, embedding_backend="hash", scan_interval_seconds=86400)
-    settings.prepare()
-    app = create_app(settings)
-    token, video_id, _ = _seed_local_search(app, tmp_path)
-    service = app.state.services
-    monkeypatch.setattr(service.models, "runnable_component_versions", lambda: {"audio": "audio-v1"})
-    now = utcnow()
-    with service.db.transaction() as conn:
-        conn.execute(
-            "UPDATE videos SET audio_model_version='audio-v1',audio_index_revision=?,"
-            "audio_detected_language='zh',audio_quality_score=.94,audio_rejected_segments=1,"
-            "audio_quality_flags_json='not-json' WHERE id=?",
-            (SPEECH_INDEX_REVISION, video_id),
-        )
-        conn.execute("DELETE FROM text_entries WHERE video_id=? AND kind='audio'", (video_id,))
-        for index in range(35):
-            text = f"第{index + 1}个中文音频片段"
-            conn.execute(
-                "INSERT INTO text_entries(id,video_id,frame_id,kind,start_ms,end_ms,raw_text,tokens,created_at) "
-                "VALUES(?,?,NULL,'audio',?,?,?,?,?)",
-                (
-                    f"transcript-{index:02d}",
-                    video_id,
-                    index * 1000,
-                    index * 1000 + 900,
-                    text,
-                    " ".join(search_tokens(text)),
-                    now,
-                ),
-            )
-
-        # A trusted legacy transcript remains searchable while the current model reindex is queued.
-        conn.execute("UPDATE videos SET audio_model_version='audio-legacy' WHERE id=?", (video_id,))
-
-    async def scenario():
-        headers = {"Authorization": f"Bearer {token}"}
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-            coverage = await client.get("/api/v1/search/coverage", headers=headers)
-            assert coverage.status_code == 200
-            coverage_payload = coverage.json()
-            assert coverage_payload["indexed"] == 0
-            assert coverage_payload["searchable"] == 1
-            assert coverage_payload["empty"] == 0
-            assert coverage_payload["percent"] == 100.0
-            assert coverage_payload["current_model_percent"] == 0.0
-
-            with service.db.transaction() as conn:
-                conn.execute(
-                    "UPDATE videos SET audio_model_version='audio-v1' WHERE id=?", (video_id,)
-                )
-            current_coverage = await client.get("/api/v1/search/coverage", headers=headers)
-            assert current_coverage.status_code == 200
-            assert current_coverage.json()["indexed"] == 1
-            assert current_coverage.json()["searchable"] == 1
-            assert current_coverage.json()["current_model_percent"] == 100.0
-
-            transcript = await client.get(
-                f"/api/v1/videos/{video_id}/transcript?page=2&page_size=10", headers=headers
-            )
-            assert transcript.status_code == 200
-            payload = transcript.json()
-            assert payload["status"] == "ready"
-            assert payload["page"] == 2 and payload["pages"] == 4 and payload["total"] == 35
-            assert payload["items"][0]["start_ms"] == 10_000
-            assert payload["detected_language"] == "zh"
-            assert payload["quality_state"] == "ready"
-            assert payload["aggregate_risk"] is False
-            assert payload["repeated_phrases"] == []
-            assert payload["quality_score_semantics"] == "rule_check"
-            assert payload["quality_flags"] == []
-
-            speech = await client.get("/api/v1/speech/config", headers=headers)
-            assert speech.status_code == 200
-            assert speech.json()["language_policy"] == "zh_priority"
-            configured = await client.patch(
-                "/api/v1/speech/config",
-                headers=headers,
-                json={"language_policy": "auto", "quality_profile": "balanced"},
-            )
-            assert configured.status_code == 200
-            assert configured.json()["quality_profile"] == "balanced"
-
-            queued = await client.post(
-                f"/api/v1/videos/{video_id}/transcript/reindex", headers=headers, json={"language": "zh"}
-            )
-            assert queued.status_code == 202
-            with service.db.read() as conn:
-                job = conn.execute(
-                    "SELECT kind,priority,payload_json FROM jobs WHERE id=?", (queued.json()["job_id"],)
-                ).fetchone()
-            assert {"kind": job["kind"], "priority": job["priority"]} == {
-                "kind": "transcribe_audio",
-                "priority": 0,
-            }
-            assert json.loads(job["payload_json"]) == {"video_id": video_id, "language": "zh"}
 
     asyncio.run(scenario())
 
@@ -752,8 +608,9 @@ def test_webdav_range_proxy_forwards_headers_and_hides_credentials(tmp_path: Pat
             observed["requests"].append(request)
             return request
 
-        async def send(self, request, stream=False):
+        async def send(self, request, stream=False, auth=None):
             assert stream is True
+            assert isinstance(auth, httpx.BasicAuth)
             if request.method == "HEAD":
                 return httpx.Response(405, request=request)
             if request.headers.get("range") == "bytes=0-0":
@@ -797,7 +654,9 @@ def test_webdav_range_proxy_forwards_headers_and_hides_credentials(tmp_path: Pat
             login = await gateway.post("/app/imagefind/api/v1/auth/gateway")
             assert login.status_code == 200
             media_token = login.json()["gateway_media_token"]
-            monkeypatch.setattr(api_module.httpx, "AsyncClient", FakeAsyncClient)
+            fake_remote = FakeAsyncClient()
+            monkeypatch.setattr(app.state.services, "remote_http", fake_remote)
+            monkeypatch.setattr(app.state.services, "remote_http_insecure", fake_remote)
             response = await client.get(
                 "/api/v1/videos/dav-video/stream",
                 headers={"Authorization": f"Bearer {token}", "Range": "bytes=2-5", "If-Range": '"etag"'},
@@ -842,4 +701,6 @@ def test_webdav_range_proxy_forwards_headers_and_hides_credentials(tmp_path: Pat
     assert upstream.headers["range"] == "bytes=2-5"
     assert upstream.headers["if-range"] == '"etag"'
     assert "remote-password" not in str(upstream.url)
-    assert observed["closed"] is True
+    # The application owns one pooled remote client and closes it during
+    # service shutdown, not after every proxied response.
+    assert "closed" not in observed

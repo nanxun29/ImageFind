@@ -9,7 +9,7 @@ const { chromium } = require("playwright");
 
 const baseUrl = String(process.env.IMAGEFIND_LIVE_URL || "").replace(/\/$/, "");
 const tokenFile = process.env.IMAGEFIND_LIVE_TOKEN_FILE || "";
-const outputDir = path.resolve(process.env.IMAGEFIND_LIVE_OUTPUT || "dist/postdeploy-0.5.45-bulk-retry");
+const outputDir = path.resolve(process.env.IMAGEFIND_LIVE_OUTPUT || "dist/postdeploy-0.5.50-bulk-retry");
 if (!baseUrl || !tokenFile) throw new Error("IMAGEFIND_LIVE_URL and IMAGEFIND_LIVE_TOKEN_FILE are required");
 const token = fs.readFileSync(tokenFile, "utf8").trim();
 fs.mkdirSync(outputDir, { recursive: true });

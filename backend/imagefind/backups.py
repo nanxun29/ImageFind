@@ -27,7 +27,7 @@ from .security import SecretStore
 
 BACKUP_MAGIC = b"IFBACKUP"
 BACKUP_FORMAT_VERSION = 1
-LOGICAL_SCHEMA_VERSION = 6
+LOGICAL_SCHEMA_VERSION = 7
 KDF_MEMORY_KIB = 64 * 1024
 KDF_TIME_COST = 3
 KDF_PARALLELISM = 2
@@ -161,7 +161,7 @@ CREATE TABLE collections (
 );
 CREATE TABLE collection_videos (
     collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-    video_id TEXT NOT NULL UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
     position INTEGER NOT NULL CHECK(position>=0),
     added_at TEXT NOT NULL,
     PRIMARY KEY(collection_id,video_id)
@@ -172,7 +172,7 @@ CREATE TABLE collection_items (
     parent_id TEXT REFERENCES collection_items(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('group','video')),
     name TEXT,
-    video_id TEXT UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
+    video_id TEXT REFERENCES videos(id) ON DELETE CASCADE,
     position INTEGER NOT NULL CHECK(position>=0),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -214,7 +214,7 @@ CREATE TABLE video_markers (
 CREATE TABLE settings (
     key TEXT PRIMARY KEY CHECK(key IN (
         'preferences','model_hf_endpoint','pip_index_url','pytorch_index_url','profile_nickname',
-        'webdav_server','speech_config'
+        'webdav_server','recognition_enabled','recognition_manual_pending'
     )),
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -326,7 +326,15 @@ LOGICAL_COLUMNS_V6 = {
         "updated_at",
     ),
 }
-LOGICAL_COLUMNS = LOGICAL_COLUMNS_V6
+LOGICAL_DDL += """
+CREATE TABLE video_covers (
+    video_id TEXT PRIMARY KEY REFERENCES videos(id),
+    version TEXT NOT NULL,
+    image_blob BLOB NOT NULL
+);
+"""
+LOGICAL_COLUMNS_V7 = {**LOGICAL_COLUMNS_V6, "video_covers": ("video_id", "version", "image_blob")}
+LOGICAL_COLUMNS = LOGICAL_COLUMNS_V7
 LOGICAL_COLUMNS_BY_VERSION = {
     1: LEGACY_LOGICAL_COLUMNS,
     2: LOGICAL_COLUMNS_V2,
@@ -334,6 +342,7 @@ LOGICAL_COLUMNS_BY_VERSION = {
     4: LOGICAL_COLUMNS_V4,
     5: LOGICAL_COLUMNS_V5,
     6: LOGICAL_COLUMNS_V6,
+    7: LOGICAL_COLUMNS_V7,
 }
 COUNTED_TABLES = tuple(name for name in LOGICAL_COLUMNS if name != "manifest")
 FULL_TABLES = (
@@ -352,6 +361,7 @@ FULL_TABLES = (
     "collection_tags",
     "video_markers",
     "video_tombstones",
+    "video_covers",
 )
 
 
@@ -594,9 +604,13 @@ class BackupService:
                     "SELECT key,value,updated_at FROM settings "
                     "WHERE key IN ("
                     "'preferences','model_hf_endpoint','pip_index_url','pytorch_index_url','profile_nickname',"
-                    "'webdav_server','speech_config'"
+                    "'webdav_server','recognition_enabled','recognition_manual_pending'"
                     ") ORDER BY key",
                 )
+                for cover in source.execute("SELECT video_id,version,path FROM video_covers WHERE path IS NOT NULL"):
+                    path = Path(cover["path"])
+                    if path.is_file():
+                        destination.execute("INSERT INTO video_covers(video_id,version,image_blob) VALUES(?,?,?)", (cover["video_id"], cover["version"], path.read_bytes()))
             counts = {
                 table: int(destination.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
                 for table in COUNTED_TABLES
@@ -953,10 +967,8 @@ class BackupService:
                     except (TypeError, ValueError) as exc:
                         raise BackupError("备份中的已删除视频时间无效") from exc
             for row in connection.execute("SELECT key,value FROM settings"):
-                if row["key"] in {"preferences", "speech_config"} and not isinstance(
-                    json.loads(row["value"]), dict
-                ):
-                    raise BackupError("备份中的偏好或语音设置无效")
+                if row["key"] in {"preferences"} and not isinstance(json.loads(row["value"]), dict):
+                    raise BackupError("备份中的偏好设置无效")
                 if row["key"] in {"model_hf_endpoint", "pip_index_url", "pytorch_index_url"}:
                     endpoint = json.loads(row["value"])
                     parsed = urlparse(endpoint) if isinstance(endpoint, str) and endpoint else None
@@ -1079,7 +1091,21 @@ class BackupService:
                     self._insert_rows(source, destination, "video_markers")
                 if logical_schema_version >= 4:
                     self._insert_rows(source, destination, "video_tombstones")
+                if logical_schema_version >= 7:
+                    from .covers import CoverService
+                    cover_root = self.settings.covers_dir
+                    cover_root.mkdir(parents=True, exist_ok=True)
+                    for row in source.execute("SELECT * FROM video_covers"):
+                        version = uuid.uuid4().hex
+                        path = cover_root / f"{version}.webp"
+                        path.write_bytes(CoverService.normalize(bytes(row["image_blob"])))
+                        destination.execute("INSERT INTO video_covers(video_id,path,version) VALUES(?,?,?)", (row["video_id"], str(path), version))
                 for row in source.execute("SELECT * FROM settings ORDER BY key"):
+                    if row["key"] in {"speech_config", "storage_paths", "storage_target_root", "storage_migration"}:
+                        # Older backups still carry the retired speech settings
+                        # row; restoring it would resurrect a key the current
+                        # release no longer reads or writes.
+                        continue
                     destination.execute(
                         "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) "
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
@@ -1150,12 +1176,6 @@ class BackupService:
             pytorch_index = self.db.setting("pytorch_index_url", self.settings.pytorch_index_url)
             if isinstance(pytorch_index, str):
                 self.settings.pytorch_index_url = pytorch_index
-            speech_config = self.db.setting("speech_config", {})
-            if isinstance(speech_config, dict):
-                if speech_config.get("language_policy") in {"zh_priority", "auto", "zh"}:
-                    self.settings.audio_language_policy = speech_config["language_policy"]
-                if speech_config.get("quality_profile") in {"speed", "balanced", "accuracy"}:
-                    self.settings.audio_quality_profile = speech_config["quality_profile"]
             scan_jobs: list[dict[str, str]] = []
             for source_id in enabled_sources:
                 try:

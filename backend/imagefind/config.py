@@ -13,6 +13,28 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="IMAGEFIND_", extra="ignore")
 
     data_dir: Path = Path("./data")
+    # Logical category roots, loaded before constructing services. Credentials
+    # and the PostgreSQL bootstrap path intentionally stay under data_dir.
+    storage_paths: dict[str, str] = Field(default_factory=dict)
+
+    def storage_path(self, category: str, default: str) -> Path:
+        return Path(self.storage_paths.get(category) or self.data_dir / default)
+
+    @property
+    def covers_dir(self) -> Path:
+        return self.storage_path("covers", "covers")
+
+    @property
+    def upload_recovery_dir(self) -> Path:
+        return self.storage_path("upload_recovery", "upload-staging")
+
+    @property
+    def rclone_cache_dir(self) -> Path:
+        return Path(self.storage_paths.get("rclone_cache") or self.rclone_dir / "cache")
+
+    @property
+    def model_downloads_dir(self) -> Path:
+        return Path(self.storage_paths.get("model_downloads") or self.data_dir / "downloads")
     frontend_dir: Path | None = None
     host: str = "127.0.0.1"
     port: int = 8765
@@ -37,6 +59,13 @@ class Settings(BaseSettings):
     upload_staging_gb: float = 100.0
     upload_reserve_gb: float = 5.0
     upload_incomplete_days: int = 7
+    # 上传历史（failed / cancelled 记录 + 其恢复副本）的保留期。
+    # 与 upload_incomplete_days 的区别：后者是"未完成上传的暂存窗口"（清理 staging，
+    # 让中断的上传有机会续传）；这里是"已完成/失败历史的归档窗口"，超期即删除记录与副本。
+    # 0 = 永不自动清理。
+    upload_history_days: int = 30
+    # 终态后台任务的保留期（completed / failed / cancelled）。0 = 永不自动清理。
+    job_retention_days: int = 30
     upload_failed_hours: int = 72
     trash_retention_days: int = 30
     remote_timeout_seconds: float = 30.0
@@ -52,24 +81,6 @@ class Settings(BaseSettings):
     preview_window_seconds: int = 180
     visual_image_model: str = "clip-ViT-B-32"
     visual_text_model: str = "clip-ViT-B-32-multilingual-v1"
-    # Prefer OpenVINO's tested, pre-exported multilingual Whisper model. This
-    # avoids device-specific IR differences from exporting PyTorch weights on
-    # the NAS while retaining compatibility with Optimum Intel.
-    audio_model: str = "OpenVINO/whisper-small-fp16-ov"
-    # INT8 is materially smaller than the FP16 Medium export and avoids
-    # exhausting shared system memory on Intel integrated GPUs such as N100.
-    audio_medium_model: str = "OpenVINO/whisper-medium-int8-ov"
-    audio_model_variant: str = Field(default="small", pattern=r"^(small|medium)$")
-    audio_chunk_seconds: int = Field(default=30, ge=15, le=300)
-    audio_overlap_seconds: int = Field(default=2, ge=0, le=15)
-    audio_stall_seconds: int = Field(default=600, ge=30, le=7200)
-    audio_gpu_stall_seconds: int = Field(default=180, ge=30, le=1800)
-    audio_max_new_tokens: int = Field(default=192, ge=64, le=448)
-    # Kept for environment compatibility with 0.5.19. Runtime decoding uses
-    # the explicit speed/balanced/accuracy profile in SpeechService instead.
-    audio_num_beams: int = Field(default=1, ge=1, le=5)
-    audio_language_policy: str = Field(default="zh_priority", pattern=r"^(zh_priority|auto|zh)$")
-    audio_quality_profile: str = Field(default="accuracy", pattern=r"^(speed|balanced|accuracy)$")
     face_match_threshold: float = 0.72
     embedding_backend: str = "auto"
     ai_cpu_threads: int = Field(default=1, ge=1, le=8)
@@ -125,19 +136,19 @@ class Settings(BaseSettings):
 
     @property
     def thumbnails_dir(self) -> Path:
-        return self.data_dir / "thumbnails"
+        return self.storage_path("thumbnails", "thumbnails")
 
     @property
     def uploads_dir(self) -> Path:
-        return self.data_dir / "query-images"
+        return self.storage_path("query_images", "query-images")
 
     @property
     def upload_staging_dir(self) -> Path:
-        return self.data_dir / "upload-staging"
+        return self.storage_path("upload_staging", "upload-staging")
 
     @property
     def download_staging_dir(self) -> Path:
-        return self.data_dir / "download-staging"
+        return self.storage_path("download_staging", "download-staging")
 
     @property
     def rclone_dir(self) -> Path:
@@ -145,15 +156,15 @@ class Settings(BaseSettings):
 
     @property
     def remote_media_cache_dir(self) -> Path:
-        return self.data_dir / "remote-media-cache"
+        return self.storage_path("remote_cache", "remote-media-cache")
 
     @property
     def preview_dir(self) -> Path:
-        return self.data_dir / "preview-cache"
+        return self.storage_path("preview_cache", "preview-cache")
 
     @property
     def models_dir(self) -> Path:
-        return self.data_dir / "models"
+        return self.storage_path("models", "models")
 
     @property
     def runtime_dir(self) -> Path:
@@ -172,10 +183,13 @@ class Settings(BaseSettings):
         self.thumbnails_dir.mkdir(parents=True, exist_ok=True)
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
         self.upload_staging_dir.mkdir(parents=True, exist_ok=True)
+        self.upload_recovery_dir.mkdir(parents=True, exist_ok=True)
+        self.covers_dir.mkdir(parents=True, exist_ok=True)
         self.download_staging_dir.mkdir(parents=True, exist_ok=True)
         self.rclone_dir.mkdir(parents=True, exist_ok=True)
         self.remote_media_cache_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.upload_staging_dir, 0o700)
+        os.chmod(self.upload_recovery_dir, 0o700)
         os.chmod(self.download_staging_dir, 0o700)
         os.chmod(self.rclone_dir, 0o700)
         os.chmod(self.remote_media_cache_dir, 0o700)

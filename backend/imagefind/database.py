@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 26
 DEFAULT_TAG_GROUP_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -717,15 +717,12 @@ class Database:
                 "WHEN 'prepare_ai_runtime' THEN -10 WHEN 'install_models' THEN -10 "
                 "WHEN 'refresh_path' THEN 10 WHEN 'transfer_upload' THEN 10 "
                 "WHEN 'aria2_download' THEN 10 WHEN 'scan_source' THEN 10 "
-                "WHEN 'index_video' THEN 10 WHEN 'transcribe_audio' THEN 20 "
+                "WHEN 'index_video' THEN 10 "
                 "WHEN 'suggest_tags' THEN 40 ELSE 50 END WHERE priority=50"
             )
             conn.execute(
                 "UPDATE jobs SET priority=10 "
                 "WHERE kind='index_video' AND status='queued' AND priority>=20"
-            )
-            conn.execute(
-                "UPDATE jobs SET priority=20 WHERE kind='transcribe_audio' AND status='queued' AND priority=30"
             )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_jobs_queue_priority "
@@ -735,19 +732,34 @@ class Database:
                 "ALTER TABLE text_entries ADD COLUMN IF NOT EXISTS search_vector tsvector "
                 "GENERATED ALWAYS AS (to_tsvector('simple',coalesce(tokens,''))) STORED"
             )
-            conn.execute("ALTER TABLE text_entries ADD COLUMN IF NOT EXISTS language TEXT")
-            conn.execute("ALTER TABLE text_entries ADD COLUMN IF NOT EXISTS quality_score DOUBLE PRECISION")
-            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS audio_index_revision INTEGER NOT NULL DEFAULT 0")
-            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS audio_detected_language TEXT")
-            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS audio_quality_score DOUBLE PRECISION")
+            # 0.5.46 removes speech transcription. Purge the retained transcripts
+            # and their derived columns, then narrow the recognition-kind
+            # constraint so the retired kind can no longer be stored.
             conn.execute(
-                "ALTER TABLE videos ADD COLUMN IF NOT EXISTS audio_rejected_segments INTEGER NOT NULL DEFAULT 0"
+                "DELETE FROM text_fts WHERE entry_id IN (SELECT id FROM text_entries WHERE kind='audio')"
+            )
+            conn.execute("DELETE FROM text_entries WHERE kind='audio'")
+            conn.execute("DELETE FROM jobs WHERE kind IN ('transcribe_audio','speech_diagnostic')")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_model_version")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_index_revision")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_detected_language")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_quality_score")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_rejected_segments")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_quality_flags_json")
+            conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_quality_repair_revision")
+            conn.execute("ALTER TABLE text_entries DROP COLUMN IF EXISTS language")
+            conn.execute("ALTER TABLE text_entries DROP COLUMN IF EXISTS quality_score")
+            conn.execute(
+                "DO $$ DECLARE constraint_name text; BEGIN "
+                "FOR constraint_name IN SELECT conname FROM pg_constraint "
+                "WHERE conrelid='text_entries'::regclass AND contype='c' "
+                "AND pg_get_constraintdef(oid) LIKE '%kind%' "
+                "LOOP EXECUTE format('ALTER TABLE text_entries DROP CONSTRAINT %I', constraint_name); END LOOP; "
+                "ALTER TABLE text_entries ADD CONSTRAINT text_entries_kind_check "
+                "CHECK(kind IN ('ocr','subtitle','filename','path')); END $$"
             )
             conn.execute(
-                "ALTER TABLE videos ADD COLUMN IF NOT EXISTS audio_quality_flags_json TEXT NOT NULL DEFAULT '[]'"
-            )
-            conn.execute(
-                "ALTER TABLE videos ADD COLUMN IF NOT EXISTS audio_quality_repair_revision INTEGER NOT NULL DEFAULT 0"
+                "DELETE FROM settings WHERE key IN ('speech_config','audio_rebuild','audio_admission_cooldown')"
             )
             conn.execute(
                 "ALTER TABLE videos ADD COLUMN IF NOT EXISTS storage_backend TEXT NOT NULL DEFAULT 'legacy_webdav'"
@@ -760,6 +772,13 @@ class Database:
             conn.execute("ALTER TABLE trash ADD COLUMN IF NOT EXISTS physical_original_path TEXT")
             conn.execute("ALTER TABLE trash ADD COLUMN IF NOT EXISTS physical_trash_path TEXT")
             conn.execute("ALTER TABLE trash ADD COLUMN IF NOT EXISTS physical_size_bytes BIGINT")
+            conn.execute("ALTER TABLE collection_videos DROP CONSTRAINT IF EXISTS collection_videos_video_id_key")
+            conn.execute("ALTER TABLE collection_items DROP CONSTRAINT IF EXISTS collection_items_video_id_key")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_items_membership ON collection_items(collection_id,video_id) WHERE video_id IS NOT NULL")
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS client_task_id TEXT")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_uploads_client_task ON uploads(client_task_id) WHERE client_task_id IS NOT NULL")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_content ON videos(source_id,size_bytes,content_sha256) WHERE content_sha256 IS NOT NULL")
+            conn.execute("CREATE TABLE IF NOT EXISTS upload_content_claims (source_id TEXT NOT NULL,size_bytes BIGINT NOT NULL,sha256 TEXT NOT NULL,upload_id TEXT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,PRIMARY KEY(source_id,size_bytes,sha256))")
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS phase TEXT NOT NULL DEFAULT 'receiving'")
             conn.execute(
                 "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_backend TEXT NOT NULL DEFAULT 'legacy_webdav'"
@@ -783,6 +802,13 @@ class Database:
                 "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS recovery_state TEXT NOT NULL DEFAULT 'receiving'"
             )
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS recovery_mode TEXT")
+            # 「取消并清理暂存」的可查询状态：idle（未请求）/pending（等待在途写入退出）/
+            # done（暂存已删除）/failed（删除失败，保留原因供重试）。
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS cleanup_state TEXT NOT NULL DEFAULT 'idle'")
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS cleanup_error TEXT")
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS cleanup_updated_at TEXT")
+            # 入库完成后回填产出影片，界面才能用真封面（老记录为空，回退到阶段序号块）
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS video_id TEXT")
             conn.execute(
                 "UPDATE videos v SET storage_backend=u.storage_backend,physical_path=u.external_target_path,"
                 "physical_size_bytes=coalesce(u.external_size_bytes,v.size_bytes) FROM ("
@@ -1048,13 +1074,6 @@ CREATE TABLE IF NOT EXISTS videos (
     visual_model_version TEXT,
     ocr_model_version TEXT,
     faces_model_version TEXT,
-    audio_model_version TEXT,
-    audio_index_revision INTEGER NOT NULL DEFAULT 0,
-    audio_detected_language TEXT,
-    audio_quality_score DOUBLE PRECISION,
-    audio_rejected_segments INTEGER NOT NULL DEFAULT 0,
-    audio_quality_flags_json TEXT NOT NULL DEFAULT '[]',
-    audio_quality_repair_revision INTEGER NOT NULL DEFAULT 0,
     storage_backend TEXT NOT NULL DEFAULT 'legacy_webdav',
     physical_path TEXT,
     physical_size_bytes BIGINT,
@@ -1068,6 +1087,10 @@ CREATE TABLE IF NOT EXISTS videos (
 );
 CREATE INDEX IF NOT EXISTS idx_videos_source ON videos(source_id, available);
 CREATE INDEX IF NOT EXISTS idx_videos_status ON videos(status);
+CREATE TABLE IF NOT EXISTS video_covers (
+    video_id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
+    path TEXT, version TEXT, pending_version TEXT
+);
 CREATE TABLE IF NOT EXISTS frames (
     id TEXT PRIMARY KEY,
     video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
@@ -1085,13 +1108,11 @@ CREATE TABLE IF NOT EXISTS text_entries (
     id TEXT PRIMARY KEY,
     video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
     frame_id TEXT REFERENCES frames(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK(kind IN ('ocr','subtitle','audio','filename','path')),
+    kind TEXT NOT NULL CHECK(kind IN ('ocr','subtitle','filename','path')),
     start_ms INTEGER NOT NULL DEFAULT 0,
     end_ms INTEGER NOT NULL DEFAULT 0,
     raw_text TEXT NOT NULL,
     tokens TEXT NOT NULL,
-    language TEXT,
-    quality_score DOUBLE PRECISION,
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_text_video ON text_entries(video_id, start_ms);
@@ -1273,6 +1294,7 @@ CREATE TABLE IF NOT EXISTS uploads (
     message TEXT,
     error TEXT,
     job_id TEXT,
+    video_id TEXT,
     target_key TEXT,
     failure_stage TEXT,
     content_sha256 TEXT,
@@ -1297,6 +1319,9 @@ CREATE TABLE IF NOT EXISTS uploads (
     external_attempts INTEGER NOT NULL DEFAULT 0,
     recovery_state TEXT NOT NULL DEFAULT 'receiving',
     recovery_mode TEXT,
+    cleanup_state TEXT NOT NULL DEFAULT 'idle',
+    cleanup_error TEXT,
+    cleanup_updated_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     expires_at TEXT NOT NULL

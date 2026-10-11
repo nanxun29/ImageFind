@@ -12,6 +12,9 @@ export default defineConfig({
   expect: { timeout: 30_000, toHaveScreenshot: { animations: "disabled", maxDiffPixelRatio: 0.01 } },
   use: {
     baseURL: `http://127.0.0.1:${port}`,
+    launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : undefined,
     locale: "zh-CN",
     timezoneId: "Asia/Shanghai",
     colorScheme: "light",

@@ -1,0 +1,204 @@
+/*
+ * ImageFind 设计令牌（正式前端）
+ *
+ * 来源：已确认原型 `prototype/web-redesign/styles.css` 的 :root 与 :root[data-theme=dark]。
+ * 本文件是正式前端的唯一令牌来源：颜色、主题、排版、间距、圆角、阴影、动效时长与层级。
+ *
+ * 在 styles.css 之后导入，以覆盖旧令牌；随后导入外壳、手机导航和页面规则。
+ *
+ * 命名约定：
+ *   --brand / --brand-strong / --brand-soft   品牌蓝与其中性化变体
+ *   --surface-2 / -3                          递进层级表面
+ *   --line-strong                             强分隔线（进度条轨道、开关轨道）
+ *   --primary-*                               实心主按钮固定浅色品牌蓝，不随深色变浅
+ *   --radius-* / --space-*                    形状与间距
+ *   --motion-*                                过渡时长与缓动
+ */
+
+:root {
+  /* ---- 颜色：浅色 ---- */
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --soft: #f0f3f7;
+  --text: #182132;
+  --muted: #657184;
+  --line: #e7ebf0;
+  --brand: #2463eb;
+  --brand-soft: #eaf0fe;
+  --green: #18785b;
+  --amber: #956119;
+  --red: #b93d4d;
+
+  /* 递进表面与强分隔线：原型未单列，由 --soft/--line 派生，供层级较深的组件使用。 */
+  --surface-2: #f7f9fc;
+  --surface-3: #eef1f6;
+  --line-strong: #d6dce5;
+  /* 旧版规则仍引用 --radius 与 --brand-dark；保留别名直到页面级迁移完成。 */
+  --radius: var(--radius-feature);
+  --brand-dark: #1d55d5;
+  --brand-strong: #1d55d5;
+
+  /* 实心主按钮、上传图标与开关轨道固定为浅色品牌蓝配白字（原型 DESIGN.md 明确要求）。 */
+  --primary-bg: #2463eb;
+  --primary-bg-hover: #1d55d5;
+  --primary-text: #ffffff;
+
+  /* ---- 阴影 ---- */
+  --shadow: 0 20px 70px #14243c24;
+  --shadow-toast: 0 5px 20px #0002;
+  --shadow-popover: 0 22px 60px #101d342b;
+  --overlay: #111c2d70;
+
+  /* ---- 布局 ---- */
+  --side: 218px;
+  --top: 80px;
+  --content-max: 1660px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* ---- 形状 ---- */
+  --radius-field: 8px;
+  --radius-button: 9px;
+  --radius-cover: 10px;
+  --radius-panel: 12px;
+  --radius-feature: 14px;
+  --radius-dialog: 16px;
+  --radius-pill: 999px;
+
+  /* ---- 间距 ---- */
+  --space-1: 4px;
+  --space-2: 7px;
+  --space-3: 10px;
+  --space-4: 14px;
+  --space-5: 18px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+  --control-gap: 8px;
+  --inline-gap: 12px;
+  --grid-gap: 18px;
+  --stack-gap: 20px;
+  --panel-padding: 24px;
+
+  /* ---- 排版 ---- */
+  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-size-h1: 28px;
+  --font-size-h2: 19px;
+  --font-size-h3: 16px;
+  --font-size-body: 14px;
+  --font-size-small: 12px;
+  --font-size-tiny: 11px;
+  --font-weight-heading: 650;
+  --font-weight-strong: 600;
+  --line-height-body: 1.6;
+
+  /* ---- 触控与命中区 ---- */
+  --tap-min: 44px;
+
+  /* ---- 动效 ---- */
+  --motion-color: 180ms;
+  --motion-image: 350ms;
+  --motion-feature: 800ms;
+  --motion-page: 220ms;
+  --motion-toast: 200ms;
+  --motion-skeleton: 1.4s;
+  --ease-standard: cubic-bezier(.4, 0, .2, 1);
+  --ease-sheet: cubic-bezier(.22, .72, .24, 1);
+
+  /* ---- 层级 ---- */
+  --z-sidebar: 30;
+  --z-topbar: 50;
+  --z-sticky: 60;
+  --z-backdrop: 140;
+  --z-sheet: 141;
+  --z-toast: 180;
+  --z-skip-link: 200;
+
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  --bg: #10151e;
+  --surface: #181f2b;
+  --soft: #222c3a;
+  --text: #edf2f9;
+  --muted: #a0adc0;
+  --line: #2b3646;
+  --brand: #80a8ff;
+  --brand-soft: #243653;
+  --green: #7cd7b1;
+  --amber: #efc77f;
+  --red: #ff9aa8;
+
+  --surface-2: #1c2431;
+  --surface-3: #26313f;
+  --line-strong: #3a4658;
+  --brand-dark: #9cbaff;
+  --brand-strong: #9cbaff;
+
+  /* 实心主按钮在深色下仍固定浅色品牌蓝配白字。 */
+  --primary-bg: #2463eb;
+  --primary-bg-hover: #1d55d5;
+  --primary-text: #ffffff;
+
+  --shadow: 0 20px 70px #0008;
+  --shadow-toast: 0 5px 20px #0006;
+  --shadow-popover: 0 22px 60px #0009;
+  --overlay: #0009;
+
+  color-scheme: dark;
+}
+
+/* 跟随系统：JS 会把解析后的结果写回 html[data-theme]，
+   data-theme-preference=system 时深色媒体查询提供与 JS 一致的兜底，避免首帧闪烁。 */
+@media (prefers-color-scheme: dark) {
+  html[data-theme-preference="system"]:not([data-theme]) {
+    --bg: #10151e;
+    --surface: #181f2b;
+    --soft: #222c3a;
+    --text: #edf2f9;
+    --muted: #a0adc0;
+    --line: #2b3646;
+    --brand: #80a8ff;
+    --brand-soft: #243653;
+    --green: #7cd7b1;
+    --amber: #efc77f;
+    --red: #ff9aa8;
+    --surface-2: #1c2431;
+    --surface-3: #26313f;
+    --line-strong: #3a4658;
+    --shadow: 0 20px 70px #0008;
+    --overlay: #0009;
+    color-scheme: dark;
+  }
+}
+
+/* 减少动画：系统偏好与产品内开关（html.reduce-motion）都关闭动画与过渡。 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-color: 0ms;
+    --motion-image: 0ms;
+    --motion-feature: 0ms;
+    --motion-page: 0ms;
+    --motion-toast: 0ms;
+    --motion-skeleton: 0ms;
+  }
+}
+
+html.reduce-motion {
+  --motion-color: 0ms;
+  --motion-image: 0ms;
+  --motion-feature: 0ms;
+  --motion-page: 0ms;
+  --motion-toast: 0ms;
+  --motion-skeleton: 0ms;
+}
+
+/* ---- 断点令牌 ----
+ * CSS 自定义属性不能在媒体查询条件里使用，这里只作为实现与文档的对照表：
+ *   >=1600px  内容内边距 40px 56px；首页主卡最小高 370px；媒体列间距 26px
+ *   <=1180px  侧栏 190px；内容 28px 26px；媒体 3 列
+ *   721-900px 侧栏收为 76px 图标轨道；设置导航横排
+ *   <=720px   隐藏侧栏；使用顶部导航与频道，无固定底栏
+ *   <=359px   内容左右 15px
+ */

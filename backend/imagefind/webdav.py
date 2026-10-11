@@ -59,7 +59,9 @@ try:
     _sync_file_range = _libc.sync_file_range
     _sync_file_range.argtypes = [ctypes.c_int, ctypes.c_longlong, ctypes.c_longlong, ctypes.c_uint]
     _sync_file_range.restype = ctypes.c_int
-except (AttributeError, OSError):  # pragma: no cover - non-Linux fallback
+except (AttributeError, OSError, TypeError):  # pragma: no cover - non-Linux fallback
+    # Windows raises TypeError from ctypes.CDLL(None); macOS raises AttributeError
+    # because libc has no sync_file_range.  Both must fall back to plain writes.
     _sync_file_range = None
 _path_locks_guard = threading.Lock()
 _path_locks: dict[str, threading.Lock] = {}

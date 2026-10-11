@@ -416,6 +416,8 @@ def downgrade_to_v1_logical_backup(
     counts.pop("collection_tags")
     counts.pop("video_markers")
     counts.pop("video_tombstones")
+    counts.pop("video_covers")
+    connection.execute("DROP TABLE video_covers")
     connection.execute("DROP TABLE video_tombstones")
     connection.execute("DROP TABLE collection_tags")
     connection.execute("DROP TABLE video_markers")

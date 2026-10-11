@@ -7,6 +7,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api.dart';
 import 'models.dart';
 import 'offline_database.dart';
+import 'transfer_host.dart';
 
 final secureStorageProvider = Provider<FlutterSecureStorage>(
   (ref) => const FlutterSecureStorage(),
@@ -54,18 +55,56 @@ class SessionController extends StateNotifier<SessionState> {
   }
   final ImageFindApi api;
 
+  /// Upper bound for restore/verify so the splash screen can never hang.
+  static const bootstrapTimeout = Duration(seconds: 15);
+
+  /// A lossy LAN can lose the first verification requests without the session
+  /// actually being invalid; dropping straight to the connect screen there
+  /// forced a full manual re-login for a network hiccup.
+  static const verificationAttempts = 3;
+
   Future<void> bootstrap() async {
-    final hadSession = await api.restore();
-    if (hadSession && await api.verifySession()) {
-      state = const SessionState(stage: SessionStage.authenticated);
-    } else {
-      state = const SessionState(stage: SessionStage.disconnected);
+    try {
+      final hadSession = await api.restore().timeout(bootstrapTimeout);
+      if (!hadSession) {
+        if (mounted)
+          state = const SessionState(stage: SessionStage.disconnected);
+        return;
+      }
+      var verified = false;
+      for (
+        var attempt = 0;
+        attempt < verificationAttempts && !verified;
+        attempt++
+      ) {
+        if (attempt > 0) {
+          await Future<void>.delayed(Duration(seconds: attempt * 2));
+        }
+        try {
+          verified = await api.verifySession().timeout(bootstrapTimeout);
+        } on Object {
+          if (!mounted) return;
+          verified = false;
+        }
+      }
+      if (!mounted) return;
+      state = verified
+          ? const SessionState(stage: SessionStage.authenticated)
+          : const SessionState(stage: SessionStage.disconnected);
+    } catch (error) {
+      if (!mounted) return;
+      state = SessionState(
+        stage: SessionStage.disconnected,
+        error: error is ApiException ? error.message : '未能恢复上次的登录状态，请重新连接服务器。',
+      );
     }
   }
 
   Future<bool> connect(String url) async {
     state = state.copyWith(busy: true, clearError: true);
     try {
+      if (AndroidTransferHost.supported)
+        await AndroidTransferHost.instance.command('sessionLost');
       final status = await api.connect(url);
       state = SessionState(
         stage: status.configured ? SessionStage.login : SessionStage.setup,
@@ -98,6 +137,8 @@ class SessionController extends StateNotifier<SessionState> {
   }
 
   Future<void> logout() async {
+    if (AndroidTransferHost.supported)
+      await AndroidTransferHost.instance.command('sessionLost');
     await api.logout();
     state = const SessionState(stage: SessionStage.disconnected);
   }

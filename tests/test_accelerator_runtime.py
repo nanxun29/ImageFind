@@ -111,57 +111,6 @@ def test_accelerator_reset_without_prior_inference_remains_never_loaded(monkeypa
     assert faces["last_verified_at"] is None
 
 
-def test_accelerator_cpu_verification_is_transient_but_can_become_fallback(
-    monkeypatch,
-    tmp_path: Path,
-):
-    _openvino(monkeypatch, ["CPU", "GPU.0"])
-    _render_nodes(monkeypatch, [Path("/dev/dri/renderD128")])
-    service = AcceleratorService(Settings(data_dir=tmp_path))
-
-    service.mark_ready("audio", "GPU.0", ["GPU.0"])
-    service.mark_verifying_cpu("audio")
-
-    verifying = service.status()["components"]["audio"]
-    assert verifying["state"] == "verifying_cpu"
-    assert verifying["actual_device"] == "CPU"
-    assert service.device_for("audio") == "GPU.0"
-    assert service.fall_back("audio", "CPU sample contained speech", stage="empty_result") is True
-
-    fallback = service.status()["components"]["audio"]
-    assert fallback["state"] == "fallback"
-    assert fallback["actual_device"] == "CPU"
-    assert service.device_for("audio") == "CPU"
-
-
-def test_audio_transient_device_failures_only_open_circuit_after_three_tasks(
-    monkeypatch,
-    tmp_path: Path,
-):
-    _openvino(monkeypatch, ["CPU", "GPU.0"])
-    _render_nodes(monkeypatch, [Path("/dev/dri/renderD128")])
-    service = AcceleratorService(Settings(data_dir=tmp_path))
-
-    assert service.record_transient_failure("audio", "stall one", stage="inference_stall") is False
-    assert service.device_for("audio") == "GPU.0"
-    assert service.record_transient_failure("audio", "stall two", stage="inference_stall") is False
-    assert service.device_for("audio") == "GPU.0"
-    assert service.record_transient_failure("audio", "stall three", stage="inference_stall") is True
-
-    status = service.status()["components"]["audio"]
-    assert status["state"] == "fallback"
-    assert status["fallback_scope"] == "component"
-    assert status["circuit_state"] == "open"
-    assert status["failure_count"] == 3
-    assert status["retry_at"]
-    assert service.device_for("audio") == "CPU"
-
-    service.mark_inference_success("audio", "GPU.0", ["GPU.0"])
-    status = service.status()["components"]["audio"]
-    assert status["circuit_state"] == "closed"
-    assert status["failure_count"] == 0
-
-
 def test_accelerator_reports_render_permission_problem(monkeypatch, tmp_path: Path):
     _openvino(monkeypatch, ["CPU"])
     _render_nodes(monkeypatch, [Path("/dev/dri/renderD128")], accessible=False)
@@ -210,6 +159,125 @@ def test_gpu_sysfs_metrics_need_two_samples_and_do_not_invent_shared_vram(
     assert second["engines"] == {"card0/rcs0": 50.0}
     assert second["memory_supported"] is False
     assert second["memory_total_bytes"] is None
+
+
+def test_gpu_metrics_fall_back_to_imagefind_process_fdinfo(monkeypatch, tmp_path: Path):
+    _openvino(monkeypatch, ["CPU", "GPU.0"])
+    _render_nodes(monkeypatch, [Path("/dev/dri/renderD128")])
+    monkeypatch.setattr(accelerator_module.os, "geteuid", lambda: 1000, raising=False)
+    service = AcceleratorService(Settings(data_dir=tmp_path))
+    proc_root = Path("/proc")
+    process = proc_root / "123"
+    fdinfo = process / "fdinfo"
+    descriptor = fdinfo / "4"
+    original_glob = Path.glob
+    original_iterdir = Path.iterdir
+    original_stat = Path.stat
+    original_read_text = Path.read_text
+    values = iter((1_000_000_000, 1_400_000_000))
+
+    def fake_glob(path: Path, pattern: str):
+        if path == Path("/sys/class/drm") and pattern in {"card*/engine/*/busy", "card*/device"}:
+            return iter(())
+        return original_glob(path, pattern)
+
+    def fake_iterdir(path: Path):
+        if path == proc_root:
+            return iter((process,))
+        if path == fdinfo:
+            return iter((descriptor,))
+        return original_iterdir(path)
+
+    class Stat:
+        st_uid = 1000
+
+    monkeypatch.setattr(Path, "glob", fake_glob)
+    monkeypatch.setattr(Path, "iterdir", fake_iterdir)
+    monkeypatch.setattr(
+        Path,
+        "stat",
+        lambda path, *args, **kwargs: Stat() if path == process else original_stat(path, *args, **kwargs),
+    )
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda path, **kwargs: (
+            "drm-driver:\ti915\n"
+            f"drm-engine-render:\t{next(values)} ns\n"
+            "drm-active-system0:\t1024 KiB\n"
+        )
+        if path == descriptor
+        else original_read_text(path, **kwargs),
+    )
+    clock = iter((10.0, 11.0))
+    monkeypatch.setattr(accelerator_module.time, "monotonic", lambda: next(clock))
+
+    first = service.hardware_metrics()
+    second = service.hardware_metrics()
+    assert first["collector"] == "drm_fdinfo_process"
+    assert first["utilization_percent"] is None
+    assert second["utilization_percent"] == 40.0
+    assert second["engines"] == {"imagefind/render": 40.0}
+    assert second["memory_used_bytes"] == 1024 * 1024
+
+
+def test_gpu_fdinfo_metrics_deduplicate_the_same_drm_client(monkeypatch, tmp_path: Path):
+    _openvino(monkeypatch, ["CPU", "GPU.0"])
+    _render_nodes(monkeypatch, [Path("/dev/dri/renderD128")])
+    monkeypatch.setattr(accelerator_module.os, "geteuid", lambda: 1000, raising=False)
+    service = AcceleratorService(Settings(data_dir=tmp_path))
+    proc_root = Path("/proc")
+    process = proc_root / "123"
+    fdinfo = process / "fdinfo"
+    descriptors = (fdinfo / "4", fdinfo / "5")
+    original_glob = Path.glob
+    original_iterdir = Path.iterdir
+    original_stat = Path.stat
+    original_read_text = Path.read_text
+    engine_value = {"value": 1_000_000_000}
+
+    def fake_glob(path: Path, pattern: str):
+        if path == Path("/sys/class/drm") and pattern in {"card*/engine/*/busy", "card*/device"}:
+            return iter(())
+        return original_glob(path, pattern)
+
+    def fake_iterdir(path: Path):
+        if path == proc_root:
+            return iter((process,))
+        if path == fdinfo:
+            return iter(descriptors)
+        return original_iterdir(path)
+
+    class Stat:
+        st_uid = 1000
+
+    monkeypatch.setattr(Path, "glob", fake_glob)
+    monkeypatch.setattr(Path, "iterdir", fake_iterdir)
+    monkeypatch.setattr(
+        Path,
+        "stat",
+        lambda path, *args, **kwargs: Stat() if path == process else original_stat(path, *args, **kwargs),
+    )
+
+    def fake_read_text(path: Path, **kwargs):
+        if path in descriptors:
+            return os.linesep.join(
+                (
+                    "drm-driver: i915",
+                    "drm-client-id: 42",
+                    f"drm-engine-render: {engine_value['value']} ns",
+                )
+            )
+        return original_read_text(path, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    clock = iter((10.0, 11.0))
+    monkeypatch.setattr(accelerator_module.time, "monotonic", lambda: next(clock))
+
+    service.hardware_metrics()
+    engine_value["value"] = 1_400_000_000
+    second = service.hardware_metrics()
+    assert second["utilization_percent"] == 40.0
 
 
 def test_visual_models_refuse_runtime_export_and_require_persisted_ir(tmp_path: Path):

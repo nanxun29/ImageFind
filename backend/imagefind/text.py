@@ -38,8 +38,9 @@ def search_tokens(value: str) -> list[str]:
 def chinese_variants(value: str) -> list[str]:
     """Return normalized simplified/traditional query variants.
 
-    Conversion happens at query time so existing transcripts become searchable
-    immediately after an upgrade and never need an expensive AI re-index.
+    Conversion happens at query time so existing indexed text becomes
+    searchable immediately after an upgrade and never needs an expensive AI
+    re-index.
     """
     normalized = normalize_text(value)
     variants = [normalized]

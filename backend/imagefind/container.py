@@ -13,9 +13,12 @@ from watchfiles import awatch
 from .accelerator import AcceleratorService
 from .backups import BackupService
 from .config import Settings
+from .content_hashes import ContentHashes
+from .covers import CoverService
 from .database import Database, utcnow
 from .deletion import VideoDeletionService
-from .diagnostics import Diagnostics
+from .diagnostics import Diagnostics, MaintenanceState
+from .direct_access import DirectAccessService
 from .downloads import DownloadService
 from .events import EventBroker
 from .indexer import Indexer
@@ -37,9 +40,8 @@ from .scanner import Scanner
 from .search import SearchService
 from .security import AuthService, SecretStore
 from .sources import SourceService
-from .speech import SPEECH_INDEX_REVISION, AudioIndexer, SpeechService
-from .speech_quality import normalize_language, transcript_quality
 from .storage import StorageService
+from .storage_locations import StorageGate, StorageLocations
 from .tags import TagSuggestionService
 from .uploads import UploadService
 from .usage import StorageUsageService
@@ -52,8 +54,12 @@ class Services:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.diagnostics = Diagnostics()
+        self.maintenance = MaintenanceState()
         self.db = Database(settings.database_path)
         self.db.initialize()
+        self.settings.storage_paths = self.db.setting("storage_paths", {}) or {}
+        self.settings.prepare()
+        self.storage_gate = StorageGate()
         configured_hf_endpoint = self.db.setting("model_hf_endpoint", settings.model_hf_endpoint)
         if isinstance(configured_hf_endpoint, str) and configured_hf_endpoint:
             # Move the former overseas default to the domestic mirror. Explicit
@@ -68,17 +74,6 @@ class Services:
         configured_pytorch_index = self.db.setting("pytorch_index_url", settings.pytorch_index_url)
         if isinstance(configured_pytorch_index, str):
             self.settings.pytorch_index_url = configured_pytorch_index
-        speech_config = self.db.setting("speech_config", {})
-        if isinstance(speech_config, dict):
-            language_policy = speech_config.get("language_policy")
-            quality_profile = speech_config.get("quality_profile")
-            model_variant = speech_config.get("model_variant")
-            if language_policy in {"zh_priority", "auto", "zh"}:
-                self.settings.audio_language_policy = language_policy
-            if quality_profile in {"speed", "balanced", "accuracy"}:
-                self.settings.audio_quality_profile = quality_profile
-            if model_variant in {"small", "medium"}:
-                self.settings.audio_model_variant = model_variant
         self.secrets = SecretStore(settings.data_dir / ".secret-key")
         self.auth = AuthService(self.db, settings.session_days)
         self.runtime_tools = RuntimeToolManager(settings)
@@ -88,9 +83,12 @@ class Services:
         self.storage = StorageService(self.db, settings, self.sources, self.resources)
         self.openlist_native = OpenListNativeService(self.db, settings, self.sources, self.secrets)
         self.storage.openlist_native = self.openlist_native
+        self.direct_access = DirectAccessService(self.db, self.sources, self.openlist_native)
         self.vectors = make_vector_store(self.db)
         self.events = EventBroker()
-        self.jobs = JobQueue(self.db, settings.job_poll_seconds, self.resources, self.events)
+        self.jobs = JobQueue(
+            self.db, settings.job_poll_seconds, self.resources, self.events, settings=settings
+        )
         self.backups = BackupService(self.db, settings, self.secrets, self.jobs)
         self.uploads = UploadService(self.db, settings, self.jobs, self.storage, self.openlist_native)
         self.downloads = DownloadService(self.db, settings, self.jobs, self.storage)
@@ -107,7 +105,6 @@ class Services:
         self.embeddings = IsolatedEmbeddingService(settings, self.accelerator, self.inference)
         self.ocr = IsolatedOcrService(settings, self.accelerator, self.inference)
         self.faces = IsolatedFaceService(settings, self.accelerator, self.inference)
-        self.speech = SpeechService(settings, self.accelerator, self.runtime_tools)
         self.models = ModelManager(
             settings,
             self.embeddings,
@@ -115,32 +112,11 @@ class Services:
             self.faces,
             self.db,
             self.secrets,
-            speech=self.speech,
         )
-        variants = self.models.audio_variants()
-        active_medium = variants.get("medium") or {}
-        available_small = variants.get("small") or {}
-        if (
-            self.settings.audio_model_variant == "medium"
-            and active_medium.get("needs_update")
-            and available_small.get("installed")
-        ):
-            # 0.5.22 used a much larger FP16 Medium export. Keep the old files
-            # available for atomic replacement, but never start new jobs with
-            # that stale variant after the INT8 upgrade.
-            self.settings.audio_model_variant = "small"
-            value = dict(speech_config) if isinstance(speech_config, dict) else {}
-            value.update(
-                {
-                    "language_policy": self.settings.audio_language_policy,
-                    "quality_profile": self.settings.audio_quality_profile,
-                    "model_variant": "small",
-                }
-            )
-            self.db.set_setting("speech_config", value)
-            logger.warning("Whisper Medium FP16 需要更新为 INT8，已暂时切回 Small")
         self.runtime_tools.set_client_factory(self.models._client)
         self.media = MediaService(settings, self.runtime_tools, self.remote_cache)
+        self.covers = CoverService(self.db, self.jobs, self.media, settings)
+        self.jobs.register("set_video_cover", self.covers.handle)
         self.preview = PreviewService(self.db, settings, self.media)
         self.deletions = VideoDeletionService(
             self.db, self.jobs, self.storage, self.vectors, self.preview, settings, self.remote_cache
@@ -158,7 +134,6 @@ class Services:
             settings.face_match_threshold,
             self.models,
         )
-        self.audio_indexer = AudioIndexer(self.db, self.jobs, self.media, self.speech, self.models)
         self.search = SearchService(self.db, self.embeddings, self.vectors)
         self.tag_suggestions = TagSuggestionService(self.db, self.embeddings, self.vectors, self.jobs)
         self.remote_semaphore = asyncio.Semaphore(max(1, settings.remote_max_connections))
@@ -190,13 +165,16 @@ class Services:
         self.jobs.register("scan_source", self.scanner.handle)
         self.jobs.register("refresh_path", self.scanner.handle_refresh)
         self.jobs.register("index_video", self.indexer.handle)
-        self.jobs.register("transcribe_audio", self.audio_indexer.handle)
         self.jobs.register("transfer_upload", self.uploads.handle)
         self.jobs.register("install_models", self._install_models)
         self.jobs.register("prepare_ai_runtime", self._prepare_ai_runtime)
         self.jobs.register("suggest_tags", self.tag_suggestions.handle)
         self.jobs.register("aria2_download", self.downloads.handle)
         self.jobs.register("backup_export", self._backup_export)
+        self.content_hashes = ContentHashes(self)
+        self.jobs.register("hash_media", self.content_hashes.handle)
+        self.storage_locations = StorageLocations(self)
+        self.jobs.storage_gate = self.storage_gate
         self._background: list[asyncio.Task] = []
         self._stop = asyncio.Event()
 
@@ -206,7 +184,7 @@ class Services:
     async def _install_models(self, job_id: str, payload: dict) -> None:
         archive_path = Path(payload["archive_path"]) if payload.get("archive_path") else None
         component = str(payload.get("component") or "all")
-        labels = {"visual": "画面语义", "ocr": "OCR 文字", "faces": "人物识别", "audio": "音频识别", "all": "完整"}
+        labels = {"visual": "画面语义", "ocr": "OCR 文字", "faces": "人物识别", "all": "完整"}
 
         def progress(value: float, message: str) -> None:
             self.jobs.update(job_id, value, message)
@@ -220,7 +198,6 @@ class Services:
                 archive_path=archive_path,
                 progress=progress,
                 component=component,
-                variant=payload.get("variant"),
             )
             queued = await asyncio.to_thread(self.reconcile_ai)
             warnings = result["manifest"].get("warnings") or []
@@ -236,10 +213,10 @@ class Services:
 
     async def _prepare_ai_runtime(self, job_id: str, payload: dict) -> None:
         requested = payload.get("components") or []
-        components = [component for component in ("visual", "ocr", "faces", "audio") if component in requested]
+        components = [component for component in ("visual", "ocr", "faces") if component in requested]
         if not components:
             return
-        labels = {"visual": "画面语义", "ocr": "OCR 文字", "faces": "人物识别", "audio": "音频识别"}
+        labels = {"visual": "画面语义", "ocr": "OCR 文字", "faces": "人物识别"}
         for index, component in enumerate(components):
 
             def runtime_progress(value: float, message: str, *, offset: int = index) -> None:
@@ -304,69 +281,30 @@ class Services:
                         ),
                     )
 
-    def _cancel_audio_for_pending_model_install(self) -> int:
-        with self.db.read() as conn:
-            rows = conn.execute(
-                "SELECT payload_json FROM jobs WHERE kind='install_models' AND status IN ('queued','running')"
-            ).fetchall()
-            prepare_rows = conn.execute(
-                "SELECT payload_json FROM jobs WHERE kind='prepare_ai_runtime' AND status IN ('queued','running')"
-            ).fetchall()
-        pending_audio = False
-        for row in rows:
-            try:
-                payload = json.loads(row["payload_json"])
-            except (TypeError, json.JSONDecodeError):
-                payload = {}
-            component = str(payload.get("component") or "all")
-            if component in {"audio", "all"} or payload.get("archive_path"):
-                pending_audio = True
-                break
-        if not pending_audio:
-            for row in prepare_rows:
-                try:
-                    payload = json.loads(row["payload_json"])
-                except (TypeError, json.JSONDecodeError):
-                    payload = {}
-                components = payload.get("components")
-                if isinstance(components, list) and "audio" in components:
-                    pending_audio = True
-                    break
-        if not pending_audio:
-            return 0
-        cancelled = self.jobs.cancel_by_kind("transcribe_audio")
-        if cancelled:
-            logger.warning("cancelled %s audio transcription jobs blocked by model installation", len(cancelled))
-        return len(cancelled)
-
     def queue_missing_ai_runtime(self) -> str | None:
-        components = self.models.missing_runtime_components()
-        health = self.models.component_health()
-        outdated_audio = health.get("audio", {}).get("state") == "outdated"
-        if not components and not outdated_audio:
+        from .recognition import recognition_config
+        enabled = recognition_config(self.db)
+        components = [component for component in self.models.missing_runtime_components() if enabled.get(component, True)]
+        if not components:
             return None
-        job_ids = []
-        if outdated_audio:
-            job_ids.append(
-                self.jobs.enqueue(
-                    "install_models",
-                    {"component": "audio"},
-                    dedupe_key="install-model:audio",
-                )
-            )
-        job_ids.extend(
+        job_ids = [
             self.jobs.enqueue(
                 "prepare_ai_runtime",
                 {"components": [component]},
                 dedupe_key=f"prepare-ai-runtime:{component}",
             )
             for component in components
-            if not (component == "audio" and outdated_audio)
-        )
+        ]
         return job_ids[0]
 
-    def reconcile_ai(self) -> list[str]:
+    def reconcile_ai(self, manual: bool = True) -> list[str]:
         versions = self.models.runnable_component_versions()
+        if manual:
+            self.db.set_setting("recognition_manual_pending", [])
+        else:
+            for component in self.db.setting("recognition_manual_pending", []):
+                if component in versions:
+                    versions[component] = None
         if not any(versions.values()):
             return []
         with self.db.read() as conn:
@@ -386,7 +324,7 @@ class Services:
                     transient_index_video_ids.add(str(payload["video_id"]))
             rows = conn.execute(
                 "SELECT id,status,fingerprint,indexed_fingerprint,basic_fingerprint,visual_model_version,"
-                "ocr_model_version,faces_model_version,audio_model_version "
+                "ocr_model_version,faces_model_version "
                 "FROM videos WHERE available=1 ORDER BY created_at"
             ).fetchall()
         queued: list[str] = []
@@ -417,84 +355,7 @@ class Services:
                         dedupe_key=f"index:{row['id']}",
                     )
                 )
-            elif basic_ready and versions.get("audio") and row["audio_model_version"] != versions["audio"]:
-                queued.append(
-                    self.jobs.enqueue(
-                        "transcribe_audio",
-                        {"video_id": row["id"]},
-                        dedupe_key=f"audio:{row['id']}",
-                    )
-                )
         return queued
-
-    def reconcile_audio_quality(self) -> dict[str, int]:
-        """Keep legacy text searchable while scheduling the revised pipeline."""
-
-        with self.db.read() as conn:
-            rows = conn.execute(
-                "SELECT v.id,v.audio_detected_language,v.audio_quality_score,v.audio_rejected_segments,"
-                "e.id AS entry_id,e.start_ms,e.end_ms,e.raw_text "
-                "FROM videos v LEFT JOIN text_entries e ON e.video_id=v.id AND e.kind='audio' "
-                "WHERE v.available=1 AND v.audio_model_version IS NOT NULL AND v.audio_index_revision<? "
-                "ORDER BY v.id,e.start_ms,e.id",
-                (SPEECH_INDEX_REVISION,),
-            ).fetchall()
-        grouped: dict[str, list] = {}
-        languages: dict[str, str | None] = {}
-        prior_quality: dict[str, float | None] = {}
-        prior_rejected: dict[str, int] = {}
-        for row in rows:
-            grouped.setdefault(row["id"], []).append(row)
-            languages[row["id"]] = row["audio_detected_language"]
-            prior_quality[row["id"]] = row["audio_quality_score"]
-            prior_rejected[row["id"]] = int(row["audio_rejected_segments"] or 0)
-        flagged = current = 0
-        for video_id, entries in grouped.items():
-            scored = []
-            bad_ids: list[str] = []
-            flags: list[str] = []
-            language = normalize_language(languages.get(video_id))
-            suspicious_language = language in {"nn", "jw"} or (
-                self.settings.audio_language_policy == "zh_priority" and language not in {None, "zh"}
-            )
-            legacy_low_quality = (
-                prior_quality.get(video_id) is not None and float(prior_quality[video_id]) < 0.55
-            ) or prior_rejected.get(video_id, 0) > 0
-            if suspicious_language:
-                flags.append("untrusted_language")
-            if legacy_low_quality:
-                flags.append("legacy_low_quality")
-            for entry in entries:
-                if not entry["entry_id"]:
-                    continue
-                quality = transcript_quality(
-                    entry["raw_text"],
-                    max(1, int(entry["end_ms"] or 1) - int(entry["start_ms"] or 0)),
-                    expected_language=languages.get(video_id),
-                )
-                scored.append(quality.score)
-                flags.extend(quality.flags)
-                if not quality.accepted:
-                    bad_ids.append(entry["entry_id"])
-            # Revision 4 changes language selection, segmentation and decoding.
-            # Structural checks cannot prove old words were heard correctly,
-            # therefore every prior revision is stale. Existing entries remain
-            # searchable until the replacement transaction succeeds.
-            flags.append("legacy_speech_pipeline")
-            with self.db.transaction() as conn:
-                conn.execute(
-                    "UPDATE videos SET audio_model_version=NULL,audio_quality_score=?,"
-                    "audio_rejected_segments=?,audio_quality_flags_json=?,updated_at=? WHERE id=?",
-                    (
-                        min(scored) if scored else float(prior_quality.get(video_id) or 0),
-                        max(len(bad_ids), prior_rejected.get(video_id, 0)),
-                        json.dumps(list(dict.fromkeys(flags)), ensure_ascii=False, separators=(",", ":")),
-                        utcnow(),
-                        video_id,
-                    ),
-                )
-                flagged += 1
-        return {"scanned": len(grouped), "flagged": flagged, "current": current}
 
     async def start(self) -> None:
         self.events.bind()
@@ -504,21 +365,15 @@ class Services:
         recovered_uploads = await asyncio.to_thread(self.uploads.recover_pending)
         if recovered_uploads:
             logger.warning("reconnected %s unfinished uploads", recovered_uploads)
-        cleaned_audio_workers = await asyncio.to_thread(self.speech.cleanup_orphaned_workers)
-        if cleaned_audio_workers:
-            logger.warning("cleaned %s orphaned audio workers during startup", cleaned_audio_workers)
-        cleaned_audio_workdirs = await asyncio.to_thread(self.speech.cleanup_stale_workdirs)
-        if cleaned_audio_workdirs:
-            logger.warning("cleaned %s stale audio work directories during startup", cleaned_audio_workdirs)
+        await asyncio.to_thread(self.models.cleanup_audio_artifacts)
         recovered_deleting = await asyncio.to_thread(self.deletions.recover_stale_deleting)
         if recovered_deleting:
             logger.warning("recovered %s stale visible deleting videos", recovered_deleting)
         await asyncio.to_thread(self._migrate_legacy_deletes)
         self.queue_missing_ai_runtime()
-        await asyncio.to_thread(self._cancel_audio_for_pending_model_install)
         # Reconcile already-operational components after upgrades as well as
         # immediately after an install. Active dedupe keys make this idempotent.
-        reconciled_ai = await asyncio.to_thread(self.reconcile_ai)
+        reconciled_ai = await asyncio.to_thread(self.reconcile_ai, False)
         if reconciled_ai:
             logger.warning(
                 "queued %s safe AI reconciliation jobs, including recoverable lock failures",
@@ -536,33 +391,14 @@ class Services:
             asyncio.create_task(self._scheduled_scans(), name="imagefind-periodic-scanner"),
             asyncio.create_task(self._watch_manager(), name="imagefind-watch-manager"),
             asyncio.create_task(self._maintenance(), name="imagefind-maintenance"),
-            asyncio.create_task(self._repair_legacy_audio_quality(), name="imagefind-speech-quality-repair"),
             asyncio.create_task(self.diagnostics.monitor(self._stop), name="imagefind-loop-monitor"),
         ]
-
-    async def _repair_legacy_audio_quality(self) -> None:
-        """Audit legacy transcripts after the API and workers are available."""
-
-        try:
-            result = await asyncio.to_thread(self.reconcile_audio_quality)
-            if result["flagged"]:
-                queued = await asyncio.to_thread(self.reconcile_ai)
-                logger.warning(
-                    "flagged %s legacy audio transcripts and queued %s repair jobs",
-                    result["flagged"],
-                    len(queued),
-                )
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("legacy audio quality reconciliation failed")
 
     async def stop(self) -> None:
         self._stop.set()
         self.jobs.stop()
         for task in self._background:
             task.cancel()
-        await asyncio.to_thread(self.speech.close)
         await asyncio.to_thread(self.inference.close)
         for task in self._background:
             with contextlib.suppress(asyncio.CancelledError):
@@ -595,7 +431,13 @@ class Services:
             except TimeoutError:
                 pass
             try:
-                recovered = await asyncio.to_thread(self.uploads.recover_pending)
+                if self.storage_gate.enter():
+                    try:
+                        recovered = await asyncio.to_thread(self.uploads.recover_pending)
+                    finally:
+                        self.storage_gate.leave()
+                else:
+                    recovered = 0
                 if recovered:
                     logger.warning("reconnected %s orphaned uploads while running", recovered)
             except Exception:
@@ -607,7 +449,30 @@ class Services:
 
     async def _scheduled_scans(self) -> None:
         while not self._stop.is_set():
-            await asyncio.to_thread(self.uploads.cleanup)
+            # 上传清理与终态任务清理都跑在这里：线上的僵尸 running 行也由这一趟顺手修掉。
+            try:
+                if self.storage_gate.enter():
+                    try:
+                        cleaned = await asyncio.to_thread(self.uploads.cleanup)
+                    finally:
+                        self.storage_gate.leave()
+                else:
+                    cleaned = 0
+                self.maintenance.record_upload_cleanup(int(cleaned or 0))
+            except Exception:
+                logger.exception("periodic upload cleanup failed; the next sweep will retry")
+            try:
+                purged = await asyncio.to_thread(self.jobs.purge_expired)
+                self.maintenance.record_job_purge(int((purged or {}).get("removed", 0)))
+            except Exception:
+                logger.exception("periodic job purge failed; the next sweep will retry")
+            try:
+                lost = await asyncio.to_thread(self.jobs.recover_lost_heartbeats)
+                self.maintenance.record_lost_process_recovery(
+                    int((lost or {}).get("requeued", 0)), int((lost or {}).get("failed", 0))
+                )
+            except Exception:
+                logger.exception("lost-process recovery failed; the next sweep will retry")
             await asyncio.to_thread(self.storage.purge_expired)
             for source in self.sources.list_sources():
                 if source["enabled"]:
@@ -626,8 +491,12 @@ class Services:
         while not self._stop.is_set():
             now = time.monotonic()
             try:
-                await asyncio.to_thread(self._cleanup_expired_state)
-                await asyncio.to_thread(self.backups.cleanup_exports)
+                if self.storage_gate.enter():
+                    try:
+                        await asyncio.to_thread(self._cleanup_expired_state)
+                        await asyncio.to_thread(self.backups.cleanup_exports)
+                    finally:
+                        self.storage_gate.leave()
                 if now - last_history_cleanup >= 3600:
                     await asyncio.to_thread(self.jobs.cleanup_history)
                     last_history_cleanup = now

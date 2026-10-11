@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import httpx
 from imagefind.config import Settings
 from imagefind.database import Database, DatabaseTransientError, utcnow
-from imagefind.jobs import JobCancelled, JobQueue
+from imagefind.jobs import JobQueue
 from imagefind.main import create_app
 from imagefind.resources import ResourceGovernor
 from imagefind.vectors import pack_vector
@@ -535,11 +535,11 @@ def test_job_queue_prioritizes_user_visible_work_and_cancels_video_batches(tmp_p
     app, _, _, _ = _app(tmp_path)
     jobs = app.state.services.jobs
     jobs.governor = None
-    low = jobs.enqueue("transcribe_audio", {"video_id": "video-a"}, dedupe_key="audio:video-a")
+    low = jobs.enqueue("suggest_tags", {"video_ids": ["video-a"]}, dedupe_key="tags:video-a")
     batch = jobs.enqueue("suggest_tags", {"video_ids": ["video-b", "video-c"]}, dedupe_key="tags:batch")
     scan = jobs.enqueue("scan_source", {"source_id": "source"})
     upload = jobs.enqueue("transfer_upload", {"upload_id": "upload"})
-    model = jobs.enqueue("install_models", {"component": "audio"})
+    model = jobs.enqueue("install_models", {"component": "visual"})
     parse = jobs.enqueue("index_video", {"video_id": "video-d"})
 
     assert jobs.cancel_for_video("video-c") == [batch]
@@ -557,72 +557,16 @@ def test_job_queue_prioritizes_user_visible_work_and_cancels_video_batches(tmp_p
     assert order == [model, upload, scan, parse, low]
 
 
-def test_deduplicated_queued_audio_job_is_promoted_without_restarting_running_work(tmp_path: Path):
-    app, _, _, _ = _app(tmp_path)
-    jobs = app.state.services.jobs
-    queued = jobs.enqueue(
-        "transcribe_audio", {"video_id": "video-a"}, dedupe_key="audio:video-a", priority=30
-    )
-    assert jobs.enqueue(
-        "transcribe_audio", {"video_id": "video-a"}, dedupe_key="audio:video-a", priority=0
-    ) == queued
-    with app.state.services.db.read() as conn:
-        assert conn.execute("SELECT priority FROM jobs WHERE id=?", (queued,)).fetchone()[0] == 0
-
-    with app.state.services.db.transaction() as conn:
-        conn.execute("UPDATE jobs SET status='running',priority=20 WHERE id=?", (queued,))
-    assert jobs.enqueue(
-        "transcribe_audio", {"video_id": "video-a"}, dedupe_key="audio:video-a", priority=-5
-    ) == queued
-    with app.state.services.db.read() as conn:
-        assert conn.execute("SELECT priority FROM jobs WHERE id=?", (queued,)).fetchone()[0] == 20
-
-
-def test_current_video_audio_reuses_warm_cache_before_other_analysis(tmp_path: Path):
-    app, _, _, _ = _app(tmp_path)
-    jobs = app.state.services.jobs
-    jobs.governor = None
-    other_visual = jobs.enqueue("index_video", {"video_id": "video-b"})
-    warm_audio = jobs.enqueue("transcribe_audio", {"video_id": "video-a"}, priority=0)
-
-    claimed = jobs._claim(lane="ai")
-
-    assert claimed and claimed[0] == warm_audio
-    with app.state.services.db.read() as conn:
-        assert conn.execute("SELECT status FROM jobs WHERE id=?", (other_visual,)).fetchone()[0] == "queued"
-
-
-def test_audio_jobs_yield_to_queued_model_maintenance(tmp_path: Path):
-    app, _, _, _ = _app(tmp_path)
-    jobs = app.state.services.jobs
-    audio = jobs.enqueue("transcribe_audio", {"video_id": "video-a"}, dedupe_key="audio:video-a")
-    jobs.enqueue("install_models", {"component": "audio"}, dedupe_key="install-model:audio")
-    with app.state.services.db.transaction() as conn:
-        conn.execute("UPDATE jobs SET status='running' WHERE id=?", (audio,))
-
-    class Governor:
-        def wait_sync(self, **_kwargs):
-            raise AssertionError("audio job should yield before waiting under resource pressure")
-
-    jobs.governor = Governor()
-    try:
-        jobs.checkpoint(audio)
-    except JobCancelled as exc:
-        assert "模型安装优先" in str(exc)
-    else:
-        raise AssertionError("audio job must yield to queued model installation")
-
-
 def test_cancel_by_kind_cancels_queued_and_requests_running_jobs(tmp_path: Path):
     app, _, _, _ = _app(tmp_path)
     jobs = app.state.services.jobs
-    queued = jobs.enqueue("transcribe_audio", {"video_id": "video-a"})
-    running = jobs.enqueue("transcribe_audio", {"video_id": "video-b"})
+    queued = jobs.enqueue("suggest_tags", {"video_ids": ["video-a"]})
+    running = jobs.enqueue("suggest_tags", {"video_ids": ["video-b"]})
     other = jobs.enqueue("index_video", {"video_id": "video-c"})
     with app.state.services.db.transaction() as conn:
         conn.execute("UPDATE jobs SET status='running' WHERE id=?", (running,))
 
-    assert jobs.cancel_by_kind("transcribe_audio") == [queued, running]
+    assert jobs.cancel_by_kind("suggest_tags") == [queued, running]
 
     with app.state.services.db.read() as conn:
         rows = {

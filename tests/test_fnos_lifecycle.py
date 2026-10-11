@@ -131,7 +131,21 @@ def test_fnos_wizard_contracts():
         (PROJECT_ROOT / "backend" / "imagefind" / "__init__.py").read_text(),
         re.MULTILINE,
     ).group(1)
-    assert {manifest_version, project_version, frontend_version, backend_version} == {"0.5.45"}
+    assert {manifest_version, project_version, frontend_version, backend_version} == {"0.5.50"}
+    # fnOS cmd/wizard scripts carry no file extension, so the release version
+    # sweep over *.py/*.sh/*.json never sees them. Keep any release literal they
+    # print in step with the manifest so an upgrade wizard cannot announce the
+    # previous version. Read as UTF-8: the scripts contain Chinese text and the
+    # default locale codec is not UTF-8 on every build host.
+    embedded_versions = {
+        match
+        for script in (*sorted((FNOS_ROOT / "cmd").iterdir()), *sorted((FNOS_ROOT / "wizard").iterdir()))
+        if script.is_file()
+        for match in re.findall(r"\b0\.5\.\d+\b", script.read_text(encoding="utf-8"))
+    }
+    assert embedded_versions <= {manifest_version}, (
+        f"stale release version in fnOS cmd/wizard scripts: {sorted(embedded_versions - {manifest_version})}"
+    )
     assert "install_dep_apps=python312,nxsir.postgresql" in manifest
     assert os.access(FNOS_ROOT / "cmd" / "config_callback", os.X_OK)
     assert os.access(FNOS_ROOT / "cmd" / "runtime_bootstrap", os.X_OK)

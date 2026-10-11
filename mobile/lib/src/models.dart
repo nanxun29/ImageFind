@@ -26,6 +26,7 @@ class VideoRecord {
     this.height = 0,
     this.series = '',
     this.sourceName = '',
+    this.sourceMode = '',
     this.thumbnailUrl,
     this.playbackUrl,
     this.downloadUrl,
@@ -42,6 +43,7 @@ class VideoRecord {
   final int height;
   final String series;
   final String sourceName;
+  final String sourceMode;
   final String? thumbnailUrl;
   final String? playbackUrl;
   final String? downloadUrl;
@@ -65,6 +67,7 @@ class VideoRecord {
       series:
           '${json['series'] ?? metadata['series'] ?? json['collection_name'] ?? ''}',
       sourceName: '${json['source_name'] ?? json['source_label'] ?? ''}',
+      sourceMode: '${json['source_mode'] ?? ''}',
       thumbnailUrl: json['thumbnail_url']?.toString(),
       playbackUrl: json['playback_url']?.toString(),
       downloadUrl: json['download_url']?.toString(),
@@ -79,6 +82,24 @@ class VideoRecord {
           : const [],
     );
   }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'duration_ms': durationMs,
+    'width': width,
+    'height': height,
+    'series': series,
+    'source_name': sourceName,
+    'source_mode': sourceMode,
+    'thumbnail_url': thumbnailUrl,
+    'playback_url': playbackUrl,
+    'download_url': downloadUrl,
+    'progress_ms': progressMs,
+    'favorited': favorited,
+    'completed': completed,
+    'tags': tags,
+  };
 
   String get durationLabel => formatDuration(durationMs);
   String get resolutionLabel => width >= 3840
@@ -98,6 +119,7 @@ class VideoRecord {
         height: height,
         series: series,
         sourceName: sourceName,
+        sourceMode: sourceMode,
         thumbnailUrl: thumbnailUrl,
         playbackUrl: playbackUrl,
         downloadUrl: downloadUrl,
@@ -184,22 +206,6 @@ class SearchHit {
           ?.toString(),
     );
   }
-}
-
-class TranscriptLine {
-  const TranscriptLine({
-    required this.startMs,
-    required this.endMs,
-    required this.text,
-  });
-  final int startMs;
-  final int endMs;
-  final String text;
-  factory TranscriptLine.fromJson(Map<String, dynamic> json) => TranscriptLine(
-    startMs: _asInt(json['start_ms']),
-    endMs: _asInt(json['end_ms']),
-    text: '${json['raw_text'] ?? json['text'] ?? ''}',
-  );
 }
 
 class MarkerRecord {

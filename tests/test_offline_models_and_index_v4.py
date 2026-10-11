@@ -42,7 +42,6 @@ def test_schema_v4_tracks_each_index_capability(tmp_path: Path):
         "visual_model_version",
         "ocr_model_version",
         "faces_model_version",
-        "audio_model_version",
     } <= columns
 
 
@@ -307,7 +306,7 @@ def test_pending_videos_ignores_uninstalled_components(tmp_path: Path):
             assert status["visual_ready"] is True
             assert status["ocr_ready"] is False
             assert status["faces_ready"] is False
-            assert status["audio_ready"] is False
+            assert "audio_ready" not in status
             assert status["pending_videos"] == 0
 
     asyncio.run(scenario())

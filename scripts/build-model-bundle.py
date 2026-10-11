@@ -38,9 +38,6 @@ def main() -> None:
             missing = [name for name in required_files if not (root / name).is_file()]
             if missing:
                 parser.error(f"incomplete {component}: missing {', '.join(missing)}")
-    audio_root = source / "audio"
-    if audio_root.exists() and (not (audio_root / "config.json").is_file() or not list(audio_root.glob("*.xml"))):
-        parser.error("incomplete audio: missing config.json or OpenVINO XML files")
     try:
         output.relative_to(source)
     except ValueError:
@@ -61,7 +58,6 @@ def main() -> None:
             "visual": {"version": args.version},
             **({"ocr": {"version": args.version}} if (source / "ocr").is_dir() else {}),
             **({"faces": {"version": args.version}} if (source / "faces").is_dir() else {}),
-            **({"audio": {"version": args.version}} if audio_root.is_dir() else {}),
         },
         "files": {path.relative_to(source).as_posix(): digest(path) for path in files},
     }

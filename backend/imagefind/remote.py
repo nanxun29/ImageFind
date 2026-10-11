@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -251,13 +252,47 @@ class AlistClient:
                 raise
 
     def raw_url(self, relative_path: str) -> str:
+        return self.raw_access(relative_path)["url"]
+
+    def raw_access(self, relative_path: str) -> dict:
+        """Resolve one object without exposing the OpenList login token.
+
+        Newer OpenList releases may attach driver-specific request headers to
+        the object response. Necessary provider headers may leave the backend,
+        while ImageFind/OpenList credentials and hop-by-hop headers may not.
+        """
+
         key = safe_relative_path(relative_path, allow_empty=False)
         full = "/" + "/".join(part for part in (self.root_path, key) if part)
         data = self._post("fs/get", {"path": full, "password": ""})
         raw = str(data.get("raw_url") or "")
         if not raw:
             raise RuntimeError("AList 驱动没有提供可用直链")
-        return urljoin(self.base_url, raw)
+        source_headers = data.get("header") or data.get("headers") or {}
+        if not isinstance(source_headers, dict):
+            source_headers = {}
+        blocked = {"connection", "content-length", "host", "proxy-authorization", "range", "set-cookie"}
+        headers: dict[str, str] = {}
+        for name, value in source_headers.items():
+            if not isinstance(value, (str, int, float)):
+                continue
+            header_name = str(name)
+            header_value = str(value)
+            lowered_value = header_value.lower()
+            if header_name.lower() in blocked:
+                continue
+            if self._token and self._token in header_value:
+                continue
+            if self.password and self.password in header_value:
+                continue
+            if "imagefind_session=" in lowered_value or "imagefind_gateway_session=" in lowered_value:
+                continue
+            headers[header_name] = header_value
+        try:
+            size = int(data.get("size")) if data.get("size") is not None else None
+        except (TypeError, ValueError):
+            size = None
+        return {"url": urljoin(self.base_url, raw), "headers": headers, "size": size}
 
     def put_stream(
         self,
@@ -640,6 +675,82 @@ class RcloneManager:
             timeout=15,
         )
         return result.stdout.strip()
+
+    @staticmethod
+    def crypt_data_key(password: str, salt: str) -> bytes:
+        """Derive rclone-crypt's 32-byte file-content key."""
+
+        if not password:
+            raise RuntimeError("加密媒体库缺少 rclone-crypt 密码")
+        salt_bytes = salt.encode() if salt else bytes.fromhex("a80df43a8fbd0308a7cab83e581f86b1")
+        material = bytearray(
+            hashlib.scrypt(
+                password.encode(),
+                salt=salt_bytes,
+                n=16384,
+                r=8,
+                p=1,
+                dklen=80,
+            )
+        )
+        try:
+            return bytes(material[:32])
+        finally:
+            material[:] = b"\0" * len(material)
+
+    def encode_crypt_path(self, source: dict, logical_path: str) -> str:
+        """Ask the bundled rclone crypt backend for the physical object path."""
+
+        logical_path = safe_relative_path(logical_path, allow_empty=False)
+        config = source.get("config", {})
+        secret = source.get("secrets", {})
+        if config.get("driver") != "alist" or config.get("mode") != "encrypted":
+            raise ValueError("数据源不是 AList 加密库")
+        if not secret.get("crypt_password") or not secret.get("crypt_salt"):
+            raise RuntimeError("加密媒体库缺少 rclone-crypt 密钥")
+        self.settings.rclone_dir.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="direct-access-", dir=self.settings.rclone_dir))
+        config_path = work / "rclone.conf"
+        try:
+            config_path.write_text(
+                "[physical]\n"
+                "type = local\n\n"
+                "[crypt_path]\n"
+                "type = crypt\n"
+                f"remote = physical:{work / 'unused'}\n"
+                f"password = {self._obscure(str(secret['crypt_password']))}\n"
+                f"password2 = {self._obscure(str(secret['crypt_salt']))}\n"
+                "filename_encryption = standard\n"
+                "directory_name_encryption = true\n",
+                encoding="utf-8",
+            )
+            os.chmod(config_path, 0o600)
+            result = subprocess.run(
+                [
+                    self._binary(),
+                    "--config",
+                    str(config_path),
+                    "backend",
+                    "encode",
+                    "crypt_path:",
+                    logical_path,
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            payload = json.loads(result.stdout or "{}")
+            encoded = payload.get(logical_path) if isinstance(payload, dict) else None
+            if not encoded and isinstance(payload, list) and payload:
+                encoded = payload[0]
+            if not isinstance(encoded, str) or not encoded:
+                raise RuntimeError("rclone 没有返回密文路径")
+            return safe_relative_path(encoded, allow_empty=False)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+            raise RuntimeError("rclone 无法解析加密文件的物理路径") from exc
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def about(self, source: dict) -> dict[str, int]:
         """Query a remote quota without mounting it or scanning media."""
@@ -1034,7 +1145,7 @@ class RcloneManager:
         # are not misreported as runtime binaries, and make them eligible for
         # the same guarded cleanup action once no managed process references
         # the directory.
-        legacy_cache = self.settings.rclone_dir / "cache"
+        legacy_cache = self.settings.rclone_cache_dir
         legacy_bytes = self._directory_size(legacy_cache)
         if legacy_bytes:
             legacy_active = self._cache_dir_in_use(legacy_cache)
@@ -1056,6 +1167,8 @@ class RcloneManager:
             )
         encryption_bytes = self._directory_size(self.settings.rclone_dir / "local-encryption")
         total = self._directory_size(self.settings.rclone_dir)
+        if not self.settings.rclone_cache_dir.resolve().is_relative_to(self.settings.rclone_dir.resolve()):
+            total += self._directory_size(self.settings.rclone_cache_dir)
         return {
             "cache_bytes": total,
             "vfs_cache_bytes": vfs_total,
@@ -1123,7 +1236,7 @@ class RcloneManager:
             if not cache_dir.exists():
                 freed += size
                 removed += 1
-        legacy_cache = self.settings.rclone_dir / "cache"
+        legacy_cache = self.settings.rclone_cache_dir
         legacy_size = self._directory_size(legacy_cache)
         if legacy_size:
             if self._cache_dir_in_use(legacy_cache):

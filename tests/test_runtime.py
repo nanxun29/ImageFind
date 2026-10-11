@@ -20,7 +20,7 @@ def _settings(tmp_path: Path, requirements: Path | None = None) -> Settings:
     if requirements is not None:
         requirements.mkdir(parents=True, exist_ok=True)
         (requirements / "constraints-cp312.txt").write_text("# test constraints\n")
-        for component in ("visual", "ocr", "faces", "audio"):
+        for component in ("visual", "ocr", "faces"):
             (requirements / f"{component}.txt").touch(exist_ok=True)
     settings = Settings(data_dir=tmp_path / "data", runtime_requirements_dir=requirements)
     settings.prepare()
@@ -30,7 +30,7 @@ def _settings(tmp_path: Path, requirements: Path | None = None) -> Settings:
 def test_ai_dependency_failure_preserves_previous_layer_and_redacts_proxy_password(tmp_path: Path, monkeypatch):
     requirements = tmp_path / "requirements"
     requirements.mkdir()
-    (requirements / "audio.txt").write_text("torch==test\n")
+    (requirements / "ocr.txt").write_text("torch==test\n")
     settings = _settings(tmp_path, requirements)
     current = settings.ai_site_path
     current.mkdir()
@@ -53,15 +53,15 @@ def test_ai_dependency_failure_preserves_previous_layer_and_redacts_proxy_passwo
 
     monkeypatch.setattr(runtime_module.subprocess, "run", failed_install)
     with pytest.raises(RuntimeError) as error:
-        manager.ensure("audio")
+        manager.ensure("ocr")
 
     assert "top/secret?" not in str(error.value)
     assert "top%2Fsecret%3F" not in str(error.value)
     assert "***" in str(error.value)
     assert (current / "sentinel").read_text() == "previous"
     assert manager.status()["visual"]["state"] == "missing"
-    assert manager.status()["audio"]["state"] == "error"
-    assert "***" in manager.status()["audio"]["error"]
+    assert manager.status()["ocr"]["state"] == "error"
+    assert "***" in manager.status()["ocr"]["error"]
 
 
 def test_ai_runtime_uses_configured_pip_sources_and_obeys_proxy_switch(tmp_path: Path, monkeypatch):
@@ -99,7 +99,7 @@ def test_ai_runtime_uses_configured_pip_sources_and_obeys_proxy_switch(tmp_path:
 def test_ai_runtime_injects_enabled_proxy_without_logging_password(tmp_path: Path, monkeypatch):
     requirements = tmp_path / "requirements"
     requirements.mkdir()
-    (requirements / "audio.txt").write_text("torch==test\n")
+    (requirements / "visual.txt").write_text("torch==test\n")
     settings = _settings(tmp_path, requirements)
     manager = AIDependencyManager(
         settings,
@@ -118,7 +118,7 @@ def test_ai_runtime_injects_enabled_proxy_without_logging_password(tmp_path: Pat
 
     monkeypatch.setattr(runtime_module.subprocess, "run", successful_install)
     monkeypatch.setattr(manager, "_validate", lambda *_args: None)
-    manager.ensure("audio")
+    manager.ensure("visual")
 
     assert environments[0]["HTTPS_PROXY"] == (
         "http://runtime-user:runtime%2Fpassword@proxy.example:8080"
@@ -208,46 +208,6 @@ def test_schema_two_component_stamps_from_0319_all_remain_ready(tmp_path: Path, 
         manager.ensure(component)
 
 
-def test_vad_constraint_upgrade_only_invalidates_audio_runtime(tmp_path: Path):
-    requirements = tmp_path / "requirements"
-    settings = _settings(tmp_path, requirements)
-    project_requirements = Path(__file__).resolve().parents[1] / "requirements" / "runtime-ai"
-    constraints = runtime_module._requirements_lines(project_requirements / "constraints-cp312.txt")
-    old_constraints = tuple(line for line in constraints if line != "webrtcvad-wheels==2.0.14")
-    (requirements / "constraints-cp312.txt").write_text("\n".join(constraints) + "\n")
-    for component in runtime_module.AI_IMPORTS:
-        (requirements / f"{component}.txt").write_text(
-            (project_requirements / f"{component}.txt").read_text()
-        )
-    manager = AIDependencyManager(settings)
-    prior_constraints_digest = hashlib.sha256(("\n".join(old_constraints) + "\n").encode()).hexdigest()
-    records = {}
-    for component in runtime_module.AI_IMPORTS:
-        component_lines = runtime_module._requirements_lines(requirements / f"{component}.txt")
-        if component == "audio":
-            component_lines = tuple(line for line in component_lines if line != "webrtcvad-wheels==2.0.14")
-        requirement_digest = hashlib.sha256(("\n".join(component_lines) + "\n").encode()).hexdigest()
-        combined = hashlib.sha256()
-        combined.update(manager._python_abi().encode())
-        combined.update(requirement_digest.encode())
-        combined.update(prior_constraints_digest.encode())
-        for value in runtime_module.AI_NO_DEPENDENCIES.get(component, ()):
-            combined.update(value.encode())
-        records[component] = {
-            "digest_format": runtime_module.AI_RUNTIME_DIGEST_FORMAT,
-            "python_abi": manager._python_abi(),
-            "requirements_sha256": requirement_digest,
-            "constraints_sha256": prior_constraints_digest,
-            "digest": combined.hexdigest(),
-        }
-    manager.current.mkdir(parents=True, exist_ok=True)
-    manager.stamp_path.write_text(json.dumps({"schema": 3, "components": records}))
-
-    states = {name: value["state"] for name, value in manager.status().items()}
-
-    assert states == {"visual": "ready", "ocr": "ready", "faces": "ready", "audio": "missing"}
-
-
 def test_runtime_tools_prefer_system_binary(tmp_path: Path, monkeypatch):
     settings = _settings(tmp_path)
     manager = RuntimeToolManager(settings)
@@ -266,10 +226,10 @@ def test_bundled_ai_runtime_is_ready_and_never_invokes_pip(tmp_path: Path, monke
     monkeypatch.setattr(runtime_module.importlib, "import_module", lambda name: imported.append(name))
     monkeypatch.setattr(runtime_module.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("pip must not run"))
 
-    manager.ensure("audio")
+    manager.ensure("faces")
 
-    assert imported == list(runtime_module.AI_IMPORTS["audio"])
-    assert manager.status()["audio"]["source"] == "bundled"
+    assert imported == list(runtime_module.AI_IMPORTS["faces"])
+    assert manager.status()["faces"]["source"] == "bundled"
     assert manager.environment_status()["components"] == list(runtime_module.AI_IMPORTS)
 
 
@@ -333,7 +293,6 @@ def test_installing_one_missing_component_preserves_and_reuses_compatible_runtim
     (manager.current / "preserved-package").write_text("keep")
 
     assert manager.status()["visual"]["state"] == "ready"
-    assert manager.status()["audio"]["state"] == "missing"
     assert manager.status()["ocr"]["state"] == "missing"
     assert manager.status()["faces"]["state"] == "missing"
 
@@ -349,7 +308,6 @@ def test_installing_one_missing_component_preserves_and_reuses_compatible_runtim
         "visual": "ready",
         "ocr": "ready",
         "faces": "ready",
-        "audio": "missing",
     }
 
     monkeypatch.setattr(
@@ -358,12 +316,6 @@ def test_installing_one_missing_component_preserves_and_reuses_compatible_runtim
         lambda *_args, **_kwargs: pytest.fail("covered components must not invoke pip"),
     )
     manager.ensure("faces")
-
-    commands.clear()
-    monkeypatch.setattr(runtime_module.subprocess, "run", successful_install)
-    manager.ensure("audio")
-    assert len(commands) == 1
-    assert commands[0][-1] == str(requirements / "audio.txt")
 
 
 def test_preserved_models_trigger_runtime_repair_and_accelerator_refresh(tmp_path: Path, monkeypatch):
@@ -392,13 +344,11 @@ def test_preserved_models_trigger_runtime_repair_and_accelerator_refresh(tmp_pat
         "visual": "visual-v1",
         "ocr": "ocr-v1",
         "faces": None,
-        "audio": None,
     }
     manager.runtime_dependencies.status = lambda: {
         "visual": {"state": "missing"},
         "ocr": {"state": "ready"},
         "faces": {"state": "missing"},
-        "audio": {"state": "missing"},
     }
 
     assert accelerator.refreshes == 1
@@ -457,7 +407,7 @@ def test_unavailable_accelerator_makes_installed_component_repairable(tmp_path: 
         types.SimpleNamespace(),
         types.SimpleNamespace(),
     )
-    versions = {"visual": "visual-v1", "ocr": None, "faces": None, "audio": None}
+    versions = {"visual": "visual-v1", "ocr": None, "faces": None}
     runtime = {name: {"state": "ready"} for name in versions}
     health = {name: {"state": "ready", "error": None} for name in versions}
 
@@ -634,10 +584,9 @@ def test_ai_and_model_sizes_are_cached_for_status_polling(tmp_path: Path, monkey
         "visual": 456,
         "ocr": 456,
         "faces": 456,
-        "audio": 456,
     }
     assert manager._component_sizes()["visual"] == 456
-    assert len(model_calls) == 4
+    assert len(model_calls) == 3
 
 
 def test_preserved_model_files_queue_runtime_repair_after_upgrade(tmp_path: Path):
@@ -712,170 +661,3 @@ def test_private_ffmpeg_and_rclone_releases_coexist_and_failed_update_is_atomic(
         manager._install_release("rclone")
     assert (manager.root / "ffmpeg").read_bytes() == ffmpeg
     assert (manager.root / "rclone").read_bytes() == rclone
-
-
-def test_audio_export_declares_transformers_library_and_fp16_configuration(tmp_path: Path, monkeypatch):
-    calls: dict[str, object] = {}
-
-    class ExportConfig:
-        def __init__(self, *, dtype):
-            self.dtype = dtype
-
-    class Processor:
-        @classmethod
-        def from_pretrained(cls, source, *, local_files_only):
-            calls["processor_source"] = source
-            calls["processor_local"] = local_files_only
-            return cls()
-
-        def save_pretrained(self, destination):
-            calls["processor_destination"] = destination
-            _write_minimal_audio_processor_files(destination)
-
-    def main_export(**kwargs):
-        calls["export"] = kwargs
-        _write_minimal_audio_export(kwargs["output"])
-
-    modules = {
-        "optimum": types.ModuleType("optimum"),
-        "optimum.exporters": types.ModuleType("optimum.exporters"),
-        "optimum.exporters.openvino": types.ModuleType("optimum.exporters.openvino"),
-        "optimum.intel": types.ModuleType("optimum.intel"),
-        "optimum.intel.openvino": types.ModuleType("optimum.intel.openvino"),
-        "optimum.intel.openvino.configuration": types.ModuleType("optimum.intel.openvino.configuration"),
-        "transformers": types.ModuleType("transformers"),
-    }
-    modules["optimum.exporters.openvino"].main_export = main_export
-    modules["optimum.intel.openvino.configuration"].OVConfig = ExportConfig
-    modules["transformers"].AutoProcessor = Processor
-    for name, module in modules.items():
-        monkeypatch.setitem(sys.modules, name, module)
-
-    from imagefind.models import ModelManager
-
-    source = tmp_path / "source"
-    destination = tmp_path / "output"
-    ModelManager._export_audio_model(source, destination)
-
-    export = calls["export"]
-    assert export["library_name"] == "transformers"
-    assert export["task"] == "automatic-speech-recognition-with-past"
-    assert export["local_files_only"] is True
-    assert export["ov_config"].dtype == "fp16"
-    assert calls["processor_destination"] == destination
-
-
-def _write_minimal_audio_export(root: Path, *, include_cache: bool = False, marker: str = "main") -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    for name in (
-        "openvino_encoder_model.xml",
-        "openvino_decoder_model.xml",
-    ):
-        (root / name).write_text(f"<{marker}/>")
-    for name in (
-        "openvino_encoder_model.bin",
-        "openvino_decoder_model.bin",
-    ):
-        (root / name).write_bytes(marker.encode())
-    if include_cache:
-        (root / "openvino_decoder_with_past_model.xml").write_text(f"<{marker}-cache/>")
-        (root / "openvino_decoder_with_past_model.bin").write_bytes(marker.encode())
-
-
-def _write_minimal_audio_processor_files(root: Path) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    for name in ("config.json", "preprocessor_config.json", "tokenizer_config.json", "tokenizer.json"):
-        (root / name).write_text("{}", encoding="utf-8")
-
-
-def _install_audio_export_modules(monkeypatch, main_export, *, fallback_model=None):
-    class ExportConfig:
-        def __init__(self, *, dtype):
-            self.dtype = dtype
-
-    class Processor:
-        @classmethod
-        def from_pretrained(cls, source, *, local_files_only):
-            assert local_files_only is True
-            return cls()
-
-        def save_pretrained(self, destination):
-            _write_minimal_audio_processor_files(destination)
-
-    modules = {
-        "optimum": types.ModuleType("optimum"),
-        "optimum.exporters": types.ModuleType("optimum.exporters"),
-        "optimum.exporters.openvino": types.ModuleType("optimum.exporters.openvino"),
-        "optimum.intel": types.ModuleType("optimum.intel"),
-        "optimum.intel.openvino": types.ModuleType("optimum.intel.openvino"),
-        "optimum.intel.openvino.configuration": types.ModuleType("optimum.intel.openvino.configuration"),
-        "transformers": types.ModuleType("transformers"),
-    }
-    modules["optimum.exporters.openvino"].main_export = main_export
-    modules["optimum.intel.openvino.configuration"].OVConfig = ExportConfig
-    if fallback_model is not None:
-        modules["optimum.intel.openvino"].OVModelForSpeechSeq2Seq = fallback_model
-    modules["transformers"].AutoProcessor = Processor
-    for name, module in modules.items():
-        monkeypatch.setitem(sys.modules, name, module)
-
-
-def test_audio_export_keeps_main_export_when_optional_cache_export_fails(
-    tmp_path: Path, monkeypatch
-):
-    def main_export(**kwargs):
-        _write_minimal_audio_export(kwargs["output"], marker="main")
-
-    class FailingFallback:
-        @classmethod
-        def from_pretrained(cls, *_args, **_kwargs):
-            raise ValueError("cache export unavailable")
-
-    _install_audio_export_modules(monkeypatch, main_export, fallback_model=FailingFallback)
-
-    from imagefind.models import ModelManager
-
-    destination = tmp_path / "audio"
-    ModelManager._export_audio_model(tmp_path / "source", destination)
-
-    assert (destination / "openvino_encoder_model.xml").read_text() == "<main/>"
-    assert not (destination / "openvino_decoder_with_past_model.xml").exists()
-    assert (destination / "tokenizer_config.json").is_file()
-
-
-def test_audio_export_replaces_main_export_only_when_cache_export_is_complete(
-    tmp_path: Path, monkeypatch
-):
-    def main_export(**kwargs):
-        _write_minimal_audio_export(kwargs["output"], marker="main")
-
-    class SuccessfulFallback:
-        @classmethod
-        def from_pretrained(cls, *_args, **_kwargs):
-            return cls()
-
-        def save_pretrained(self, destination):
-            _write_minimal_audio_export(destination, include_cache=True, marker="cache")
-
-    _install_audio_export_modules(monkeypatch, main_export, fallback_model=SuccessfulFallback)
-
-    from imagefind.models import ModelManager
-
-    destination = tmp_path / "audio"
-    ModelManager._export_audio_model(tmp_path / "source", destination)
-
-    assert (destination / "openvino_encoder_model.xml").read_text() == "<cache/>"
-    assert (destination / "openvino_decoder_with_past_model.xml").read_text() == "<cache-cache/>"
-    assert (destination / "tokenizer_config.json").is_file()
-
-
-def test_audio_export_main_export_failure_reports_root_cause(tmp_path: Path, monkeypatch):
-    def main_export(**_kwargs):
-        raise ValueError("library name could not be inferred")
-
-    _install_audio_export_modules(monkeypatch, main_export)
-
-    from imagefind.models import ModelManager
-
-    with pytest.raises(RuntimeError, match="音频模型转换阶段失败：ValueError.*library name"):
-        ModelManager._export_audio_model(tmp_path / "source", tmp_path / "audio")

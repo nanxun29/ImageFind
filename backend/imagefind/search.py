@@ -110,8 +110,8 @@ class SearchService:
             frame_ids: dict[str, list[str]] = defaultdict(list)
             match_details: dict[str, list[dict]] = defaultdict(list)
             # Each recognition kind owns its candidate budget.  A library with
-            # hundreds of OCR rows can therefore no longer evict every audio hit
-            # before the Python-side result merger sees it.
+            # hundreds of OCR rows can therefore no longer evict every subtitle
+            # hit before the Python-side result merger sees it.
             for kind in sorted(kinds):
                 phrase_checks = " OR ".join("lower(e.raw_text) LIKE ?" for _ in variants)
                 args: list[object] = [
@@ -135,7 +135,6 @@ class SearchService:
                     "LEFT JOIN LATERAL (SELECT f.id FROM frames f WHERE f.video_id=e.video_id "
                     "ORDER BY abs(f.timestamp_ms-e.start_ms),f.id LIMIT 1) nearest ON TRUE "
                     "WHERE e.kind=? AND e.search_vector @@ to_tsquery('simple',?) AND v.available=1 "
-                    "AND (e.kind<>'audio' OR coalesce(e.quality_score,1)>=0.55) "
                     + source_filter
                     + " ORDER BY match_tier DESC,rank DESC,e.start_ms LIMIT 500",
                     args,
@@ -246,8 +245,8 @@ class SearchService:
         rankings: list[list[str]] = []
         match_sources: dict[str, set[str]] = defaultdict(set)
         match_details: dict[str, list[dict]] = defaultdict(list)
-        allowed_types = set(recognition_types or ("visual", "ocr", "person", "audio", "subtitle", "metadata"))
-        supported_types = {"visual", "ocr", "person", "audio", "subtitle", "metadata"}
+        allowed_types = set(recognition_types or ("visual", "ocr", "person", "subtitle", "metadata"))
+        supported_types = {"visual", "ocr", "person", "subtitle", "metadata"}
         if not allowed_types <= supported_types:
             raise ValueError("搜索识别类型无效")
 
@@ -268,8 +267,6 @@ class SearchService:
             text_kinds = set()
             if "ocr" in allowed_types and not short_exact:
                 text_kinds.add("ocr")
-            if "audio" in allowed_types and not short_exact:
-                text_kinds.add("audio")
             if "subtitle" in allowed_types and not short_exact:
                 text_kinds.add("subtitle")
             if "metadata" in allowed_types and not short_exact:

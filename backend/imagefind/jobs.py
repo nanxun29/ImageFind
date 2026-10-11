@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 
 from .database import Database, DatabaseTransientError, utcnow
@@ -17,8 +17,8 @@ logger = logging.getLogger(__name__)
 JobHandler = Callable[[str, dict], Awaitable[None]]
 
 JOB_LANES = {
+    "hash_media": "scan",
     "index_video": "ai",
-    "transcribe_audio": "ai",
     "suggest_tags": "ai",
     "install_models": "ai",
     "prepare_ai_runtime": "ai",
@@ -26,13 +26,81 @@ JOB_LANES = {
     "refresh_path": "transfer",
     "aria2_download": "download",
     "scan_source": "scan",
+    "set_video_cover": "scan",
     "backup_export": "transfer",
 }
 LANE_KINDS = {
     lane: frozenset(kind for kind, value in JOB_LANES.items() if value == lane)
     for lane in ("ai", "transfer", "download", "scan")
 }
+
+
+JOB_STATUSES = ("queued", "running", "completed", "failed", "cancelled")
+JOB_TERMINAL_STATUSES = ("completed", "failed", "cancelled")
+JOB_SORTS = ("recent", "oldest", "failed_first")
+# 心跳周期与"进程丢失"判定：worker 的 poll_seconds 是调度节拍，但 heartbeat_at 只在
+# checkpoint/update/pause 这些阶段边界写入，所以一个"心跳周期"取 30 秒是保守上限。
+# N = 10 个周期（= 5 分钟）没有任何心跳，就认定拥有该行的进程已经丢失。
+HEARTBEAT_PERIOD_SECONDS = 30.0
+STALE_HEARTBEAT_PERIODS = 10
+# 判定进程丢失后最多重排这么多次，超过则标记失败（沿用任务重试次数的口径）。
+LOST_PROCESS_MAX_ATTEMPTS = 3
+
+
+def job_sort_clause(sort: str | None) -> str:
+    """把 sort 参数翻成 ORDER BY 片段；未知取值回落到默认（最新优先）。"""
+
+    if sort == "oldest":
+        return "created_at ASC,id ASC"
+    if sort == "failed_first":
+        return "CASE WHEN status='failed' THEN 0 ELSE 1 END,created_at DESC,id DESC"
+    return "created_at DESC,id DESC"
+
+
+def job_search_filters(query: str | None, *, alias: str = "jobs") -> tuple[list[str], list[object]]:
+    """关键字搜索：kind、message、error 与解析出的视频标题（单条 SQL，不做 N+1）。"""
+
+    text = (query or "").strip()
+    if not text:
+        return [], []
+    like = f"%{text}%"
+    clause = (
+        f"({alias}.kind ILIKE ? OR coalesce({alias}.message,'') ILIKE ? OR coalesce({alias}.error,'') ILIKE ?"
+        f" OR EXISTS (SELECT 1 FROM video_metadata m WHERE m.video_id = ({alias}.payload_json::jsonb->>'video_id')"
+        " AND coalesce(m.title,'') ILIKE ?))"
+    )
+    return [clause], [like, like, like, like]
+
+
+def job_statuses(status: str | None = None, statuses: Iterable[str] | None = None) -> tuple[str, ...]:
+    """把单值 ``status`` 与多值 ``statuses`` 归并成一组状态（未知值忽略）。
+
+    任务中心需要"未结束"（queued+running+failed）这类并集，单值 status 表达不了，
+    所以与 lane/lanes 同构地支持多值，保证 total 与列表用同一组条件。
+    """
+
+    names = [name for name in (statuses or ()) if name in JOB_STATUSES]
+    if status and status in JOB_STATUSES:
+        names.append(status)
+    return tuple(dict.fromkeys(names))
+
+
+def lane_kinds(lane: str | None = None, lanes: Iterable[str] | None = None) -> frozenset[str] | None:
+    """把单通道 ``lane`` 与多通道 ``lanes`` 归并成一组 kind。
+
+    返回 ``None`` 表示「不过滤」。多通道是给任务中心用的：它只拥有部分通道
+    （AI 识别 + 来源扫描，上传与下载归上传中心），所以 total 与
+    retryable_failed_count 必须按同一组通道统计，否则计数会包含界面上看不见的行。
+    """
+
+    names = [name for name in (lanes or ()) if name in LANE_KINDS]
+    if lane and lane in LANE_KINDS:
+        names.append(lane)
+    if not names:
+        return None
+    return frozenset().union(*(LANE_KINDS[name] for name in names))
 JOB_PRIORITIES = {
+    "set_video_cover": 0,
     "prepare_ai_runtime": -10,
     "install_models": -10,
     "refresh_path": 10,
@@ -41,10 +109,7 @@ JOB_PRIORITIES = {
     "transfer_upload": 0,
     "aria2_download": 10,
     "scan_source": 10,
-    # Extract visual/OCR/face metadata before the much longer audio backlog so
-    # freshly uploaded videos become useful in the library promptly.
     "index_video": 10,
-    "transcribe_audio": 20,
     "suggest_tags": 40,
 }
 
@@ -64,8 +129,9 @@ class JobRetry(RuntimeError):
 
 
 class JobQueue:
-    def __init__(self, db: Database, poll_seconds: float = 1.0, governor=None, events=None):
+    def __init__(self, db: Database, poll_seconds: float = 1.0, governor=None, events=None, settings=None):
         self.db = db
+        self.settings = settings
         self.poll_seconds = poll_seconds
         self.governor = governor
         self.events = events
@@ -157,6 +223,18 @@ class JobQueue:
     def _public(row) -> dict:
         item = dict(row)
         item["lane"] = job_lane(item["kind"])
+        # payload_json 只用来取视频身份，绝不外泄给前端。
+        raw_payload = item.pop("payload_json", None)
+        video_id: str | None = None
+        if isinstance(raw_payload, str) and raw_payload:
+            try:
+                candidate = json.loads(raw_payload).get("video_id")
+            except (TypeError, json.JSONDecodeError):
+                candidate = None
+            if isinstance(candidate, str) and candidate:
+                video_id = candidate
+        item["video_id"] = video_id
+        item["video_title"] = None
         raw_diagnostics = item.pop("diagnostics_json", "{}")
         try:
             diagnostics = json.loads(raw_diagnostics or "{}")
@@ -165,32 +243,62 @@ class JobQueue:
         item["inference_diagnostics"] = diagnostics if isinstance(diagnostics, dict) else {}
         return item
 
+    @staticmethod
+    def _attach_video_titles(conn, items: list[dict]) -> list[dict]:
+        """给一页任务补上视频标题：一条批量查询，绝不 N+1。"""
+
+        video_ids = list(dict.fromkeys(item["video_id"] for item in items if item.get("video_id")))
+        if not video_ids:
+            return items
+        placeholders = ",".join("?" for _ in video_ids)
+        titles = {
+            row["id"]: row["title"]
+            for row in conn.execute(
+                "SELECT DISTINCT ON (v.id) v.id AS id,coalesce(m.title,'') AS title FROM videos v "
+                "LEFT JOIN video_metadata m ON m.video_id=v.id "
+                f"WHERE v.id IN ({placeholders}) ORDER BY v.id,m.title NULLS LAST",
+                video_ids,
+            ).fetchall()
+        }
+        for item in items:
+            item["video_title"] = titles.get(item.get("video_id")) or None
+        return items
+
     def list(
         self,
         limit: int = 100,
         *,
         lane: str | None = None,
+        lanes: Iterable[str] | None = None,
         status: str | None = None,
+        statuses: Iterable[str] | None = None,
+        query: str | None = None,
+        sort: str | None = None,
     ) -> list[dict]:
         filters: list[str] = []
         parameters: list[object] = []
-        if lane:
-            kinds = LANE_KINDS[lane]
+        kinds = lane_kinds(lane, lanes)
+        if kinds is not None:
             placeholders = ",".join("?" for _ in kinds)
             filters.append(f"kind IN ({placeholders})")
             parameters.extend(sorted(kinds))
-        if status:
-            filters.append("status=?")
-            parameters.append(status)
+        selected_statuses = job_statuses(status, statuses)
+        if selected_statuses:
+            placeholders = ",".join("?" for _ in selected_statuses)
+            filters.append(f"status IN ({placeholders})")
+            parameters.extend(selected_statuses)
+        search_filters, search_parameters = job_search_filters(query)
+        filters.extend(search_filters)
+        parameters.extend(search_parameters)
         where = f" WHERE {' AND '.join(filters)}" if filters else ""
         with self.db.read() as conn:
             rows = conn.execute(
                 "SELECT id,kind,status,progress,message,attempts,created_at,started_at,finished_at,error,"
-                f"heartbeat_at,pause_reason,cancel_requested,diagnostics_json FROM jobs{where} "
-                "ORDER BY created_at DESC LIMIT ?",
+                f"heartbeat_at,pause_reason,cancel_requested,diagnostics_json,payload_json FROM jobs{where} "
+                f"ORDER BY {job_sort_clause(sort)} LIMIT ?",
                 (*parameters, min(max(limit, 1), 500)),
             ).fetchall()
-        return [self._public(row) for row in rows]
+            return self._attach_video_titles(conn, [self._public(row) for row in rows])
 
     def paginate(
         self,
@@ -198,49 +306,79 @@ class JobQueue:
         page_size: int = 10,
         *,
         lane: str | None = None,
+        lanes: Iterable[str] | None = None,
         status: str | None = None,
+        statuses: Iterable[str] | None = None,
+        query: str | None = None,
+        sort: str | None = None,
     ) -> dict:
         page = max(1, page)
         page_size = min(max(page_size, 1), 50)
         filters: list[str] = []
         parameters: list[str] = []
-        if lane:
-            kinds = LANE_KINDS[lane]
+        kinds = lane_kinds(lane, lanes)
+        if kinds is not None:
             placeholders = ",".join("?" for _ in kinds)
             filters.append(f"kind IN ({placeholders})")
             parameters.extend(sorted(kinds))
-        if status:
-            filters.append("status=?")
-            parameters.append(status)
+        selected_statuses = job_statuses(status, statuses)
+        if selected_statuses:
+            placeholders = ",".join("?" for _ in selected_statuses)
+            filters.append(f"status IN ({placeholders})")
+            parameters.extend(selected_statuses)
+        search_filters, search_parameters = job_search_filters(query)
+        filters.extend(search_filters)
+        parameters.extend(search_parameters)
         where = f" WHERE {' AND '.join(filters)}" if filters else ""
         with self.db.read() as conn:
-            total = int(conn.execute(f"SELECT count(*) FROM jobs{where}", parameters).fetchone()[0])
-            retryable_failed_count = len(self._retryable_failed_rows(conn, lane=lane))
+            # total / terminal_count / pages / 行数据共用同一个 WHERE —— 计数之间不可能互相矛盾。
+            counts = conn.execute(
+                "SELECT count(*) AS total,"
+                "count(*) FILTER (WHERE status IN ('completed','cancelled')) AS terminal_count "
+                f"FROM jobs{where}",
+                parameters,
+            ).fetchone()
+            total = int(counts["total"])
+            terminal_count = int(counts["terminal_count"])
+            retryable_failed_count = len(self._retryable_failed_rows(conn, lane=lane, lanes=lanes, query=query))
             pages = max(1, (total + page_size - 1) // page_size)
             page = min(page, pages)
             rows = conn.execute(
                 "SELECT id,kind,status,progress,message,attempts,created_at,started_at,finished_at,error,"
-                f"heartbeat_at,pause_reason,cancel_requested,diagnostics_json FROM jobs{where} "
-                "ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                f"heartbeat_at,pause_reason,cancel_requested,diagnostics_json,payload_json FROM jobs{where} "
+                f"ORDER BY {job_sort_clause(sort)} LIMIT ? OFFSET ?",
                 (*parameters, page_size, (page - 1) * page_size),
             ).fetchall()
+            items = self._attach_video_titles(conn, [self._public(row) for row in rows])
         return {
-            "items": [self._public(row) for row in rows],
+            "items": items,
             "page": page,
             "page_size": page_size,
             "total": total,
             "pages": pages,
             "retryable_failed_count": retryable_failed_count,
+            "terminal_count": terminal_count,
         }
 
-    def _retryable_failed_rows(self, conn, *, lane: str | None = None, lock: bool = False):
+    def _retryable_failed_rows(
+        self,
+        conn,
+        *,
+        lane: str | None = None,
+        lanes: Iterable[str] | None = None,
+        query: str | None = None,
+        lock: bool = False,
+    ):
         filters = ["j.status='failed'"]
         parameters: list[object] = []
-        if lane:
-            kinds = LANE_KINDS[lane]
+        kinds = lane_kinds(lane, lanes)
+        if kinds is not None:
             placeholders = ",".join("?" for _ in kinds)
             filters.append(f"j.kind IN ({placeholders})")
             parameters.extend(sorted(kinds))
+        search_filters, search_parameters = job_search_filters(query, alias="j")
+        filters.extend(search_filters)
+        parameters.extend(search_parameters)
         filters.append(
             "NOT EXISTS(SELECT 1 FROM jobs newer WHERE newer.id<>j.id AND "
             "((j.dedupe_key IS NOT NULL AND newer.dedupe_key=j.dedupe_key) OR "
@@ -266,14 +404,17 @@ class JobQueue:
                 result.append((row, payload))
         return result
 
-    def retry_failed(self, *, lane: str | None = None) -> dict:
+    def retry_failed(self, *, lane: str | None = None, lanes: Iterable[str] | None = None) -> dict:
         """Retry the latest unresolved failure for each logical task."""
 
+        selected = [name for name in (lanes or ()) if name in LANE_KINDS]
         if lane is not None and lane not in LANE_KINDS:
+            raise ValueError("未知的后台任务通道")
+        if lanes is not None and len(selected) != len(list(lanes)):
             raise ValueError("未知的后台任务通道")
         retried_ids: list[str] = []
         with self.db.transaction() as conn:
-            rows = self._retryable_failed_rows(conn, lane=lane, lock=True)
+            rows = self._retryable_failed_rows(conn, lane=lane, lanes=selected, lock=True)
             for row, payload in rows:
                 retried_ids.append(
                     self.enqueue(
@@ -285,7 +426,7 @@ class JobQueue:
                     )
                 )
         return {
-            "lane": lane or "all",
+            "lane": lane or ("+".join(selected) or "all"),
             "retried": len(retried_ids),
             "skipped": 0,
             "job_ids": retried_ids,
@@ -348,13 +489,8 @@ class JobQueue:
             in {
                 "requested_device",
                 "actual_device",
-                "primary_backend",
-                "language_candidates",
-                "selected_language",
                 "fallback_scope",
                 "fallback_reason",
-                "gpu_quality_score",
-                "cpu_verification_quality",
             }
         }
         payload = json.dumps(safe, ensure_ascii=False, separators=(",", ":"), default=str)
@@ -543,20 +679,12 @@ class JobQueue:
         # must not wait forever merely because their temporary filesystem is
         # smaller than the NAS reserve policy.
         if self.governor is not None and state is not None and state["status"] == "running":
-            if self._should_yield_to_model_maintenance(job_id):
-                raise JobCancelled("模型安装优先，音频识别已让路")
             self.governor.wait_sync(
                 lane=job_lane(state["kind"]),
                 paused=paused,
                 resumed=resumed,
-                cancelled=lambda: (
-                    self._cancel_requested(job_id)
-                    or self._stopping.is_set()
-                    or self._should_yield_to_model_maintenance(job_id)
-                ),
+                cancelled=lambda: self._cancel_requested(job_id) or self._stopping.is_set(),
             )
-            if self._should_yield_to_model_maintenance(job_id):
-                raise JobCancelled("模型安装优先，音频识别已让路")
         if self._cancel_requested(job_id):
             raise JobCancelled("任务已取消")
         if persist:
@@ -619,22 +747,6 @@ class JobQueue:
                     )
                 cancelled.append(row["id"])
         return cancelled
-
-    def has_queued_model_maintenance(self) -> bool:
-        with self.db.read() as conn:
-            return bool(
-                conn.execute(
-                    "SELECT 1 FROM jobs WHERE kind IN ('install_models','prepare_ai_runtime') "
-                    "AND status='queued' LIMIT 1"
-                ).fetchone()
-            )
-
-    def _should_yield_to_model_maintenance(self, job_id: str) -> bool:
-        with self.db.read() as conn:
-            row = conn.execute("SELECT kind,status FROM jobs WHERE id=?", (job_id,)).fetchone()
-        return bool(row and row["kind"] == "transcribe_audio" and row["status"] == "running") and (
-            self.has_queued_model_maintenance()
-        )
 
     def cancel_for_video(
         self,
@@ -701,6 +813,129 @@ class JobQueue:
                 identifiers,
             ).rowcount
         return int(restored)
+
+    def delete(self, job_id: str) -> None:
+        """删除一条终态任务。执行中/排队中的任务必须先取消（ValueError → 409）。"""
+
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            if row["status"] not in JOB_TERMINAL_STATUSES:
+                raise ValueError("任务尚未结束，请先取消再删除")
+            conn.execute("DELETE FROM jobs WHERE id=?", (job_id,))
+
+    def purge(
+        self,
+        *,
+        scope: str = "terminal",
+        older_than_days: int | None = None,
+        dry_run: bool = False,
+    ) -> dict:
+        """按范围清理终态任务（dry_run 时只预览，job_ids 最多 50 条）。
+
+        永不删除 queued/running；也永不删除 dedupe_key 仍有存活（queued/running）兄弟的行 ——
+        那些行是去重的锚点，删掉会让同一个任务被重复排队。
+        """
+
+        statuses = {
+            "failed": ("failed",),
+            "completed": ("completed",),
+            "terminal": JOB_TERMINAL_STATUSES,
+        }.get(scope)
+        if statuses is None:
+            raise ValueError(f"未知的清理范围：{scope}")
+        placeholders = ",".join("?" for _ in statuses)
+        filters = [f"status IN ({placeholders})"]
+        parameters: list[object] = list(statuses)
+        if older_than_days is not None:
+            cutoff = (datetime.now(UTC) - timedelta(days=max(0, int(older_than_days)))).isoformat()
+            filters.append("coalesce(finished_at,created_at)<?")
+            parameters.append(cutoff)
+        where = " WHERE " + " AND ".join(filters)
+        with self.db.transaction() as conn:
+            matched_rows = conn.execute(
+                f"SELECT id,status,dedupe_key FROM jobs{where}",
+                parameters,
+            ).fetchall()
+            live_keys = {
+                row["dedupe_key"]
+                for row in conn.execute(
+                    "SELECT DISTINCT dedupe_key FROM jobs WHERE status IN ('queued','running') "
+                    "AND dedupe_key IS NOT NULL"
+                ).fetchall()
+            }
+            removable: list[str] = []
+            skipped_active = 0
+            for row in matched_rows:
+                if row["status"] not in JOB_TERMINAL_STATUSES:
+                    skipped_active += 1
+                    continue
+                if row["dedupe_key"] and row["dedupe_key"] in live_keys:
+                    skipped_active += 1
+                    continue
+                removable.append(row["id"])
+            removed = 0
+            if not dry_run:
+                for start in range(0, len(removable), 500):
+                    chunk = removable[start : start + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    removed += conn.execute(f"DELETE FROM jobs WHERE id IN ({marks})", chunk).rowcount
+        return {
+            "matched": len(matched_rows),
+            "removed": int(removed),
+            "skipped_active": skipped_active,
+            # 任务行本身不占文件字节；保留这两个键是为了和上传清理的形状一致。
+            "freed_bytes": 0,
+            **({"job_ids": removable[:50]} if dry_run else {}),
+        }
+
+    def purge_expired(self) -> dict:
+        """定时清理：按 settings.job_retention_days 清理终态任务（0 = 永不自动清理）。"""
+
+        days = int(getattr(self.settings, "job_retention_days", 0) or 0)
+        if days <= 0:
+            return {"matched": 0, "removed": 0, "skipped_active": 0, "freed_bytes": 0}
+        return self.purge(scope="terminal", older_than_days=days, dry_run=False)
+
+    def recover_lost_heartbeats(
+        self,
+        *,
+        periods: int = STALE_HEARTBEAT_PERIODS,
+        period_seconds: float = HEARTBEAT_PERIOD_SECONDS,
+    ) -> dict[str, int]:
+        """心跳超时的 running 行 = 拥有它的进程已经丢失。
+
+        还在重试预算内的重新排队（心跳归零，等下一个 worker 领走），超过预算的标记失败并写明原因。
+        与 recover_stale 共用同一套状态字段，不另起一条并行路径。
+        """
+
+        cutoff = (datetime.now(UTC) - timedelta(seconds=periods * period_seconds)).isoformat()
+        with self.db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT id,attempts FROM jobs WHERE status='running' "
+                "AND (heartbeat_at IS NULL OR heartbeat_at<?)",
+                (cutoff,),
+            ).fetchall()
+            requeued = 0
+            failed = 0
+            for row in rows:
+                if int(row["attempts"] or 0) < LOST_PROCESS_MAX_ATTEMPTS:
+                    conn.execute(
+                        "UPDATE jobs SET status='queued',started_at=NULL,lease_owner=NULL,heartbeat_at=NULL,"
+                        "pause_reason=NULL,message='进程丢失，已重新排队' WHERE id=? AND status='running'",
+                        (row["id"],),
+                    )
+                    requeued += 1
+                else:
+                    conn.execute(
+                        "UPDATE jobs SET status='failed',finished_at=?,lease_owner=NULL,heartbeat_at=?,"
+                        "pause_reason=NULL,error='进程丢失，已标记失败',message='进程丢失，已标记失败' "
+                        "WHERE id=? AND status='running'",
+                        (utcnow(), utcnow(), row["id"]),
+                    )
+                    failed += 1
+        return {"requeued": requeued, "failed": failed, "checked": len(rows)}
 
     def cleanup_history(self, *, completed_days: int = 30, failed_days: int = 90) -> dict[str, int]:
         completed_cutoff = (datetime.now(UTC) - timedelta(days=max(1, completed_days))).isoformat()
@@ -777,6 +1012,10 @@ class JobQueue:
             self._clear_runtime_state(job_id)
             return
         try:
+            gate = getattr(self, "storage_gate", None)
+            admitted = gate is None or gate.enter()
+            if not admitted:
+                raise JobRetry("存储迁移中，等待文件目录切换", delay_seconds=3)
             await asyncio.to_thread(self.checkpoint, job_id)
             await handler(job_id, payload)
         except JobCancelled:
@@ -833,6 +1072,8 @@ class JobQueue:
                 lambda conn, job_id=job_id: self._finish_completed(conn, job_id)
             )
         finally:
+            if gate is not None and admitted:
+                gate.leave()
             self._clear_runtime_state(job_id)
             if self.events is not None:
                 self.events.publish("jobs", job_id=job_id, action="finished")

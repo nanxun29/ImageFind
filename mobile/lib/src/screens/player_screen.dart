@@ -2,15 +2,19 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
+import '../direct_media.dart';
+import '../media_engine.dart';
 import '../models.dart';
+import '../player_surface.dart';
+import '../offline_actions.dart';
 import '../state.dart';
 import '../theme.dart';
-import '../transfer_services.dart';
 import '../widgets.dart';
 
 class PlayerScreen extends ConsumerStatefulWidget {
@@ -29,67 +33,317 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen>
     with WidgetsBindingObserver {
-  late final Player _player;
-  late final VideoController _controller;
+  late Player _player;
+  late VideoController _controller;
   StreamSubscription<String>? _errorSubscription;
+  StreamSubscription<PlayerLog>? _outputErrors;
+  int _mediaGeneration = 0;
   Timer? _progressTimer;
+  DirectPlaybackSession? _directSession;
   VideoRecord? _video;
   bool _loading = true;
-  bool _fallbackAttempted = false;
+  bool _engineReady = false;
+  String? _engineError;
+  bool _handlingPlaybackError = false;
+  bool _directRetryAttempted = false;
+  bool _serverPlayback = false;
   bool _favorited = false;
+  bool _fullscreen = false;
+  GlobalKey _surfaceKey = GlobalKey();
+  bool _surfaceOutput = false;
+  bool _switchingRenderer = false;
+  String? _playbackError;
+  Media? _currentMedia;
+  Timer? _firstFrameTimer;
+
+  /// 0 = 收藏时刻，1 = 详情。
   int _tab = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _player = Player();
-    _controller = VideoController(_player);
     _video = widget.initialVideo;
     _favorited = _video?.favorited ?? false;
     WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
   }
 
   Future<void> _initialize() async {
-    final api = ref.read(apiProvider);
-    if (_video == null) {
-      try {
-        final videos = await api.videos();
-        _video = videos.where((item) => item.id == widget.videoId).firstOrNull;
-      } catch (_) {}
+    try {
+      final api = ref.read(apiProvider);
+      final offline = await ref
+          .read(offlineDatabaseProvider)
+          .downloadFor(widget.videoId);
+      final useOffline =
+          offline?.status == 'completed' &&
+          offline != null &&
+          await File(offline.localPath).exists();
+      if (!mounted) return;
+      if (!useOffline && (_video == null || _video!.sourceMode.isEmpty)) {
+        _video = await api.video(widget.videoId);
+      }
+      if (!mounted) return;
+      _video ??= VideoRecord(
+        id: widget.videoId,
+        title: offline?.title ?? '视频详情',
+        durationMs: 0,
+      );
+      _favorited = _video!.favorited;
+      if (!await _startEngine()) return;
+      _listenPlayer();
+      if (useOffline) {
+        await _openMedia(Media(offline.localPath));
+      } else if (!{'direct', 'encrypted'}.contains(_video!.sourceMode)) {
+        await _openServerPlayback();
+      } else {
+        await _openDirectPlayback();
+      }
+      if (!mounted) return;
+      if (widget.startMs > 0)
+        await _player.seek(Duration(milliseconds: widget.startMs));
+      _progressTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => _saveProgress(),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _playbackError = '播放失败：$error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
-    _video ??= VideoRecord(id: widget.videoId, title: '视频详情', durationMs: 0);
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final next = !_fullscreen;
+    setState(() => _fullscreen = next);
+    await SystemChrome.setEnabledSystemUIMode(
+      next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+    await SystemChrome.setPreferredOrientations(
+      next
+          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : DeviceOrientation.values,
+    );
+  }
+
+  /// Starts the native media engine (lazily, off the app startup path) and only
+  /// then creates the [Player].
+  ///
+  /// Creating a `Player` before the engine is up throws or hangs inside
+  /// `package:media_kit`; doing it here keeps that risk out of `main()`.
+  void _listenPlayer() {
     _errorSubscription = _player.stream.error.listen((message) {
-      if (message.isNotEmpty && !_fallbackAttempted) _openHlsFallback();
+      if (message.isNotEmpty) unawaited(_handlePlaybackError(message));
     });
-    final offline = await ref
-        .read(offlineDatabaseProvider)
-        .downloadFor(widget.videoId);
-    final useOffline =
-        offline?.status == 'completed' &&
-        offline != null &&
-        await File(offline.localPath).exists();
-    await _player.open(
-      useOffline
-          ? Media(offline.localPath)
-          : Media(
-              api.streamUri(_video!).toString(),
-              httpHeaders: api.mediaHeaders,
+    _outputErrors = _player.stream.log.listen((entry) {
+      final text = entry.text.toLowerCase();
+      if (entry.level == 'error' &&
+          (text.contains('video_out') ||
+              text.contains('video output initialization failed') ||
+              text.contains('failed initializing any suitable gpu context'))) {
+        _firstFrameTimer?.cancel();
+        if (Platform.isAndroid &&
+            !_surfaceOutput &&
+            !_switchingRenderer &&
+            _currentMedia != null) {
+          unawaited(
+            _switchRenderer(surface: true).catchError((Object error) {
+              if (mounted) setState(() => _playbackError = '画面直出失败：$error');
+            }),
+          );
+          return;
+        }
+        if (mounted)
+          setState(
+            () => _playbackError =
+                '视频画面输出失败，请尝试兼容解码或服务器兼容预览。\n${entry.text.trim()}',
+          );
+      }
+    });
+  }
+
+  Future<void> _switchRenderer({
+    required bool surface,
+    bool software = false,
+    Duration? position,
+  }) async {
+    if (_switchingRenderer || _currentMedia == null) return;
+    _switchingRenderer = true;
+    final media = _currentMedia!;
+    final saved = position ?? _player.state.position;
+    final previous = _player;
+    var previousDisposed = false;
+    await _errorSubscription?.cancel();
+    await _outputErrors?.cancel();
+    if (!mounted) {
+      _switchingRenderer = false;
+      return;
+    }
+    try {
+      _surfaceOutput = surface;
+      _player = Player(
+        configuration: const PlayerConfiguration(bufferSize: 32 * 1024 * 1024),
+      );
+      _controller = createPlaybackVideoController(
+        _player,
+        surfaceOutput: surface,
+        softwareDecode: software,
+      );
+      _listenPlayer();
+      if (!mounted) {
+        await _player.dispose();
+        return;
+      }
+      setState(() {
+        _surfaceKey = GlobalKey();
+        _loading = true;
+        _playbackError = null;
+      });
+      // Detach the old texture before destroying its native Surface.
+      await WidgetsBinding.instance.endOfFrame;
+      previousDisposed = true;
+      await previous.dispose();
+      if (!mounted) return;
+      await _openMedia(media);
+      if (saved > Duration.zero) await _player.seek(saved);
+    } finally {
+      if (!previousDisposed) await previous.dispose();
+      _switchingRenderer = false;
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<bool> _startEngine() async {
+    if (_engineReady) return true;
+    try {
+      await ensureMediaEngine();
+    } on MediaEngineException catch (error) {
+      if (mounted) {
+        setState(() {
+          _engineError = error.message;
+          _loading = false;
+        });
+      }
+      return false;
+    }
+    if (!mounted) return false;
+    _player = Player(
+      configuration: const PlayerConfiguration(bufferSize: 32 * 1024 * 1024),
+    );
+    _controller = createPlaybackVideoController(_player);
+    setState(() {
+      _engineReady = true;
+      _engineError = null;
+    });
+    return true;
+  }
+
+  Future<void> _retryEngine() async {
+    if (_engineReady || _loading) return;
+    setState(() {
+      _engineError = null;
+      _loading = true;
+    });
+    await _initialize();
+  }
+
+  Future<bool> _allowInsecureEncryptedAccess(bool encrypted) async {
+    return confirmInsecureEncryptedAccess(context, ref, encrypted: encrypted);
+  }
+
+  Future<void> _openDirectPlayback({Duration? position}) async {
+    final api = ref.read(apiProvider);
+    if (!await _allowInsecureEncryptedAccess(
+      _video?.sourceMode == 'encrypted',
+    )) {
+      throw const ApiException('已取消不安全的加密直连。');
+    }
+    final manifest = await api.createDirectAccess(
+      widget.videoId,
+      purpose: 'playback',
+    );
+    await _directSession?.close();
+    _directSession = null;
+    Media media;
+    if (manifest.encrypted) {
+      late final DirectPlaybackSession session;
+      try {
+        session = await DirectPlaybackSession.start(
+          manifest: manifest,
+          refresh: () =>
+              api.createDirectAccess(widget.videoId, purpose: 'playback'),
+        );
+      } on DirectMediaException catch (error) {
+        throw ApiException(error.message, statusCode: error.statusCode);
+      }
+      _directSession = session;
+      media = Media(session.uri.toString());
+    } else {
+      media = Media(manifest.url, httpHeaders: manifest.headers);
+    }
+    if (!mounted) {
+      await _directSession?.close();
+      return;
+    }
+    setState(() => _playbackError = null);
+    _serverPlayback = false;
+    await _openMedia(media);
+    if (position != null && position > Duration.zero) {
+      await _player.seek(position);
+    }
+  }
+
+  Future<void> _openServerPlayback({Duration? position}) async {
+    final api = ref.read(apiProvider);
+    await _directSession?.close();
+    _directSession = null;
+    if (!mounted) return;
+    setState(() => _playbackError = null);
+    _serverPlayback = true;
+    await _openMedia(
+      Media(
+        api.streamUri(_video!, proxy: true).toString(),
+        httpHeaders: api.mediaHeaders,
+      ),
+    );
+    if (position != null && position > Duration.zero) {
+      await _player.seek(position);
+    }
+  }
+
+  Future<void> _openMedia(Media media) async {
+    _currentMedia = media;
+    final generation = ++_mediaGeneration;
+    _firstFrameTimer?.cancel();
+    _firstFrameTimer = Timer(const Duration(seconds: 18), () {
+      if (mounted) setState(() => _playbackError = '视频尚未显示画面，可重试或切换兼容解码');
+    });
+    unawaited(
+      Future.wait([
+            _controller.waitUntilFirstFrameRendered,
+            // The native resize/texture callback can precede a failing video output.
+            // Require actual playback progress too, including after opening again.
+            _player.stream.position.firstWhere(
+              (value) => value > Duration.zero,
             ),
-      play: true,
+          ])
+          .then((_) {
+            if (generation == _mediaGeneration) {
+              _firstFrameTimer?.cancel();
+              if (mounted && _playbackError == '视频尚未显示画面，可重试或切换兼容解码') {
+                setState(() => _playbackError = null);
+              }
+            }
+          })
+          .catchError((Object _) {}),
     );
-    if (widget.startMs > 0)
-      await _player.seek(Duration(milliseconds: widget.startMs));
-    _progressTimer = Timer.periodic(
-      const Duration(seconds: 15),
-      (_) => _saveProgress(),
-    );
-    if (mounted) setState(() => _loading = false);
+    await _player.open(media, play: true);
   }
 
   Future<void> _openHlsFallback() async {
-    _fallbackAttempted = true;
     final api = ref.read(apiProvider);
+    await _directSession?.close();
+    _directSession = null;
+    _serverPlayback = true;
     try {
       final result = await api.postMap(
         'videos/${widget.videoId}/preview',
@@ -107,8 +361,99 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
+  Future<void> _handlePlaybackError(String message) async {
+    if (_switchingRenderer) return;
+    if (mounted)
+      setState(() {
+        _playbackError = message;
+        _loading = false;
+      });
+    if (_handlingPlaybackError || !mounted) return;
+    _handlingPlaybackError = true;
+    final position = _player.state.position;
+    try {
+      if (!_serverPlayback && !_directRetryAttempted) {
+        _directRetryAttempted = true;
+        try {
+          await _openDirectPlayback(position: position);
+          return;
+        } catch (_) {}
+      }
+      await _offerPlaybackFallback(position: position);
+    } finally {
+      _handlingPlaybackError = false;
+    }
+  }
+
+  Future<void> _offerPlaybackFallback({Duration? position}) async {
+    if (!mounted) return;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('播放方式'),
+        content: Text(_playbackError ?? '可重试当前视频，或选择服务器兼容预览。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          if (_currentMedia != null && _player.platform is NativePlayer)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'software'),
+              child: const Text('兼容解码'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'hls'),
+            child: const Text('服务器兼容预览'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'proxy'),
+            child: const Text('经服务器播放'),
+          ),
+          if (Platform.isAndroid && _currentMedia != null)
+            TextButton(
+              onPressed: () => Navigator.pop(context, 'surface'),
+              child: const Text('画面直出'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, 'retry'),
+            child: const Text('重新播放'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    setState(() {
+      _playbackError = null;
+      _loading = true;
+    });
+    try {
+      if (action == 'software') {
+        final saved = position ?? _player.state.position;
+        await _switchRenderer(surface: false, software: true, position: saved);
+      } else if (action == 'surface') {
+        await _switchRenderer(surface: true, position: position);
+      } else if (action == 'retry') {
+        _directRetryAttempted = false;
+        if ({'direct', 'encrypted'}.contains(_video?.sourceMode)) {
+          await _openDirectPlayback(position: position);
+        } else {
+          await _openServerPlayback(position: position);
+        }
+      } else if (action == 'proxy') {
+        await _openServerPlayback(position: position);
+      } else if (action == 'hls') {
+        await _openHlsFallback();
+      }
+    } catch (error) {
+      if (mounted) setState(() => _playbackError = '$error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _saveProgress({bool completed = false}) async {
-    if (_video == null) return;
+    if (_video == null || !_engineReady) return;
     try {
       await ref.read(apiProvider).updateVideoState(widget.videoId, {
         'progress_ms': _player.state.position.inMilliseconds,
@@ -128,10 +473,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_fullscreen) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+      unawaited(
+        SystemChrome.setPreferredOrientations(DeviceOrientation.values),
+      );
+    }
     _progressTimer?.cancel();
+    _firstFrameTimer?.cancel();
     _errorSubscription?.cancel();
+    _outputErrors?.cancel();
     _saveProgress();
-    _player.dispose();
+    final directSession = _directSession;
+    if (directSession != null) unawaited(directSession.close());
+    if (_engineReady) _player.dispose();
     super.dispose();
   }
 
@@ -141,59 +496,93 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _video ??
         widget.initialVideo ??
         VideoRecord(id: widget.videoId, title: '视频详情', durationMs: 0);
-    final player = _PlayerPane(
-      player: _player,
-      controller: _controller,
-      loading: _loading,
-      onBack: () => Navigator.of(context).maybePop(),
-    );
-    final detail = _DetailPane(
-      video: video,
-      player: _player,
-      tab: _tab,
-      favorited: _favorited,
-      onTab: (value) => setState(() => _tab = value),
-      onFavorite: _toggleFavorite,
-      onMarker: _addMarker,
-      onOffline: _downloadOffline,
-    );
-    return Scaffold(
-      backgroundColor: context.isDark
-          ? AppColors.darkCanvas
-          : AppColors.lightCanvas,
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 840) {
-            return SafeArea(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 6,
-                    child: ColoredBox(
-                      color: Colors.black,
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: player,
-                      ),
-                    ),
-                  ),
-                  VerticalDivider(
-                    width: 1,
-                    color: Theme.of(context).dividerColor,
-                  ),
-                  Expanded(flex: 5, child: detail),
-                ],
-              ),
-            );
-          }
-          return CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(child: player),
-              SliverToBoxAdapter(child: detail),
-            ],
+    final player = _engineReady
+        ? PlayerSurface(
+            key: _surfaceKey,
+            title: video.title,
+            fullscreen: _fullscreen,
+            error: _playbackError,
+            onFullscreen: () => unawaited(_toggleFullscreen()),
+            onRecovery: () => unawaited(
+              _offerPlaybackFallback(position: _player.state.position),
+            ),
+            player: _player,
+            controller: _controller,
+            loading: _loading,
+            knownDurationMs: video.durationMs,
+            onBack: () {
+              if (_fullscreen) {
+                unawaited(_toggleFullscreen());
+              } else {
+                Navigator.of(context).maybePop();
+              }
+            },
+          )
+        : _EngineGatePane(
+            error: _engineError ?? _playbackError,
+            onRetry: _retryEngine,
+            onBack: () {
+              if (_fullscreen) {
+                unawaited(_toggleFullscreen());
+              } else {
+                Navigator.of(context).maybePop();
+              }
+            },
           );
-        },
+    final detail = _engineReady
+        ? _DetailPane(
+            video: video,
+            player: _player,
+            tab: _tab,
+            favorited: _favorited,
+            onTab: (value) => setState(() => _tab = value),
+            onFavorite: _toggleFavorite,
+            onMarker: _addMarker,
+            onOffline: _downloadOffline,
+          )
+        : null;
+    return PopScope(
+      canPop: !_fullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _fullscreen) unawaited(_toggleFullscreen());
+      },
+      child: Scaffold(
+        backgroundColor: _fullscreen
+            ? Colors.black
+            : Theme.of(context).scaffoldBackgroundColor,
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (_fullscreen) return player;
+              final details = detail == null
+                  ? const SizedBox.shrink()
+                  : SingleChildScrollView(child: detail);
+              if (constraints.maxWidth >= 840) {
+                return Row(
+                  children: [
+                    Expanded(flex: 6, child: player),
+                    Expanded(flex: 5, child: details),
+                  ],
+                );
+              }
+              final aspect = video.width > 0 && video.height > 0
+                  ? video.width / video.height
+                  : 16 / 9;
+              final height = (constraints.maxWidth / aspect).clamp(
+                200.0,
+                constraints.maxHeight * .55 < 200
+                    ? 200.0
+                    : constraints.maxHeight * .55,
+              );
+              return Column(
+                children: [
+                  SizedBox(height: height, child: player),
+                  Expanded(child: details),
+                ],
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -214,6 +603,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _addMarker() async {
+    if (!_engineReady) return;
     try {
       await ref
           .read(apiProvider)
@@ -223,7 +613,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           context,
           '已记住 ${formatDuration(_player.state.position.inMilliseconds)}',
         );
-        setState(() => _tab = 1);
+        setState(() => _tab = 0);
       }
     } on ApiException catch (error) {
       if (mounted) showMessage(context, error.message, error: true);
@@ -233,175 +623,97 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _downloadOffline() async {
     final video = _video;
     if (video == null) return;
-    if (ref.read(offlineDownloadControllerProvider).contains(video.id)) {
-      showMessage(context, '正在下载，可在传输中心查看进度');
-      return;
-    }
-    showMessage(context, '已开始离线下载');
-    try {
-      await ref
-          .read(offlineDownloadControllerProvider.notifier)
-          .download(video);
-      if (mounted) showMessage(context, '已保存到本机离线内容');
-    } catch (error) {
-      if (mounted) {
-        showMessage(
-          context,
-          error is ApiException ? error.message : '离线下载失败，请稍后重试。',
-          error: true,
-        );
-      }
-    }
+    await downloadOfflineWithFallback(context, ref, video);
   }
 }
 
-class _PlayerPane extends StatelessWidget {
-  const _PlayerPane({
-    required this.player,
-    required this.controller,
-    required this.loading,
+/// Placeholder shown while the native media engine starts, or when it failed.
+///
+/// Keeps the screen (and the whole app) usable instead of blocking on
+/// `package:media_kit` initialization.
+class _EngineGatePane extends StatelessWidget {
+  const _EngineGatePane({
+    required this.error,
+    required this.onRetry,
     required this.onBack,
   });
-  final Player player;
-  final VideoController controller;
-  final bool loading;
+
+  final String? error;
+  final Future<void> Function() onRetry;
   final VoidCallback onBack;
+
   @override
-  Widget build(BuildContext context) => AspectRatio(
-    aspectRatio: 16 / 9,
-    child: ColoredBox(
-      color: Colors.black,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Video(
-            controller: controller,
-            fit: BoxFit.contain,
-            controls: NoVideoControls,
-          ),
-          if (loading)
-            const Center(child: CircularProgressIndicator(color: Colors.white)),
-          Align(
-            alignment: Alignment.topCenter,
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                child: Row(
-                  children: [
-                    IconButton(
-                      onPressed: onBack,
-                      tooltip: '返回',
-                      icon: const Icon(
-                        Icons.arrow_back_ios_new_rounded,
-                        color: Colors.white,
+  Widget build(BuildContext context) {
+    final failure = error;
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: failure == null
+                ? const Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          color: Colors.white,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      onPressed: () {},
-                      tooltip: '更多播放选项',
-                      icon: const Icon(
-                        Icons.more_horiz_rounded,
-                        color: Colors.white,
+                      SizedBox(height: 14),
+                      Text(
+                        '正在准备播放器…',
+                        style: TextStyle(color: Colors.white70, fontSize: 14),
                       ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Center(
-            child: StreamBuilder<bool>(
-              stream: player.stream.playing,
-              initialData: player.state.playing,
-              builder: (context, snapshot) => IconButton.filled(
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.black.withValues(alpha: .58),
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(58, 58),
-                ),
-                onPressed: () =>
-                    snapshot.data == true ? player.pause() : player.play(),
-                tooltip: snapshot.data == true ? '暂停' : '播放',
-                icon: Icon(
-                  snapshot.data == true
-                      ? Icons.pause_rounded
-                      : Icons.play_arrow_rounded,
-                  size: 34,
-                ),
-              ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: SafeArea(
-              top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(8, 20, 8, 4),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Colors.transparent,
-                      Colors.black.withValues(alpha: .72),
+                    ],
+                  )
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.error_outline_rounded,
+                        color: Colors.white70,
+                        size: 30,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        failure,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 10,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          FilledButton(
+                            onPressed: onRetry,
+                            child: const Text('重试'),
+                          ),
+                          TextButton(
+                            onPressed: onBack,
+                            child: const Text(
+                              '返回',
+                              style: TextStyle(color: Colors.white70),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
-                ),
-                child: StreamBuilder<Duration>(
-                  stream: player.stream.position,
-                  initialData: player.state.position,
-                  builder: (context, snapshot) {
-                    final position = snapshot.data ?? Duration.zero;
-                    final duration = player.state.duration;
-                    final max = duration.inMilliseconds <= 0
-                        ? 1.0
-                        : duration.inMilliseconds.toDouble();
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Slider(
-                          value: position.inMilliseconds
-                              .clamp(0, max.toInt())
-                              .toDouble(),
-                          max: max,
-                          onChanged: (value) => player.seek(
-                            Duration(milliseconds: value.round()),
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            Text(
-                              formatDuration(position.inMilliseconds),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                            const Spacer(),
-                            Text(
-                              formatDuration(duration.inMilliseconds),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
           ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DetailPane extends ConsumerWidget {
@@ -515,18 +827,16 @@ class _DetailPane extends ConsumerWidget {
         const SizedBox(height: 12),
         SegmentedButton<int>(
           segments: const [
-            ButtonSegment(value: 0, label: Text('逐字稿')),
-            ButtonSegment(value: 1, label: Text('收藏时刻')),
-            ButtonSegment(value: 2, label: Text('详情')),
+            ButtonSegment(value: 0, label: Text('收藏时刻')),
+            ButtonSegment(value: 1, label: Text('详情')),
           ],
           selected: {tab},
           onSelectionChanged: (value) => onTab(value.first),
           showSelectedIcon: false,
         ),
         const SizedBox(height: 14),
-        if (tab == 0) _TranscriptTab(videoId: video.id, player: player),
-        if (tab == 1) _MarkersTab(videoId: video.id, player: player),
-        if (tab == 2) _InfoTab(video: video),
+        if (tab == 0) _MarkersTab(videoId: video.id, player: player),
+        if (tab == 1) _InfoTab(video: video),
       ],
     ),
   );
@@ -595,58 +905,6 @@ class _PlayerAction extends StatelessWidget {
       ),
     ),
   );
-}
-
-class _TranscriptTab extends ConsumerWidget {
-  const _TranscriptTab({required this.videoId, required this.player});
-  final String videoId;
-  final Player player;
-  @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      FutureBuilder<List<TranscriptLine>>(
-        future: ref.read(apiProvider).transcript(videoId),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done)
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(28),
-                child: CircularProgressIndicator(),
-              ),
-            );
-          if (snapshot.hasError)
-            return EmptyState(
-              icon: Icons.subtitles_off_outlined,
-              title: '逐字稿暂不可用',
-              message: '${snapshot.error}',
-            );
-          final lines = snapshot.data ?? const [];
-          if (lines.isEmpty)
-            return const EmptyState(
-              icon: Icons.subtitles_outlined,
-              title: '还没有逐字稿',
-              message: '语音索引完成后会显示在这里。',
-            );
-          return GroupSurface(
-            children: lines
-                .map(
-                  (line) => ListTile(
-                    minTileHeight: context.minTouch,
-                    leading: Text(
-                      formatDuration(line.startMs),
-                      style: context.text.bodySmall?.copyWith(
-                        color: context.colors.primary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    title: Text(line.text, style: context.text.bodyMedium),
-                    onTap: () =>
-                        player.seek(Duration(milliseconds: line.startMs)),
-                  ),
-                )
-                .toList(),
-          );
-        },
-      );
 }
 
 class _MarkersTab extends ConsumerStatefulWidget {

@@ -43,7 +43,7 @@ test("live transfer, profile, resources and media surfaces remain usable",async(
   await page.setViewportSize({width:390,height:844});
   await page.goto("");
   const status=await appApi<{configured:boolean;version:string;access_mode:string}>(page,"/status");
-  expect(status).toMatchObject({configured:true,version:"0.5.45"});
+  expect(status).toMatchObject({configured:true,version:"0.5.50"});
 
   await page.getByRole("button",{name:"更多"}).click();
   await page.locator(".mobile-more-grid>.mobile-more-item").filter({hasText:"上传中心"}).click();
@@ -56,8 +56,8 @@ test("live transfer, profile, resources and media surfaces remain usable",async(
 
   await page.goBack();
   await page.locator(".mobile-profile-button").click();
-  await expect(page.getByRole("button",{name:"个人资料"})).toBeVisible();
-  await expect(page.locator(".profile-stats article")).toHaveCount(4);
+  await expect(page.locator(".profile-head").getByRole("button",{name:"编辑资料"})).toBeVisible();
+  await expect(page.locator(".profile-toolbar .tab")).toHaveText(["收藏","喜欢","观看记录"]);
 
   await page.getByRole("button",{name:"更多"}).click();
   await page.locator(".mobile-more-grid>.mobile-more-item").filter({hasText:"设置"}).click();

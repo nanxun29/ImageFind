@@ -1,0 +1,938 @@
+/*
+ * ImageFind 移动端顶部导航（≤720px）
+ *
+ * 依据已确认原型的移动端修订：隐藏侧栏，改用 52px 顶栏 + 44px 横向频道，
+ * 不再使用固定底栏；头像菜单集中提供内容与管理入口。
+ *
+ * 断点必须与 hooks/useMediaQuery.ts 的 MOBILE_QUERY（max-width: 720px）一致。
+ *
+ * 迁移期说明：本文件只负责移动端外壳与页面顶部留白。桌面侧栏、顶栏以及
+ * 页面内部布局仍由 styles.css 提供；页面级样式在后续阶段按模块迁移到
+ * tokens.css / ui.css，那时才会删除 styles.css 中被替代的规则。
+ */
+
+/* 手机外壳只在手机断点参与布局。
+   注意：顶栏容器与外壳根节点同为 .mobile-app，因此隐藏规则只能作用在外壳根节点
+   （.app-shell.mobile-app）上，否则会连同顶栏一起隐藏。 */
+.app-shell.mobile-app { display: none }
+.app-shell.mobile-app > .mobile-app { display: block }
+.mobile-channels { display: none }
+.mobile-sheet { display: none }
+
+/* ---- 播放器简介折叠：只在手机断点生效 ----
+   `details`/`summary` 是移动端的折叠壳；>720px 时把摘要隐藏、内容直接铺开，
+   这样桌面播放器的 DOM 与视觉与迁移前一致。 */
+@media (min-width: 721px) {
+  .player-intro-fold > summary { display: none }
+  /* details 在桌面必须始终展开，否则浏览器会折叠它的内容。 */
+  .player-intro-fold::details-content { content-visibility: visible }
+  .player-intro-fold:not([open]) > :not(summary) { display: revert }
+  .player-intro-fold > *:not(summary) { display: revert }
+  .player-intro-fold { display: block }
+}
+
+/* 登录布局与控件统一由 auth.css 管理；网关提示保留卡片布局。 */
+@media (max-width: 720px) {
+  .auth-shell:not(.login-layout) { padding: 20px 16px }
+  .auth-card { padding: 30px 28px }
+  .auth-card input:not([type=checkbox]),
+  .auth-card .btn,
+  .auth-card button.primary { min-height: var(--tap-min) }
+}
+
+@media (max-width: 720px) {
+  /* ---- 外壳 ---- */
+
+  /* 手机外壳本身成为纵向容器：顶栏与频道固定，内容区滚动。
+     内层 .mobile-app 只是顶栏与频道的容器，必须保持 block 且不参与伸缩，
+     否则会与外壳根节点的 flex 布局互相抵消。 */
+  .app-shell.mobile-app:not(.mini) {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .app-shell.mobile-app > .mobile-app {
+    display: block;
+    flex: none;
+  }
+
+  /* 内容列统一承担 MobileShell 实测的导航占位。 */
+  .app-shell > .content,
+  .app-shell.mini > .content {
+    width: 100%;
+    max-width: none;
+    margin-left: 0 !important;
+    padding-top: var(--mobile-nav-height, calc(52px + var(--imagefind-safe-top, var(--safe-top)))) !important;
+  }
+
+  /* 导航占位只由 content 承担；页面只保留内容间距。 */
+  .app-shell > .content > .page,
+  .app-shell > .content > .player-page,
+  .app-shell > .content > .settings-section {
+    padding-top: 12px !important;
+  }
+
+  .app-shell > .content {
+    padding-bottom: calc(20px + var(--safe-bottom));
+  }
+
+  /* 手机首页内部内容间距。 */
+  .app-shell.mobile-page-home > .content > .page.mobile-home-page {
+    padding-top: 4px !important;
+  }
+
+  /* 资料库在手机端仍然显示频道行（首页／合集），页头与频道之间保持紧凑。 */
+  .app-shell.mobile-page-library.mobile-headerless > .content > .page.library-page {
+    padding-top: 10px !important;
+  }
+
+  .app-shell.mobile-page-library .library-page > .page-heading {
+    grid-template-columns: var(--tap-min) minmax(0, 1fr);
+    align-items: center;
+    margin-bottom: 12px;
+  }
+
+  .app-shell.mobile-page-library .library-page > .page-heading > div h1 { font-size: 20px }
+  .app-shell.mobile-page-library .library-page > .page-heading > div p { display: none }
+
+  /* ---- 52px 顶栏 ---- */
+  .mobile-app .mobile-top {
+    position: fixed;
+    z-index: var(--z-sticky);
+    inset: 0 0 auto;
+    height: calc(52px + var(--imagefind-safe-top, var(--safe-top)));
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: var(--imagefind-safe-top, var(--safe-top)) 12px 0;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(14px);
+  }
+
+  .mobile-app .mobile-brand {
+    min-width: 0;
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+  }
+
+  .mobile-app .mobile-brand strong { font-size: 18px; letter-spacing: -.4px }
+
+  .mobile-app .mobile-brand .brand-symbol {
+    width: 26px;
+    height: 26px;
+    display: grid;
+    place-items: center;
+    color: var(--brand);
+  }
+
+  .mobile-app .mobile-brand .brand-symbol svg { width: 22px; height: 22px }
+
+  .mobile-app .mobile-top-title {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .mobile-app .mobile-top-title-text {
+    min-width: 0;
+    font-size: 17px;
+    font-weight: var(--font-weight-heading);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobile-app .mobile-back,
+  .mobile-app .mobile-top-icon {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-button);
+    background: transparent;
+    color: var(--text);
+  }
+
+  .mobile-app .mobile-back { margin-left: -10px }
+  .mobile-app .mobile-back:hover,
+  .mobile-app .mobile-top-icon:hover { background: var(--soft) }
+  .mobile-app .mobile-back svg,
+  .mobile-app .mobile-top-icon svg { width: 20px; height: 20px }
+
+  .mobile-app .mobile-top-spacer { flex: 1; min-width: 0 }
+
+  .mobile-app .mobile-top-action {
+    min-height: var(--tap-min);
+    padding: 0 15px;
+    border: 0;
+    border-radius: var(--radius-button);
+    font-size: 13px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+
+  .mobile-app .mobile-top-action.primary {
+    color: var(--primary-text);
+    background: var(--primary-bg);
+  }
+
+  .mobile-app .mobile-top-avatar {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .mobile-app .mobile-top-avatar .generated-avatar { width: 30px; height: 30px; font-size: 10px }
+
+  /* 顶栏上传状态控件：与 44px 图标同高，只显示图标与角标，文字在角标里说。 */
+  .mobile-app .mobile-upload-status {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+    flex: none;
+    justify-content: center;
+    gap: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-button);
+    background: transparent;
+  }
+
+  .mobile-app .mobile-upload-status > span:not(.upload-status-subject),
+  .mobile-app .mobile-upload-status > .upload-status-subject { display: none }
+  .mobile-app .mobile-upload-status > b { top: 4px; right: 4px }
+
+  /* 搜索页：搜索框直接位于顶栏。
+     此时顶栏里不该再有参与伸缩的占位元素，否则表单会被挤成 0 宽。 */
+  .mobile-app .mobile-top:has(.mobile-top-search) .mobile-top-spacer { display: none }
+
+  .mobile-app .mobile-top-search {
+    min-width: 0;
+    flex: 1 1 auto;
+    /* 命中区下限 44px：搜索框是手机端的主要输入控件。 */
+    height: var(--tap-min);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 5px 0 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-button);
+    background: var(--soft);
+  }
+
+  .mobile-app .mobile-top-search > svg { width: 17px; height: 17px; flex: none; color: var(--muted) }
+
+  .mobile-app .mobile-top-search input {
+    min-width: 0;
+    flex: 1;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .mobile-app .mobile-top-search-image {
+    width: 34px;
+    height: 34px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    color: var(--brand);
+    background: transparent;
+  }
+
+  .mobile-app .mobile-top-search-image:hover { background: var(--surface) }
+  .mobile-app .mobile-top-search-image svg { width: 17px; height: 17px }
+
+  .mobile-app .mobile-top-search-submit {
+    min-height: var(--tap-min);
+    padding: 0 12px;
+    border: 0;
+    border-radius: 7px;
+    color: var(--primary-text);
+    background: var(--primary-bg);
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .mobile-app .mobile-top-search-submit:disabled { opacity: .45 }
+
+  /* ---- 页面留白：手机端左右 12px（原型约定），≤359px 为 15px ---- */
+  .app-shell > .content > .page {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+
+  /* ---- 手机首页：直接呈现最近添加的双列视频流 ---- */
+
+  /* 导航占位已在 content 中；首页外层不再加顶部空间，
+     12px 内容间距和左右内边距由内部 mobile-home-page 持有。 */
+  .app-shell.mobile-page-home > .content > .page.home-page {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  .app-shell.mobile-page-home > .content > .page.home-page > .mobile-home-page {
+    padding-top: 12px !important;
+    padding-bottom: 32px !important;
+    /* 手机端页面左右 12px 由首页内容块自己持有，避免依赖 .page 的窄屏默认值。 */
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+
+  .mobile-home-page {
+    margin: 0;
+  }
+
+  /* 双列封面流：16:9 封面、两行标题、10px 列间距。封面流直接开始，没有区块标题行。 */
+  .mobile-home-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 18px 10px;
+  }
+
+  .mobile-home-grid .video-card {
+    min-width: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .mobile-home-grid .video-thumb {
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-cover);
+  }
+
+  .mobile-home-grid .video-info { padding: 8px 0 0 }
+  .mobile-home-grid .video-info h3 { font-size: var(--font-size-body); font-weight: 550 }
+
+  /* ---- 头部面板的通用内容区 ---- */
+  .mobile-sheet > header > strong { font-size: 15px }
+  .mobile-sheet-body {
+    min-height: 0;
+    display: grid;
+    align-content: start;
+    gap: 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  .mobile-sheet-body::-webkit-scrollbar { display: none }
+
+  .mobile-sheet-group > h3 {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: var(--font-size-tiny);
+    font-weight: 600;
+  }
+
+  .mobile-sheet-sources { display: grid; gap: 4px }
+  .mobile-sheet-sources button {
+    width: 100%;
+    min-height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--radius-panel);
+    color: var(--text);
+    background: transparent;
+    text-align: left;
+  }
+  .mobile-sheet-sources button.active { background: var(--brand-soft); color: var(--brand) }
+  .mobile-sheet-sources button > span:last-child { min-width: 0; display: grid; gap: 2px }
+  .mobile-sheet-sources button strong { font-size: 14px; font-weight: 600 }
+  .mobile-sheet-sources button small { color: var(--muted); font-size: var(--font-size-tiny) }
+  .mobile-sheet-sources .source-icon { width: 34px; height: 34px; flex: none }
+
+  .mobile-sheet-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+  .mobile-sheet-actions button {
+    min-height: var(--tap-min);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .mobile-sheet-actions button svg { width: 16px; height: 16px }
+
+  /* ---- 资料库：≤720px 的管理控件收进面板 ---- */
+  /* 页头只留标题；回收站、上传状态与「添加资料库」在面板里提供。
+     styles.css 的 `.mobile-secondary .page-heading-actions` 带 !important，这里必须同样声明。 */
+  .app-shell.mobile-page-library .library-page > .page-heading > .page-heading-actions { display: none !important }
+  /* 来源卡片在面板里以更紧凑的列表形式出现，内容区不再重复整块来源网格。 */
+  .app-shell.mobile-page-library .library-page > .source-grid { display: none !important }
+  /* 文件表格在窄屏改为可横向滚动的单列，避免挤压内容列。 */
+  .app-shell.mobile-page-library .file-table { overflow-x: auto }
+
+  /* ---- 搜索页：搜索框已在顶栏，页面内不再重复一份 ---- */
+  .app-shell.mobile-page-search .mobile-search-header { display: none !important }
+  /* 页头在手机端只保留一行结果计数，避免重复标题。 */
+  .app-shell.mobile-page-search .search-heading {
+    margin-bottom: 10px;
+  }
+  .app-shell.mobile-page-search .search-heading > div > .eyebrow,
+  .app-shell.mobile-page-search .search-heading > div > p { display: none }
+  .app-shell.mobile-page-search .search-heading h1 { font-size: 19px }
+  .app-shell.mobile-page-search .search-heading > span { font-size: var(--font-size-tiny) }
+
+  /* 手机结果行：主要命中直接可见，其余片段按需展开。 */
+  .mobile-result-list { display: grid; gap: 10px }
+  .mobile-result-row {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .mobile-result-main {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    padding: 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+  }
+  .mobile-result-thumb {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    display: block;
+    overflow: hidden;
+    border-radius: var(--radius-cover);
+    background: var(--soft);
+  }
+  .mobile-result-thumb > i {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #fff;
+    background: #101b3033;
+  }
+  .mobile-result-thumb > i svg { width: 26px; height: 26px; fill: #ffffff40 }
+  .mobile-result-body { min-width: 0; display: grid; gap: 4px }
+  .mobile-result-body strong { font-size: var(--font-size-body); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .mobile-result-body small { color: var(--muted); font-size: var(--font-size-tiny) }
+  .mobile-result-hit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+  .mobile-result-hit b {
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    color: var(--brand);
+    background: var(--brand-soft);
+    font-size: var(--font-size-tiny);
+    font-weight: 650;
+  }
+  .mobile-result-hit em { color: var(--muted); font-size: var(--font-size-tiny); font-style: normal; font-variant-numeric: tabular-nums }
+  .mobile-result-more { border-top: 1px solid var(--line) }
+  .mobile-result-more > summary {
+    min-height: var(--tap-min);
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    color: var(--brand);
+    font-size: var(--font-size-small);
+    cursor: pointer;
+  }
+  .mobile-result-more > div { padding: 0 12px 12px; display: grid; gap: 8px }
+  .mobile-result-sources { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 }
+  .mobile-result-sources b {
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--soft);
+    color: var(--muted);
+    font-size: var(--font-size-tiny);
+    font-weight: 600;
+  }
+  .mobile-result-more blockquote {
+    margin: 0;
+    padding: 8px 10px;
+    border-left: 0;
+    background: var(--soft);
+    border-radius: 0 var(--radius-field) var(--radius-field) 0;
+    color: var(--text);
+    font-size: var(--font-size-small);
+  }
+  .mobile-result-more p { margin: 0 }
+
+  /* ---- 播放器：≤720px 折叠简介、动作条横向滚动、侧栏目录折叠 ---- */
+
+  /* 动作条在窄屏横向滚动，而不是挤成两行小按钮。 */
+  .app-shell.mobile-page-player .player-actions {
+    position: relative;
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    /* 右侧渐隐：提示还有更多操作可横向滑动，而不是只有当前这几个。 */
+    mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent);
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 26px), transparent);
+  }
+  .app-shell.mobile-page-player .player-actions::-webkit-scrollbar { display: none }
+  .app-shell.mobile-page-player .player-actions > * { flex: none; min-height: var(--tap-min) }
+
+  /* 简介折叠为一行摘要；展开后才显示正文与标签。 */
+  .app-shell.mobile-page-player .player-intro-fold > summary {
+    min-height: var(--tap-min);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+    font-size: var(--font-size-body);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .app-shell.mobile-page-player .player-intro-fold > summary em {
+    color: var(--muted);
+    font-size: var(--font-size-tiny);
+    font-style: normal;
+    font-weight: 400;
+  }
+  /* 折叠时摘要之外的正文不参与布局。 */
+  .app-shell.mobile-page-player .player-intro-fold:not([open]) > :not(summary) { display: none }
+  .app-shell.mobile-page-player .player-intro-fold[open] > summary { margin-bottom: 10px }
+  .app-shell.mobile-page-player .description-card { padding: 0 }
+
+  /* 视频内检索入口已由顶栏搜索与搜索页承担，手机播放器不再重复一块。 */
+  .app-shell.mobile-page-player .ai-panel { display: none !important }
+
+  /* 相关推荐与合集目录在播放器下方折叠，避免首屏被列表占满。 */
+  .app-shell.mobile-page-player .related {
+    display: block;
+    padding: 0;
+  }
+  .app-shell.mobile-page-player .player-side-head { padding: 14px 0 8px }
+  .app-shell.mobile-page-player .player-side-head h2 { font-size: 15px }
+  .app-shell.mobile-page-player .player-recommendations-list { display: grid; gap: 8px }
+
+  /* ---- 列表页（分类与标签、演员与人物、合集）：手机端紧凑页头与单列布局 ----
+     计划要求这些页面在手机端保留编辑能力，但不把管理入口铺满首屏：
+     页头压成「返回 + 标题 + 操作」一行，说明文字与 eyebrow 不渲染，
+     操作按钮横向滚动而不是换行成两排。
+     所有既有能力（编辑、分组、排序、命名、标签规则、收藏）都不受影响。 */
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading {
+    grid-template-columns: var(--tap-min) minmax(0, 1fr);
+    align-items: center;
+    margin: 0 0 12px;
+    row-gap: 10px;
+  }
+
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading > div > .eyebrow,
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading > div > p { display: none }
+
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading h1 {
+    margin: 0;
+    font-size: 20px;
+  }
+
+  /* 操作按钮排在标题下方整行，横向滚动，避免挤压标题或换行成两排。 */
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading > .page-heading-actions {
+    grid-column: 1 / -1;
+    width: 100%;
+    display: flex !important;
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading > .page-heading-actions::-webkit-scrollbar { display: none }
+
+  .app-shell.mobile-headerless :is(.tags-page, .actors-page, .collections-page, .task-center, .transfer-center) > .page-heading > .page-heading-actions > * {
+    flex: none;
+    min-height: var(--tap-min);
+  }
+
+  /* 任务与上传中心的筛选、分段、搜索行同样改为单行横向滚动，
+     避免窄屏堆成四五行占据首屏。 */
+  .app-shell.mobile-page-tasks .task-filters,
+  .app-shell.mobile-page-tasks .task-search-bar,
+  .app-shell.mobile-page-tasks .job-lane-filters,
+  .app-shell.mobile-page-uploads .transfer-tabs,
+  .app-shell.mobile-page-uploads .upload-task-filters {
+    display: flex !important;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .app-shell.mobile-page-tasks .task-filters::-webkit-scrollbar,
+  .app-shell.mobile-page-tasks .task-search-bar::-webkit-scrollbar,
+  .app-shell.mobile-page-tasks .job-lane-filters::-webkit-scrollbar,
+  .app-shell.mobile-page-uploads .transfer-tabs::-webkit-scrollbar,
+  .app-shell.mobile-page-uploads .upload-task-filters::-webkit-scrollbar { display: none }
+
+  .app-shell.mobile-page-tasks .task-filters > *,
+  .app-shell.mobile-page-uploads .transfer-tabs > *,
+  .app-shell.mobile-page-uploads .upload-task-filters > * {
+    flex: none;
+    min-height: var(--tap-min);
+  }
+
+  /* 状态／类型分段按钮本身是 flex 容器，窄屏必须单行滚动，不能折成三行。
+     任务页的两个分段导航分别是 `.job-lane-filters` 与 `.job-status-filters`。 */
+  .app-shell.mobile-page-tasks .task-filters .job-lane-filters,
+  .app-shell.mobile-page-tasks .task-filters .job-status-filters,
+  .app-shell.mobile-page-uploads .transfer-tabs {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .app-shell.mobile-page-tasks .task-filters .job-lane-filters::-webkit-scrollbar,
+  .app-shell.mobile-page-tasks .task-filters .job-status-filters::-webkit-scrollbar { display: none }
+
+  .app-shell.mobile-page-tasks .task-filters .job-lane-filters > *,
+  .app-shell.mobile-page-tasks .task-filters .job-status-filters > *,
+  .app-shell.mobile-page-uploads .transfer-tabs > * {
+    flex: none;
+    min-height: var(--tap-min);
+    white-space: nowrap;
+  }
+
+  /* 排序控件保持一行，标签与下拉不拆开。 */
+  .app-shell.mobile-page-tasks .task-sort,
+  .app-shell.mobile-page-uploads .upload-task-filters label { white-space: nowrap }
+
+  /* 页头与筛选之间不保留额外空白。 */
+  .app-shell.mobile-page-tasks .task-filters,
+  .app-shell.mobile-page-uploads .transfer-tabs { margin-top: 0 }
+
+  /* 搜索行里的输入框需要保持可输入宽度，不能随行伸缩到 0。 */
+  .app-shell.mobile-page-tasks .task-search-bar .task-search { min-width: 190px }
+  .app-shell.mobile-page-uploads .upload-task-filters .upload-task-search { min-width: 190px }
+
+  /* 标签与人物卡片在窄屏改为单列，避免长名称被截断。 */
+  .app-shell.mobile-page-tags .tag-groups,
+  .app-shell.mobile-page-actors .actor-grid,
+  .app-shell.mobile-page-series .collection-browser-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* ---- 个人中心：手机上双列封面 ---- */
+  .app-shell.mobile-page-profile .profile-continue-grid,
+  .app-shell.mobile-page-profile .profile-videos .video-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  /* 概览统计在窄屏两列，避免四个小格挤成一行。 */
+  .app-shell.mobile-page-profile .profile-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* ---- 任务中心：手机行只保留名称、状态／进度与必要操作 ----
+     缩略图、相对时间与尝试次数在手机上不渲染（详情抽屉里仍有完整信息），
+     操作按钮保留完整文字，不做成纯图标。 */
+  .app-shell.mobile-page-tasks .task-row {
+    grid-template-columns: minmax(0, 1fr) minmax(88px, auto) auto;
+    gap: 10px;
+    padding: 14px 12px;
+    align-items: center;
+  }
+
+  .app-shell.mobile-page-tasks .task-row > .cell-thumb,
+  .app-shell.mobile-page-tasks .task-row > .cell-time,
+  .app-shell.mobile-page-tasks .task-row > .cell-size,
+  /* 表头整行在手机上不渲染：行布局已改为三列。 */
+  .app-shell.mobile-page-tasks .task-table > .row-head-line {
+    display: none;
+  }
+
+  .app-shell.mobile-page-tasks .cell-name strong { font-size: var(--font-size-body) }
+  .app-shell.mobile-page-tasks .cell-name span { font-size: var(--font-size-tiny) }
+  .app-shell.mobile-page-tasks .cell-status { min-width: 0 }
+  .app-shell.mobile-page-tasks .cell-actions { justify-content: flex-end; gap: 6px }
+  /* 重试／取消与「复制任务信息」都保留，命中区一律 ≥44px。 */
+  .app-shell.mobile-page-tasks .cell-actions > button,
+  .app-shell.mobile-page-tasks .cell-actions > .icon-button {
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
+  }
+
+  /* ---- 设置：手机为「分类列表 → 独立配置页」两级结构 ---- */
+
+  /* 分类列表：每项一行，右侧箭头，命中区 ≥44px。 */
+  .app-shell.mobile-page-settings .mobile-settings-list {
+    display: grid;
+    gap: 8px;
+  }
+
+  .app-shell.mobile-page-settings .mobile-settings-list > button {
+    width: 100%;
+    min-height: 56px;
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) 18px;
+    align-items: center;
+    gap: 12px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    color: var(--text);
+    background: var(--surface);
+    font-size: var(--font-size-body);
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .app-shell.mobile-page-settings .mobile-settings-list > button:active { background: var(--soft) }
+
+  .app-shell.mobile-page-settings .mobile-settings-icon {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--radius-button);
+    color: var(--brand);
+    background: var(--brand-soft);
+  }
+
+  .app-shell.mobile-page-settings .mobile-settings-icon svg { width: 18px; height: 18px }
+  .app-shell.mobile-page-settings .mobile-settings-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .app-shell.mobile-page-settings .mobile-settings-list > button > svg:last-child { width: 18px; height: 18px; color: var(--muted) }
+
+  /* 分类列表页不需要横向的分区导航。 */
+  .app-shell.mobile-page-settings .settings-index-page .settings-segments { display: none }
+
+  /* 进入某个分类后：只显示该分类的配置，分区导航仍可作为横向快速切换。 */
+  .app-shell.mobile-page-settings .settings-workspace { display: block }
+  .app-shell.mobile-page-settings .settings-grid { grid-template-columns: minmax(0, 1fr) }
+
+  /* ---- 上传中心：每个设备布局只保留一个上传入口 ----
+     ≤720px 的上传入口只在顶栏（`.mobile-upload-status`），因此页头里的「继续上传」不渲染；
+     刷新与「新建下载」不是上传入口，保持可用。桌面相反：页头保留上传入口，顶栏不渲染上传入口。 */
+  .app-shell.mobile-page-uploads .transfer-center > .page-heading .continue-upload { display: none !important }
+
+  /* 合集详情与集合管理：页头操作与集合内按钮统一到 44px 命中区。
+     （这些按钮原本是 42px，低于项目 44px 的最小点击目标。） */
+  .app-shell.mobile-page-series .collection-preview-nav button,
+  .app-shell.mobile-page-series .collection-manage-actions button,
+  .app-shell.mobile-page-series .collection-manage-header button,
+  .app-shell.mobile-page-series .collection-video-list button,
+  .app-shell.mobile-page-series .collection-directory button {
+    min-height: var(--tap-min);
+  }
+
+  /* ---- 44px 横向频道 ---- */
+  .mobile-channels {
+    position: fixed;
+    z-index: calc(var(--z-sticky) - 1);
+    top: calc(52px + var(--imagefind-safe-top, var(--safe-top)));
+    right: 0;
+    left: 0;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mobile-channels::-webkit-scrollbar { display: none }
+
+  .mobile-channels button {
+    min-height: 44px;
+    flex: none;
+    padding: 0 4px;
+    margin-right: 12px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .mobile-channels button.active {
+    color: var(--brand);
+    border-bottom-color: var(--brand);
+  }
+
+  /* ---- 头像菜单：底部面板 ----
+     面板与遮罩通过 createPortal 挂到 document.body，因此它们不在 .app-shell 之下，
+     这里的选择器不能带 .app-shell 前缀，否则规则不会生效。 */
+  .mobile-sheet-backdrop {
+    position: fixed;
+    z-index: var(--z-backdrop);
+    inset: 0;
+    display: block;
+    padding: 0;
+    border: 0;
+    background: var(--overlay);
+    backdrop-filter: blur(2px);
+  }
+
+  .mobile-sheet {
+    position: fixed;
+    z-index: var(--z-sheet);
+    right: 0;
+    bottom: 0;
+    left: 0;
+    max-height: min(86dvh, 720px);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    padding: 8px 12px calc(12px + var(--safe-bottom));
+    overflow: hidden;
+    border-radius: 20px 20px 0 0;
+    background: var(--surface);
+    box-shadow: 0 -18px 60px #07101c38;
+    animation: imagefind-sheet-in var(--motion-page) var(--ease-sheet);
+  }
+
+  .mobile-sheet .sheet-handle {
+    width: 38px;
+    height: 4px;
+    display: block;
+    margin: 1px auto 8px;
+    border-radius: 4px;
+    background: var(--line-strong);
+  }
+
+  .mobile-sheet > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 2px 6px 4px;
+  }
+
+  .mobile-account-identity { min-width: 0; display: flex; align-items: center; gap: 10px }
+  .mobile-account-identity .generated-avatar { width: 38px; height: 38px; flex: none; font-size: 12px }
+  .mobile-account-identity strong { display: block; font-size: 15px }
+  .mobile-account-identity small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px }
+
+  .mobile-sheet > header .sheet-close {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    display: grid;
+    place-items: center;
+    padding: 0;
+  }
+
+  .mobile-account-list {
+    min-height: 0;
+    display: grid;
+    align-content: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+
+  .mobile-account-list::-webkit-scrollbar { display: none }
+
+  .mobile-account-list button {
+    position: relative;
+    width: 100%;
+    min-height: 50px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 44px 0 12px;
+    border: 0;
+    border-radius: var(--radius-panel);
+    color: var(--text);
+    background: transparent;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .mobile-account-list button.active {
+    color: var(--brand);
+    background: var(--brand-soft);
+  }
+
+  .mobile-account-list button svg:first-child { width: 19px; height: 19px; flex: none; color: var(--muted) }
+  .mobile-account-list button.active svg:first-child { color: var(--brand) }
+  .mobile-account-list button svg:last-child { position: absolute; right: 12px; width: 16px; height: 16px; color: var(--muted) }
+  .mobile-account-list button > span { min-width: 0 }
+
+  .mobile-account-extra {
+    display: grid;
+    gap: 4px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+
+  .mobile-account-extra button {
+    width: 100%;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 0;
+    border-radius: var(--radius-panel);
+    color: var(--text);
+    background: var(--soft);
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .mobile-account-extra button svg { width: 17px; height: 17px }
+  .mobile-account-extra button.danger { color: var(--red) }
+
+  /* 顶部浮层让开固定顶栏与频道。 */
+  .toast-host { top: calc(52px + 44px + 16px) !important; right: 12px !important; left: 12px }
+  .toast-host > div { width: 100% }
+
+  @keyframes imagefind-sheet-in {
+    from { transform: translateY(100%) }
+    to { transform: translateY(0) }
+  }
+}
+
+/* 极窄视口：内容左右 15px，避免出现页面级横向滚动。 */
+@media (max-width: 359px) {
+  .app-shell > .content > .page { padding-left: 15px !important; padding-right: 15px !important }
+  .mobile-app .mobile-top { padding-left: 12px; padding-right: 12px }
+  .mobile-channels { padding-left: 12px; padding-right: 12px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-sheet { animation: none }
+}

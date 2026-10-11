@@ -151,7 +151,7 @@ def main() -> None:
         client.headers["X-CSRF-Token"] = csrf
 
     status = call(client, "GET", "/api/v1/status").json()
-    if status.get("version") != "0.5.45" or status.get("access_mode") != "direct":
+    if status.get("version") != "0.5.50" or status.get("access_mode") != "direct":
         raise AssertionError(f"unexpected live status: {status}")
     unauthenticated = httpx.get(base_url + "/api/v1/profile", timeout=10)
     invalid_token = httpx.get(
@@ -259,7 +259,7 @@ def main() -> None:
     if resources.get("database", {}).get("engine") != "postgresql":
         raise AssertionError(f"unexpected database resource status: {resources.get('database')}")
     models = call(client, "GET", "/api/v1/models").json()
-    if not all(models.get("operational_components", {}).get(name) for name in ("visual", "ocr", "faces", "audio")):
+    if not all(models.get("operational_components", {}).get(name) for name in ("visual", "ocr", "faces")):
         raise AssertionError(f"one or more AI components are not operational: {models.get('operational_components')}")
     downloads = call(client, "GET", "/api/v1/downloads/runtime").json()
     performance = performance_sample(base_url, client)

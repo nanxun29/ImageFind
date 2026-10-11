@@ -3,21 +3,19 @@ from __future__ import annotations
 import logging
 import os
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 
 from .config import Settings
 
 logger = logging.getLogger(__name__)
-COMPONENTS = ("visual", "ocr", "faces", "audio")
+COMPONENTS = ("visual", "ocr", "faces")
 GPU_MODES = {
     "low": {"hint": "LATENCY", "streams": 1, "batch_size": 1},
     "balanced": {"hint": "THROUGHPUT", "streams": 2, "batch_size": 2},
     "throughput": {"hint": "THROUGHPUT", "streams": 3, "batch_size": 4},
 }
-AUDIO_CIRCUIT_FAILURES = 3
-AUDIO_CIRCUIT_COOLDOWN_SECONDS = 600
 
 
 class AcceleratorService:
@@ -35,6 +33,7 @@ class AcceleratorService:
         self._resource_pressure_samples = 0
         self._resource_recovery_samples = 0
         self._gpu_busy_previous: dict[str, tuple[int, float]] = {}
+        self._gpu_fdinfo_previous: dict[str, tuple[int, float]] = {}
         self.openvino = False
         self.devices: list[str] = []
         self.device_names: dict[str, str] = {}
@@ -115,24 +114,6 @@ class AcceleratorService:
         with self._lock:
             state = self._components[component]
             if state["state"] == "fallback":
-                retry_at = state.get("retry_at")
-                if component == "audio" and retry_at and self.gpu_device:
-                    try:
-                        retry_due = datetime.fromisoformat(str(retry_at)) <= datetime.now(UTC)
-                    except ValueError:
-                        retry_due = True
-                    if retry_due:
-                        state.update(
-                            state="probing_gpu",
-                            device=self.gpu_device,
-                            requested_device=self.gpu_device,
-                            actual_device=None,
-                            execution_devices=[],
-                            fallback_scope="component",
-                            circuit_state="half_open",
-                            retry_at=None,
-                        )
-                        return self.gpu_device
                 return "CPU"
         return self.gpu_device or "CPU"
 
@@ -204,6 +185,81 @@ class AcceleratorService:
                 utilization = max(0.0, min(100.0, (value - previous[0]) / ((now - previous[1]) * 1_000_000_000) * 100))
             self._gpu_busy_previous[str(path)] = (value, now)
             engines[key] = round(utilization, 1) if utilization is not None else None
+        collector = "drm_sysfs" if engines else None
+        if not engines and self.gpu_device:
+            # Newer i915 kernels may omit the global sysfs busy counters that
+            # intel_gpu_top and older ImageFind builds rely on. Aggregate DRM
+            # fdinfo from this service user's processes instead. This reports
+            # ImageFind GPU activity only, which is the useful scope for the
+            # settings page and avoids claiming whole-system utilization.
+            counters: dict[str, int] = {}
+            memory_active = memory_resident = 0
+            proc_root = Path("/proc")
+            try:
+                processes = list(proc_root.iterdir())
+            except OSError:
+                processes = []
+            current_uid = os.geteuid()
+            seen_clients: set[str] = set()
+            for process in processes:
+                if not process.name.isdigit():
+                    continue
+                try:
+                    if process.stat().st_uid != current_uid:
+                        continue
+                    entries = list((process / "fdinfo").iterdir())
+                except OSError:
+                    continue
+                for entry in entries:
+                    try:
+                        content = entry.read_text(encoding="utf-8", errors="ignore")
+                    except OSError:
+                        continue
+                    if "drm-driver:" not in content:
+                        continue
+                    client_id = next(
+                        (
+                            line.partition(":")[2].strip()
+                            for line in content.splitlines()
+                            if line.startswith("drm-client-id:")
+                        ),
+                        "",
+                    )
+                    if client_id and client_id in seen_clients:
+                        continue
+                    if client_id:
+                        seen_clients.add(client_id)
+                    for line in content.splitlines():
+                        key, separator, raw = line.partition(":")
+                        if not separator:
+                            continue
+                        value = raw.strip().split()[0] if raw.strip() else ""
+                        try:
+                            number = int(value)
+                        except ValueError:
+                            continue
+                        if key.startswith("drm-engine-"):
+                            counters[key.removeprefix("drm-engine-")] = (
+                                counters.get(key.removeprefix("drm-engine-"), 0) + number
+                            )
+                        elif key.startswith("drm-active-"):
+                            memory_active += number * 1024
+                        elif key.startswith("drm-resident-"):
+                            memory_resident += number * 1024
+            for key, value in counters.items():
+                previous = self._gpu_fdinfo_previous.get(key)
+                engine_utilization = None
+                if previous is not None and now > previous[1] and value >= previous[0]:
+                    engine_utilization = max(
+                        0.0,
+                        min(100.0, (value - previous[0]) / ((now - previous[1]) * 1_000_000_000) * 100),
+                    )
+                self._gpu_fdinfo_previous[key] = (value, now)
+                engines[f"imagefind/{key}"] = (
+                    round(engine_utilization, 1) if engine_utilization is not None else None
+                )
+            if engines:
+                collector = "drm_fdinfo_process"
         sampled = [value for value in engines.values() if value is not None]
         utilization = max(sampled) if sampled else None
         memory_total = memory_used = None
@@ -218,6 +274,8 @@ class AcceleratorService:
             memory_total = max(0, total_value)
             memory_used = max(0, used_value)
             break
+        if collector == "drm_fdinfo_process" and memory_used is None:
+            memory_used = max(memory_active, memory_resident) or None
         supported = bool(engines)
         reason = None
         if not supported:
@@ -233,7 +291,7 @@ class AcceleratorService:
             "memory_supported": memory_total is not None,
             "memory_total_bytes": memory_total,
             "memory_used_bytes": memory_used,
-            "collector": "drm_sysfs" if supported else None,
+            "collector": collector,
             "reason": reason,
             "collected_at": datetime.now(UTC).isoformat(),
         }
@@ -365,102 +423,11 @@ class AcceleratorService:
                 "last_verified_at": self._now(),
             }
 
-    def mark_verifying_cpu(
-        self,
-        component: str,
-        reason: str = "GPU 未返回文字，正在使用 CPU 复核",
-        *,
-        stage: str = "empty_result",
-    ) -> None:
-        """Expose a bounded CPU cross-check without pinning the component to CPU.
-
-        Empty Whisper output can be either valid no-speech content or a GPU
-        generation defect.  The verifier is deliberately transient: callers
-        still get the preferred GPU from :meth:`device_for` until a CPU sample
-        proves that the GPU result was wrong.
-        """
-
-        with self._lock:
-            self._components[component] = {
-                "state": "verifying_cpu",
-                "device": "CPU",
-                "requested_device": self.gpu_device,
-                "actual_device": "CPU",
-                "execution_devices": ["CPU"],
-                "failure_stage": stage,
-                "fallback_reason": reason[:160],
-                "fallback_scope": "job",
-                "circuit_state": self._components[component].get("circuit_state", "closed"),
-                "failure_count": int(self._components[component].get("failure_count") or 0),
-                "retry_at": self._components[component].get("retry_at"),
-                "last_verified_at": self._now(),
-            }
-
-    def record_transient_failure(
-        self,
-        component: str,
-        reason: BaseException | str,
-        *,
-        stage: str = "inference",
-    ) -> bool:
-        """Record one task-local device failure and open the audio circuit after a threshold."""
-
-        if component != "audio":
-            return self.fall_back(component, reason, stage=stage)
-        detail = type(reason).__name__ if isinstance(reason, BaseException) else str(reason).strip()[:120]
-        detail = detail or "未知错误"
-        with self._lock:
-            current = self._components[component]
-            failures = int(current.get("failure_count") or 0) + 1
-            if failures < AUDIO_CIRCUIT_FAILURES:
-                current.update(
-                    state="job_fallback",
-                    device="CPU",
-                    requested_device=self.gpu_device,
-                    actual_device="CPU",
-                    execution_devices=["CPU"],
-                    failure_stage=stage,
-                    fallback_reason=f"当前任务 GPU 推理失败，使用 CPU（{detail}）",
-                    fallback_scope="job",
-                    circuit_state="closed",
-                    failure_count=failures,
-                    retry_at=None,
-                    last_verified_at=self._now(),
-                )
-                logger.warning(
-                    "AI component %s task-local GPU failure %s/%s: %s",
-                    component,
-                    failures,
-                    AUDIO_CIRCUIT_FAILURES,
-                    detail,
-                )
-                return False
-            retry_at = datetime.now(UTC) + timedelta(seconds=AUDIO_CIRCUIT_COOLDOWN_SECONDS)
-            current.update(
-                state="fallback",
-                device="CPU",
-                requested_device=self.gpu_device,
-                actual_device="CPU",
-                execution_devices=["CPU"],
-                failure_stage=stage,
-                fallback_reason=f"GPU 连续推理失败，暂时回退 CPU（{detail}）",
-                fallback_scope="component",
-                circuit_state="open",
-                failure_count=failures,
-                retry_at=retry_at.isoformat(),
-                last_verified_at=self._now(),
-            )
-        logger.warning("AI component %s circuit opened after %s failures: %s", component, failures, detail)
-        return True
-
     def fall_back(self, component: str, reason: BaseException | str, *, stage: str = "inference") -> bool:
         """Pin one GPU component to CPU and report whether a retry is useful."""
 
         with self._lock:
             current = self._components[component]
-            # A temporary CPU verification reports device=CPU as well, but it
-            # must still be promotable to a real, persistent fallback when the
-            # comparison sample contains speech that GPU failed to return.
             if current.get("state") == "fallback":
                 return False
             if isinstance(reason, BaseException):
@@ -476,13 +443,9 @@ class AcceleratorService:
                 failure_stage=stage,
                 fallback_reason=f"GPU 推理失败，已回退 CPU（{detail}）",
                 fallback_scope="component",
-                circuit_state="open" if component == "audio" else "closed",
+                circuit_state="closed",
                 failure_count=max(1, int(current.get("failure_count") or 0)),
-                retry_at=(
-                    (datetime.now(UTC) + timedelta(seconds=AUDIO_CIRCUIT_COOLDOWN_SECONDS)).isoformat()
-                    if component == "audio"
-                    else None
-                ),
+                retry_at=None,
                 last_verified_at=self._now(),
             )
         if stage in {"encoder_compile", "decoder_compile", "inference", "inference_stall"}:
@@ -538,7 +501,7 @@ class AcceleratorService:
                 "failure_stage": stage,
                 "fallback_reason": detail or "模型不可用",
                 "fallback_scope": "component",
-                "circuit_state": "open" if component == "audio" else "closed",
+                "circuit_state": "closed",
                 "failure_count": int(self._components[component].get("failure_count") or 0),
                 "retry_at": None,
                 "last_verified_at": self._now(),

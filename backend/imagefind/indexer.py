@@ -14,6 +14,7 @@ from .ai import EmbeddingService, FaceService, OcrService, difference_hash
 from .database import Database, utcnow
 from .jobs import JobCancelled, JobQueue
 from .media import MediaService
+from .recognition import recognition_config
 from .text import search_tokens
 from .vectors import normalize, pack_vector, unpack_vector
 
@@ -74,15 +75,6 @@ class Indexer:
             "tokens": " ".join(search_tokens(text)),
         }
 
-    @staticmethod
-    def _replaceable_text_condition(audio_stale: bool) -> str:
-        """Build a fixed predicate accepted by both PostgreSQL and SQLite."""
-
-        # PostgreSQL rejects the former ``(? OR kind<>'audio')`` expression
-        # when SQLite's integer 0/1 is bound to the placeholder.  A fixed
-        # predicate is portable and gives the planner a simpler condition.
-        return "" if audio_stale else " AND kind<>'audio'"
-
     def _assign_person(self, vector: list[float]) -> str:
         hits = self.vectors.search("faces", vector, 3)
         for hit in hits:
@@ -118,6 +110,12 @@ class Indexer:
             )
 
     def index(self, job_id: str, video_id: str) -> None:
+        enabled = recognition_config(self.db)
+        versions = self.models.runnable_component_versions() if self.models is not None else {
+            "visual": "hash-v1" if self.embeddings.status()["visual_ready"] else None,
+            "ocr": "installed" if self.ocr.ready() else None,
+            "faces": "installed" if self.faces.ready() else None,
+        }
         video = self._video(video_id)
         if not video["available"]:
             return
@@ -139,8 +137,9 @@ class Indexer:
             media_input = media_lease.input
             self.jobs.update(job_id, 0.03, "解析视频资料")
             probe = self.media.probe(media_input)
-            subtitle_cues = self.media.extract_embedded_subtitles(media_input, probe)
-            subtitle_cues.extend(self.media.sidecar_subtitles(video))
+            subtitle_cues = self.media.extract_embedded_subtitles(media_input, probe) if enabled["ocr"] else []
+            if enabled["ocr"]:
+                subtitle_cues.extend(self.media.sidecar_subtitles(video))
             self.jobs.update(job_id, 0.08, "提取关键帧")
             temporary, extracted = self.media.extract_frames(media_input, probe["duration_ms"])
             if not extracted:
@@ -156,19 +155,12 @@ class Indexer:
             )
             destination = self.thumbnails_dir / video_id
             destination.mkdir(parents=True, exist_ok=True)
-            versions = self.models.runnable_component_versions() if self.models is not None else {
-                "visual": "hash-v1" if self.embeddings.status()["visual_ready"] else None,
-                "ocr": "installed" if self.ocr.ready() else None,
-                "faces": "installed" if self.faces.ready() else None,
-                "audio": None,
-            }
-            audio_stale = video.get("basic_fingerprint") != video["fingerprint"]
             # Run AI components in phases. Keeping CLIP, OCR and face models
             # resident together can exhaust a small NAS even when CPU usage is
             # moderate, so each phase is unloaded before the next begins.
-            visual_ready = bool(versions["visual"])
-            ocr_ready = bool(versions["ocr"])
-            faces_ready = bool(versions["faces"])
+            visual_ready = enabled["visual"] and bool(versions["visual"])
+            ocr_ready = enabled["ocr"] and bool(versions["ocr"])
+            faces_ready = enabled["faces"] and bool(versions["faces"])
             for index, frame in enumerate(extracted):
                 self.jobs.checkpoint(job_id, f"生成封面 {index + 1}/{len(extracted)}")
                 frame_id = str(uuid.uuid4())
@@ -288,22 +280,32 @@ class Indexer:
                     self.faces.reset()
                     gc.collect()
 
-            self.vectors.delete_video(video_id)
+            # Replace only successful, enabled capabilities. Retained capabilities
+            # keep their original frames and relationships across partial reindexing.
+            replace_kinds = ["filename", "path"]
+            if enabled["ocr"]:
+                replace_kinds.append("subtitle")
+            if ocr_ready:
+                replace_kinds.append("ocr")
+            text_entries = [entry for entry in text_entries if entry["kind"] in replace_kinds]
             with self.db.critical_transaction() as conn:
-                replaceable_text = self._replaceable_text_condition(audio_stale)
+                marks = ",".join("?" for _ in replace_kinds)
                 old_entries = conn.execute(
-                    f"SELECT id FROM text_entries WHERE video_id=?{replaceable_text}",
-                    (video_id,),
+                    f"SELECT id FROM text_entries WHERE video_id=? AND kind IN ({marks})",
+                    (video_id, *replace_kinds),
                 ).fetchall()
                 for row in old_entries:
                     conn.execute("DELETE FROM text_fts WHERE entry_id=?", (row["id"],))
-                conn.execute(
-                    f"DELETE FROM text_entries WHERE video_id=?{replaceable_text}",
-                    (video_id,),
-                )
-                conn.execute("DELETE FROM frames WHERE video_id=?", (video_id,))
-                conn.execute("UPDATE people SET face_count=(SELECT count(*) FROM faces WHERE person_id=people.id)")
-                conn.execute("DELETE FROM people WHERE face_count=0 AND is_named=0")
+                conn.execute(f"DELETE FROM text_entries WHERE video_id=? AND kind IN ({marks})", (video_id, *replace_kinds))
+                if visual_ready:
+                    conn.execute("UPDATE frames SET embedding=NULL,vector_blob=NULL WHERE video_id=?", (video_id,))
+                if faces_ready:
+                    conn.execute("DELETE FROM faces WHERE video_id=?", (video_id,))
+                    conn.execute("UPDATE people SET face_count=(SELECT count(*) FROM faces WHERE person_id=people.id)")
+                    conn.execute("DELETE FROM people WHERE face_count=0 AND is_named=0")
+                conn.execute("DELETE FROM frames WHERE video_id=? AND embedding IS NULL AND vector_blob IS NULL "
+                             "AND NOT EXISTS(SELECT 1 FROM faces WHERE frame_id=frames.id) "
+                             "AND NOT EXISTS(SELECT 1 FROM text_entries WHERE frame_id=frames.id)", (video_id,))
                 for frame in staged_frames:
                     conn.execute(
                         "INSERT INTO frames(id,video_id,timestamp_ms,segment_start_ms,segment_end_ms,"
@@ -344,7 +346,7 @@ class Indexer:
                 conn.execute(
                     "UPDATE videos SET duration_ms=?,width=?,height=?,codec=?,container=?,"
                     "status=?,indexed_fingerprint=fingerprint,basic_fingerprint=fingerprint,"
-                    "visual_model_version=?,ocr_model_version=?,faces_model_version=?,audio_model_version=?,"
+                    "visual_model_version=?,ocr_model_version=?,faces_model_version=?,"
                     "error=?,updated_at=? WHERE id=?",
                     (
                         probe["duration_ms"],
@@ -353,10 +355,9 @@ class Indexer:
                         probe["codec"],
                         probe["container"],
                         "partial" if partial_messages else "indexed",
-                        versions["visual"] if visual_ready else None,
-                        versions["ocr"] if ocr_ready else None,
-                        versions["faces"] if faces_ready else None,
-                        None if audio_stale else video.get("audio_model_version"),
+                        versions["visual"] if visual_ready else video.get("visual_model_version"),
+                        versions["ocr"] if ocr_ready else video.get("ocr_model_version"),
+                        versions["faces"] if faces_ready else video.get("faces_model_version"),
                         "; ".join(partial_messages) or None,
                         utcnow(),
                         video_id,
@@ -366,14 +367,14 @@ class Indexer:
             if visual_ready:
                 self.vectors.ensure("frames", self.embeddings.dimensions)
             for frame in staged_frames:
-                if frame["vector"]:
+                if visual_ready and frame["vector"]:
                     self.vectors.upsert(
                         "frames",
                         frame["id"],
                         frame["vector"],
                         {"video_id": video_id, "source_id": video["source_id"], "timestamp_ms": frame["timestamp_ms"]},
                     )
-                for detected in frame["faces"]:
+                for detected in (frame["faces"] if faces_ready else []):
                     vector = detected["vector"]
                     self.vectors.ensure("faces", len(vector))
                     person_id = self._assign_person(vector)
@@ -408,19 +409,8 @@ class Indexer:
                 for name, ready in (("画面", visual_ready), ("OCR", ocr_ready), ("人物", faces_ready))
                 if ready
             ]
-            suffix = f"，已完成 {'、'.join(capabilities)}分析" if capabilities else "，AI 模型未安装"
+            suffix = f"，已完成 {'、'.join(capabilities)}分析" if capabilities else "，未启用可用的 AI 识别项目"
             self.jobs.update(job_id, 0.98, f"已解析 {len(staged_frames)} 个关键帧{suffix}")
-            if versions.get("audio") and (
-                audio_stale or video.get("audio_model_version") != versions["audio"]
-            ):
-                self.jobs.enqueue(
-                    "transcribe_audio",
-                    {"video_id": video_id},
-                    dedupe_key=f"audio:{video_id}",
-                    # Finish the current remote video while its decrypted
-                    # materialization is warm, but still yield to model repair.
-                    priority=0,
-                )
             with self.db.read() as conn:
                 enabled_tag_methods = {
                     row["ai_method"]

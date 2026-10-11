@@ -22,7 +22,6 @@ from pathlib import Path
 
 IMAGE_REPO = "sentence-transformers/clip-ViT-B-32"
 TEXT_REPO = "sentence-transformers/clip-ViT-B-32-multilingual-v1"
-AUDIO_REPO = "OpenVINO/whisper-small-fp16-ov"
 RAPID_ROOT = (
     "https://raw.githubusercontent.com/RapidAI/RapidOCR/main/python/rapidocr_onnxruntime/"
     "rapidocr_onnxruntime/models"
@@ -60,7 +59,7 @@ def download(url: str, destination: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="下载 ImageFind 的画面、OCR、人物与音频模型，并生成一个可上传的离线包"
+        description="下载 ImageFind 的画面、OCR 与人物模型，并生成一个可上传的离线包"
     )
     parser.add_argument("--hf-endpoint", default="https://hf-mirror.com", help="Hugging Face 官方站或镜像")
     parser.add_argument("--cache-dir", type=Path, default=Path(".imagefind-model-cache"), help="断点缓存目录")
@@ -80,8 +79,6 @@ def main() -> None:
     text_dir = stage / "visual" / "text"
     snapshot_download(IMAGE_REPO, endpoint=endpoint, cache_dir=cache / "hub", local_dir=image_dir)
     snapshot_download(TEXT_REPO, endpoint=endpoint, cache_dir=cache / "hub", local_dir=text_dir)
-    audio_dir = stage / "audio"
-    snapshot_download(AUDIO_REPO, endpoint=endpoint, cache_dir=cache / "hub", local_dir=audio_dir)
 
     rapid_files = {
         "det.onnx": "ch_PP-OCRv4_det_infer.onnx",
@@ -111,7 +108,6 @@ def main() -> None:
         "visual_text": f"https://huggingface.co/{TEXT_REPO}",
         "ocr": RAPID_ROOT,
         "faces": ZOO_ROOT,
-        "audio": f"https://huggingface.co/{AUDIO_REPO}",
     }
     manifest = {
         "format_version": 2,
@@ -126,7 +122,6 @@ def main() -> None:
             },
             "ocr": {"version": "RapidOCR-PP-OCRv4", "source": sources["ocr"]},
             "faces": {"version": "open-model-zoo-2022.3", "source": sources["faces"]},
-            "audio": {"version": AUDIO_REPO, "source": sources["audio"]},
         },
         "files": {path.relative_to(stage).as_posix(): sha256(path) for path in files},
     }

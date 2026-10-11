@@ -103,14 +103,18 @@ async function request(path: string, options: RequestInit = {}): Promise<Respons
       const payload = await response.json();
       message = typeof payload.detail === "string" ? payload.detail : payload.detail?.message || message;
     } catch { /* response is not JSON */ }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: response.status });
   }
   return response;
 }
 
+export async function apiBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+  return (await request(path,options)).blob();
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = String(options.method || "GET").toUpperCase();
-  if (method === "GET" && options.body === undefined) {
+  if (method === "GET" && options.body === undefined && options.cache !== "no-store") {
     const existing = inflightReads.get(path);
     if (existing) return existing as Promise<T>;
     const pending = request(path, options).then(response =>

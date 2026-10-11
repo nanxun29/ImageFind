@@ -1,20 +1,41 @@
+import { StorageLocationsPanel } from "./components/StorageLocationsPanel";
+import {MediaCover as Thumb} from "./components/ui/MediaCover";
+import {CoverDialog} from "./components/ui/CoverDialog";
+import { ModalBackdrop } from "./components/ui/ModalBackdrop";
 import {
-  Activity, AlertCircle, ArrowDown, ArrowLeft, ArrowUp, Bell, Bookmark, Boxes, CheckCircle2, ChevronLeft, ChevronRight,
-  Clock3, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Film, Folder, FolderPlus, HardDrive,
-  Grid2X2, GripVertical, Image as ImageIcon, KeyRound, Library, List, ListPlus, LockKeyhole, LogOut, Menu, MoreVertical,
-  Maximize, Monitor, Moon, Pause, Pencil, PictureInPicture, Play, Plus, RefreshCw, Search,
-  Settings, Share2, ShieldCheck, SkipBack, SkipForward, Sparkles, Sun, Tags, ThumbsUp, Trash2,
+  Activity, AlertCircle, ArrowDown, ArrowLeft, ArrowUp, Bell, Bookmark, Boxes, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight,
+  Clock3, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Film, Folder, FolderPlus, HardDrive, House, ListChecks, GalleryVerticalEnd,
+  Grid2X2, GripVertical, Image as ImageIcon, KeyRound, Library, List, ListPlus, LockKeyhole, LogOut, MoreHorizontal, MoreVertical,
+  Maximize, Moon, Pause, Pencil, PictureInPicture, Play, Plus, RefreshCw, Search,
+  Settings, Share2, ShieldCheck, SkipBack, SkipForward, SlidersHorizontal, Sparkles, Sun, Tags, ThumbsUp, Trash2,
   Upload, UserCircle2, Users, Volume2, VolumeX, Wifi, X
-} from "lucide-react";
+} from "./components/ui/Icons";
+
 import {
-  type CSSProperties, type DragEvent as ReactDragEvent, FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent, useCallback, useEffect, useLayoutEffect,
+  type CSSProperties, type DragEvent as ReactDragEvent, Fragment, FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent, useCallback, useEffect, useId, useLayoutEffect,
   useMemo, useRef, useState
 } from "react";
 import { createPortal } from "react-dom";
 import type HlsInstance from "hls.js";
 import { api, appBase, appMediaUrl, appUrl, downloadGeneratedBackup, restoreBackup, setCsrf, setGatewayMediaToken, setGatewaySession, uploadImage } from "./api";
+import { startUploadQueue, uploadQueue, LOCAL_QUEUE_STATUSES, type EnqueueOptions, type QueueEntry } from "./uploadQueue";
+import { MobileShell, MOBILE_PANEL_EVENT, type MobileChannel } from "./components/MobileShell";
+import { AsyncBoundary, AsyncNotice, NavCountBadge, PreferenceSwitch, SkeletonRows, ThemeSelector } from "./components/ui/primitives";
+import { useMediaQuery, MOBILE_QUERY, useIsMobile } from "./hooks/useMediaQuery";
+import { Select } from "./components/ui/Select";
+import { MediaBrowser } from "./components/MediaBrowser";
+import { Sheet } from "./components/ui/Sheet";
+import { ImageSearchDialog } from "./components/ui/ImageSearchDialog";
+import { BrandMark } from "./components/ui/BrandMark";
+import { DialogAccessibility } from "./components/ui/DialogAccessibility";
+import { useMobilePanel } from "./hooks/useMobilePanel";
+import {
+  AUTH, EMPTY, FOOTER, NAV_GROUPS, PAGE_ACTIONS, PAGE_HEAD, PEOPLE_NOTE,
+  PROFILE_TABS, SECTIONS, SETTINGS_ROWS, SETTINGS_SECTIONS as SETTINGS_SECTION_COPY,
+  SIDEBAR, TASK_TABLE, TOOLBAR, TOPBAR,
+} from "./copy";
 
-type Page = "home" | "search" | "library" | "series" | "tags" | "actors" | "uploads" | "profile" | "settings" | "player";
+type Page = "home" | "search" | "library" | "series" | "tags" | "actors" | "uploads" | "tasks" | "profile" | "settings" | "player";
 type Source = {
   id: string; kind: "local" | "webdav"; name: string; status: string; enabled: boolean;
   last_scan_at?: string; last_error?: string; has_password?:boolean; config: Record<string, string | boolean | number>;
@@ -24,12 +45,16 @@ type Video = {
   source_name: string; source_kind: string; source_driver: string; source_mode?: string;
   size_bytes: number; modified_at?: string; duration_ms?: number; width?: number; height?: number;
   status: string; available: boolean; error?: string; catalog_code?: string; studio?: string;
-  series?: string; release_date?: string; description?: string; actors: string[]; tags: string[];
+  series?: string; release_date?: string; description?: string;
+  // 后端返回对象数组（带 id/name），不是字符串数组 —— 详见 types/models.ts 的说明。
+  // 消费方一律走 actorNames() / videoTagNames() 归一化。
+  actors: Array<string | { id: string; name: string }>;
+  tags: Array<string | { id: string; name: string }>;
   collection_id?:string;collection_name?:string;collection_position?:number;
   collection_item_id?:string;collection_parent_id?:string|null;collection_path?:string[];
   tag_items: TagItem[]; liked: boolean; favorited: boolean; progress_ms: number; completed: boolean;
   last_played_at?: string; created_at?: string; updated_at?: string;
-  thumbnail_url?: string; playback_url: string; download_url: string;
+  thumbnail_url?: string; cover_version?:string; playback_url: string; download_url: string;
 };
 type Result = {
   frame_id: string; video_id: string; display_name: string; source_name: string; source_kind: string;
@@ -38,14 +63,10 @@ type Result = {
   match_details?: Array<{type:string;text:string;start_ms:number;end_ms:number}>;
   catalog_code?: string;
 };
-type SearchCoverage = {available:boolean;model_version?:string;total:number;indexed:number;searchable:number;empty:number;queued:number;running:number;failed:number;low_quality?:number;pending:number;percent:number;current_model_percent:number};
-type TranscriptItem = {id:string;start_ms:number;end_ms:number;raw_text:string;language?:string;quality_score?:number};
-type TranscriptPage = {status:"ready"|"filtered"|"low_quality"|"empty"|"queued"|"running"|"failed"|"unavailable"|"pending";model_version?:string;indexed_version?:string;detected_language?:string;quality_score?:number;quality_state:"ready"|"filtered"|"low_quality"|"empty"|"legacy";rejected_segments:number;quality_flags:string[];aggregate_risk?:boolean;repeated_phrases?:{text:string;count:number}[];quality_score_semantics?:"rule_check";items:TranscriptItem[];page:number;page_size:number;total:number;pages:number;job?:Pick<Job,"id"|"status"|"progress"|"message"|"error">};
-type SpeechConfig = {language_policy:"zh_priority"|"auto"|"zh";quality_profile:"speed"|"balanced"|"accuracy";model_variant:"small"|"medium";index_revision:number};
-type RecognitionType = "visual"|"ocr"|"person"|"audio"|"subtitle"|"metadata";
+type RecognitionType = "visual"|"ocr"|"person"|"subtitle"|"metadata";
 type UploadTask = {
   id: string; filename: string; title?: string; source_id: string; status: string; progress: number;
-  bytes_received: number; size_bytes: number; message?: string; error?: string;
+  bytes_received: number; size_bytes: number; message?: string; error?: string; created_at?: string; updated_at?: string; video_id?: string | null; thumbnail_url?: string | null;
   relative_path: string; chunk_size: number; total_chunks: number; received_chunks: number[];
   stage?:string;stage_label?:string;stages?:Array<{key:string;state:"pending"|"active"|"completed"|"failed"|"cancelled";progress:number;label:string}>;failure_stage?:"transfer"|"commit"|"catalog";
   can_cancel?:boolean;can_retry?:boolean;can_discard?:boolean;requires_reupload?:boolean;
@@ -56,9 +77,17 @@ type UploadTask = {
   storage_backend?:"legacy_webdav"|"openlist_native";receive_progress?:number;
   external_progress?:number;external_status?:string;external_task_ref?:string;
   collection_id?:string;collection_parent_id?:string;tag_ids?:string[];origin?:"browser"|"webdav";
+  cleanup_state?:"idle"|"pending"|"done"|"failed"|"not_applicable";cleanup_error?:string|null;can_cleanup_staging?:boolean;
 };
-type UploadPage = {items:UploadTask[];status_items:UploadTask[];active_count:number;failed_count:number;page:number;page_size:number;total:number;pages:number};
+// purgeable 由 /v1/uploads 分页载荷给出（不依赖当前页），用来给「清理」按钮标数。
+type UploadPurgeable = {failed:number;cancelled:number;completed:number;will_free_bytes:number};
+type UploadPage = {items:UploadTask[];status_items:UploadTask[];active_count:number;failed_count:number;page:number;page_size:number;total:number;pages:number;terminal_count?:number;purgeable?:UploadPurgeable};
 type UploadFilters = {status:"all"|"active"|"failed"|"completed"|"cancelled";source_id:string;query:string};
+// 上传状态的唯一文案表：状态胶囊与状态筛选的下拉共用同一组短词，两处不可能再漂移。
+// stage_label（阶段名）只在详情里出现，它描述的是"阶段"，不是"状态"。
+const UPLOAD_STATUS_TEXT:Record<string,string>={queued:"待上传",paused:"待上传",receiving:"上传中",transferring:"上传中",indexing:"上传中",failed:"上传失败",completed:"上传完成",cancelled:"已取消"};
+function uploadStatusText(status:string){return UPLOAD_STATUS_TEXT[status]||"上传中"}
+
 type DownloadTask = {
   id:string;kind:"url"|"magnet"|"torrent";display_name:string;source_id:string;relative_path:string;
   status:string;progress:number;total_bytes:number;completed_bytes:number;download_speed:number;
@@ -68,8 +97,12 @@ type Person = { id: string; name: string; face_count: number; thumbnail_url?: st
 type Actor = { id: string; name: string; video_count: number; thumbnail_url?: string; person_id?: string; aliases?: string[] };
 type JobLane = "ai"|"transfer"|"download"|"scan";
 type InferenceDiagnostics = {requested_device?:string;actual_device?:string;primary_backend?:string;language_candidates?:string[];selected_language?:string;fallback_scope?:"job"|"component"|null;fallback_reason?:string|null;gpu_quality_score?:number|null;cpu_verification_quality?:number|null};
-type Job = { id:string;kind:string;lane?:JobLane;status:string;progress:number;message?:string;error?:string;attempts:number;created_at:string;started_at?:string;finished_at?:string;heartbeat_at?:string;pause_reason?:string;cancel_requested?:number;inference_diagnostics?:InferenceDiagnostics };
-type JobPage = {items:Job[];page:number;page_size:number;total:number;pages:number;retryable_failed_count:number};
+type Job = { id:string;kind:string;lane?:JobLane;status:string;progress:number;message?:string;error?:string;attempts:number;created_at:string;started_at?:string;finished_at?:string;heartbeat_at?:string;pause_reason?:string;cancel_requested?:number;inference_diagnostics?:InferenceDiagnostics;video_id?:string|null;video_title?:string|null };
+type JobPage = {items:Job[];page:number;page_size:number;total:number;pages:number;retryable_failed_count:number;terminal_count?:number};
+// 后端契约：POST /v1/jobs/purge 与 POST /v1/uploads/purge 的回执形状。
+type PurgeResult = {matched:number;removed:number;skipped_active:number;freed_bytes:number;will_free_bytes?:number;eligible_terminal_count?:number;skipped_recent?:number;job_ids?:string[];upload_ids?:string[]};
+type JobSort = "recent"|"oldest"|"failed_first";
+const JOB_SORTS:Array<[JobSort,string]>=([["recent","最近创建"],["oldest","最早创建"],["failed_first","失败优先"]] as Array<[JobSort,string]>);
 type FileItem = { key: string; name: string; is_dir: boolean; size_bytes: number; modified_at?: string };
 type TrashItem = { id: string; source_id: string; display_name: string; original_key: string; size_bytes: number; deleted_at: string; expires_at: string };
 type TagItem = { id: string; name: string; group_id: string; group_name: string; selection_mode: "single"|"multi" };
@@ -104,13 +137,14 @@ type WebDavServerConfig = {enabled:boolean;source_id:string|null;relative_path:s
 type PullRefreshPhase = "idle"|"pulling"|"ready"|"refreshing"|"settling";
 type PlayerPointerState = {id:number;x:number;y:number;position:number;preview:number;axis:"pending"|"horizontal"|"vertical";held:boolean;priorRate:number;pointerType:string;controlsVisibleAtStart:boolean};
 type AccessMode = "direct" | "gateway";
-type ModelComponent = "visual"|"ocr"|"faces"|"audio";
+type ModelComponent = "visual"|"ocr"|"faces";
 type ModelInstallation = {job_id:string;status:"queued"|"running"|"failed"|"completed";progress:number;message?:string;error?:string};
 type LoadStatus = {phase:"idle"|"loading"|"ready"|"error";refreshing:boolean;error?:string};
 type AppResource = "home"|"sources"|"videos"|"uploads"|"downloads"|"people"|"actors"|"groups"|"preferences"|"activity"|"profile"|"collections";
-type AppHistoryState =
-  | {kind:"page";page:Page;scrollY:number;videoId?:string;position?:number;homeSection?:string;collectionId?:string;collectionMode?:CollectionViewMode}
-  | {kind:"more";page:Page;scrollY:number};
+// 历史状态只有「页面」一种。曾经还有 kind:"more"（移动端「更多」面板），
+// 但那个面板的触发按钮在 `{!isMobile && <aside>}` 里 —— 手机端不渲染、桌面端被 CSS 隐藏，
+// 整块不可达，已删除。移动端面板由 components/MobileShell.tsx 用 imagefindMobileSheet 承担。
+type AppHistoryState = {kind:"page";page:Page;scrollY:number;videoId?:string;position?:number;homeSection?:string;collectionId?:string;collectionMode?:CollectionViewMode};
 
 type DialogRequest = {
   kind:"confirm"|"input"|"choice";title:string;message?:string;defaultValue?:string;danger?:boolean;
@@ -138,15 +172,6 @@ function mergeLoadStatus(...values:LoadStatus[]):LoadStatus{
   return {phase:"ready",refreshing:values.some(value=>value.refreshing),error:values.find(value=>value.error)?.error};
 }
 
-function AsyncNotice({label="正在加载数据…",compact=false}:{label?:string;compact?:boolean}){
-  return <div className={`async-notice ${compact?"compact":""}`} role="status" aria-live="polite"><RefreshCw className="spin"/><span>{label}</span><i/><i/><i/></div>;
-}
-
-function AsyncBoundary({status,label,onRetry,children}:{status:LoadStatus;label:string;onRetry:()=>void;children:ReactNode}){
-  if(status.phase==="idle"||status.phase==="loading")return <div className="page async-page"><AsyncNotice label={`正在加载${label}…`}/></div>;
-  if(status.phase==="error")return <div className="page async-page"><div className="empty async-error"><AlertCircle/><h3>{label}加载失败</h3><p>{status.error||"暂时无法读取数据，请稍后重试。"}</p><button className="secondary" onClick={onRetry}><RefreshCw/>重新加载</button></div></div>;
-  return <>{(status.refreshing||status.error)&&<div className={`async-update ${status.error?"failed":""}`} role="status">{status.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{status.error?`${label}更新失败：${status.error}`:`正在更新${label}…`}</span>{status.error&&<button onClick={onRetry}>重试</button>}</div>}{children}</>;
-}
 function mobileScrollContainer(){
   if(!window.matchMedia("(max-width: 720px)").matches)return null;
   return document.querySelector<HTMLElement>(".content");
@@ -180,10 +205,10 @@ function AppDialogHost(){
   const [request,setRequest]=useState<DialogRequest|null>(null);const [value,setValue]=useState("");const input=useRef<HTMLInputElement>(null);
   const close=useCallback((result:boolean|string|null)=>setRequest(current=>{current?.resolve(result);return null}),[]);
   useEffect(()=>{showAppDialog=next=>{setRequest(next);setValue(next.defaultValue||"")};return()=>{showAppDialog=null}},[]);
-  useEffect(()=>{if(!request)return;input.current?.focus();const key=(event:KeyboardEvent)=>{if(event.key==="Escape")close(null)};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[close,request]);
+  useEffect(()=>{if(request)input.current?.focus()},[request]);
   if(!request)return null;
   const dismiss=request.kind==="confirm"?false:null;
-  return <div className="modal-backdrop app-dialog-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close(dismiss)}}><form className="dialog app-dialog" role="alertdialog" aria-modal="true" onSubmit={event=>{event.preventDefault();close(request.kind==="input"?value:true)}}><header><div><p className="eyebrow">ImageFind</p><h2>{request.title}</h2></div><button type="button" className="icon-button" aria-label="关闭" onClick={()=>close(dismiss)}><X/></button></header>{request.message&&<p>{request.message}</p>}{request.kind==="input"&&<label>请输入<input ref={input} value={value} onChange={event=>setValue(event.target.value)}/></label>}<footer><button type="button" className="secondary" onClick={()=>close(request.kind==="choice"?false:dismiss)}>{request.cancelLabel||"取消"}</button><button className={request.danger?"primary destructive":"primary"}>{request.confirmLabel||(request.kind==="input"?"确定":"继续")}</button></footer></form></div>
+  return <ModalBackdrop className="modal-backdrop app-dialog-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close(dismiss)}}><form className="dialog app-dialog" role="alertdialog" aria-modal="true" onSubmit={event=>{event.preventDefault();close(request.kind==="input"?value:true)}}><header><div><p className="eyebrow">ImageFind</p><h2>{request.title}</h2></div><button type="button" className="icon-button" aria-label="关闭" onClick={()=>close(dismiss)}><X/></button></header>{request.message&&<p>{request.message}</p>}{request.kind==="input"&&<label>请输入<input ref={input} value={value} onChange={event=>setValue(event.target.value)}/></label>}<footer><button type="button" className="secondary" onClick={()=>close(request.kind==="choice"?false:dismiss)}>{request.cancelLabel||"取消"}</button><button className={request.danger?"primary destructive":"primary"}>{request.confirmLabel||(request.kind==="input"?"确定":"继续")}</button></footer></form></ModalBackdrop>
 }
 
 function ToastHost(){
@@ -227,6 +252,32 @@ function mediaTitle(video:Pick<Video,"title"|"display_name">){
   return title&&title!==fallback?title:cleanMediaTitle(fallback||title);
 }
 
+/**
+ * 演员名列表。
+ *
+ * 后端 `/videos` 返回的 `actors` 是对象数组（`{id, name, ...}`），不是字符串数组。
+ * 早先直接 `video.actors.map(name => <span>{name}</span>)` 会把对象当 React 子节点渲染，
+ * 触发 "Objects are not valid as a React child" 并让**整个播放器页白屏**；
+ * `join()` 的地方则会输出 `[object Object]`。这里统一归一化，两种形状都吃。
+ */
+type NamedEntry = string | { id?: string; name?: string };
+
+function toNames(values:NamedEntry[]|undefined):string[]{
+  const out:string[]=[];
+  for(const value of values||[]){
+    if(typeof value==="string"){const text=value.trim();if(text)out.push(text);continue}
+    const text=(value?.name||"").trim();
+    if(text)out.push(text);
+  }
+  return out;
+}
+
+/** 演员名列表。 */
+function actorNames(actors:Video["actors"]|undefined):string[]{return toNames(actors as NamedEntry[]|undefined)}
+
+/** 标签名列表。同 actorNames：`tags` 也可能是对象数组。 */
+function videoTagNames(tags:Video["tags"]|undefined):string[]{return toNames(tags as NamedEntry[]|undefined)}
+
 function resourceIoSummary(io?:ResourceIoStatus){
   if(!io?.supported)return "当前系统不提供 I/O 指标，继续使用 CPU、内存和剩余空间保护";
   const limit=`后台上限 ${formatSize(io.effective_limit_bytes||0)}/s`;
@@ -237,7 +288,8 @@ function resourceIoSummary(io?:ResourceIoStatus){
   return `整机部分等待 ${Number(io.some_avg10||0).toFixed(1)}% · 全部等待 ${Number(io.full_avg10||0).toFixed(1)}% · ${limit}`;
 }
 
-const storageLabels:Record<string,string>={database:"数据库",ai_index:"AI 索引",models:"模型",thumbnails:"缩略图",preview_cache:"预览与搜索图片",remote_cache:"远程访问缓存",upload_staging:"上传与下载暂存",other:"其他应用数据",remote_media_cache:"AI 远程媒体",rclone_vfs_cache:"rclone VFS 缓存",rclone_runtime:"rclone 运行文件",upload_receive:"上传接收暂存",download_staging:"后台下载暂存",encryption_work:"加密工作目录",openlist_local_staging:"OpenList 本地中转",query_images:"搜索图片",hls_preview:"HLS 预览"};
+// 分类名是唯一的：设置页的两块存储面板与共用分解组件都读这张表，杜绝同键两名。
+const storageLabels:Record<string,string>={database:"数据库",ai_index:"AI 索引",models:"模型",thumbnails:"缩略图",preview_cache:"预览与缓存",remote_cache:"远程媒体缓存",upload_staging:"上传临时文件",upload_recovery:"上传恢复副本",other:"其他数据",remote_media_cache:"AI 远程媒体",rclone_vfs_cache:"rclone VFS 缓存",rclone_runtime:"rclone 运行文件",upload_receive:"上传接收暂存",download_staging:"后台下载暂存",encryption_work:"加密工作目录",openlist_local_staging:"OpenList 本地中转",query_images:"搜索图片",hls_preview:"HLS 预览"};
 function storageLabel(key:string){return storageLabels[key]||key}
 function storageEntryNote(value:StorageEntry){
   if(value.available===false)return value.reason||"当前无法统计";
@@ -245,25 +297,41 @@ function storageEntryNote(value:StorageEntry){
   if(active||reclaimable)return `活动 ${formatSize(active)} · 可清理 ${formatSize(reclaimable)}`;
   return "";
 }
-function StorageBreakdown({children}:{children:Record<string,StorageEntry>}){
-  return <div className="storage-breakdown">{Object.entries(children).map(([key,value])=><div className="storage-breakdown-row" key={key}><div><span>{storageLabel(key)}</span>{storageEntryNote(value)&&<small>{storageEntryNote(value)}</small>}{value.locations?.length? <small>{value.locations.length} 个 OpenList 中转路径</small>:null}</div><b>{value.available===false?"无法统计":formatSize(value.bytes||0)}</b></div>)}</div>;
+function storageCategorySum(categories:Record<string,StorageEntry>){
+  return Object.values(categories).reduce((total,value)=>total+(value.available===false?0:value.bytes||0),0);
+}
+// 存储分解要能自证：分类合计必须等于 app_bytes，否则把差额和原因一起说出来。
+function StorageBreakdown({children,appBytes}:{children?:Record<string,StorageEntry>|null;appBytes?:number}){
+  // 参数由接口提供，形状不可信：缺 categories 的响应不该让整页崩掉。
+  const safe:Record<string,StorageEntry>=children&&typeof children==="object"?children:{};
+  const entries=Object.entries(safe);
+  const sum=storageCategorySum(safe);
+  const declared=typeof appBytes==="number"&&Number.isFinite(appBytes)?appBytes:null;
+  const diff=declared===null?0:declared-sum;
+  const unreconciled=declared!==null&&Math.abs(diff)>1024*1024;
+  return <div className="storage-breakdown">
+    {entries.map(([key,value])=><div className={`storage-breakdown-row${key==="upload_recovery"?" upload-recovery":""}`} key={key}><div><span>{storageLabel(key)}</span>{storageEntryNote(value)&&<small>{storageEntryNote(value)}</small>}{key==="upload_recovery"&&<small>保留用于断点续传；删除后只能重新上传</small>}{value.locations?.length?<small>{value.locations.length} 个 OpenList 中转路径</small>:null}</div><b>{value.available===false?"无法统计":formatSize(value.bytes||0)}</b></div>)}
+    {declared!==null&&<div className={`storage-breakdown-total${unreconciled?" unreconciled":""}`} role="status"><div><span>分类合计</span><small>{unreconciled?`与 ImageFind 总量相差 ${formatSize(Math.abs(diff))}${diff>0?"（未归入任何分类）":"（分类重复计算）"}`:"与 ImageFind 总量一致"}</small></div><b>{formatSize(sum)} / {formatSize(declared)}</b></div>}
+  </div>;
 }
 
 function AvatarMark({profile,className="",loading=false}:{profile:Profile|null;className?:string;loading?:boolean}){
   if(loading)return <span className={`generated-avatar avatar-loading ${className}`.trim()} role="status" aria-label="正在加载个人资料"><RefreshCw className="spin"/></span>;
   const primary=profile?.avatar.color||"#3974dc";const accent=profile?.avatar.accent||"#6f9df1";
-  return <span className={`generated-avatar ${className}`.trim()} style={{backgroundImage:`linear-gradient(145deg,${primary},${accent})`}}>{profile?.avatar.text||"IF"}</span>;
+  const hex=/^#([0-9a-f]{6})$/i.exec(primary)?.[1];
+  const light=hex&&(parseInt(hex.slice(0,2),16)*.299+parseInt(hex.slice(2,4),16)*.587+parseInt(hex.slice(4,6),16)*.114)>180;
+  return <span className={`generated-avatar ${className}`.trim()} style={{backgroundImage:`linear-gradient(145deg,${primary},${accent})`,color:light?"#3465af":"#fff"}}>{profile?.avatar.text||"IF"}</span>;
 }
 
 function jobLabel(kind:string){
-  return ({index_video:"解析视频资料",transcribe_audio:"识别视频音频",scan_source:"扫描媒体库",refresh_path:"刷新上传文件",install_models:"安装 AI 模型",prepare_ai_runtime:"修复 AI 运行环境",suggest_tags:"生成标签建议",transfer_upload:"传输上传文件",aria2_download:"后台下载"} as Record<string,string>)[kind]||kind.replaceAll("_"," ");
+  return ({set_video_cover:"设置视频封面",index_video:"解析视频资料",scan_source:"扫描媒体库",refresh_path:"刷新上传文件",install_models:"安装 AI 模型",prepare_ai_runtime:"修复 AI 运行环境",suggest_tags:"生成标签建议",transfer_upload:"传输上传文件",aria2_download:"后台下载"} as Record<string,string>)[kind]||kind.replaceAll("_"," ");
 }
 
 const jobLaneLabels:Record<JobLane,string>={ai:"AI 识别",transfer:"上传转存",download:"后台下载",scan:"来源扫描"};
 function jobLaneForKind(kind:string):JobLane{
   if(["transfer_upload","refresh_path"].includes(kind))return "transfer";
   if(kind==="aria2_download")return "download";
-  if(kind==="scan_source")return "scan";
+  if(["scan_source","set_video_cover"].includes(kind))return "scan";
   return "ai";
 }
 
@@ -284,36 +352,112 @@ function normalizeUploadPage(value:UploadPage|UploadTask[],requestedPage:number,
   return {items:value.slice((page-1)*pageSize,page*pageSize),status_items:[...active,...failed],active_count:active.length,failed_count:failed.length,page,page_size:pageSize,total:value.length,pages};
 }
 
-function UploadStatusButton({uploads,uploadCounts,downloads=[],onUpload,onCenter,label="上传",alwaysCenter=false,className="",loading=false}:{uploads:UploadTask[];uploadCounts?:Pick<UploadPage,"active_count"|"failed_count">;downloads?:DownloadTask[];onUpload:()=>void;onCenter:()=>void;label?:string;alwaysCenter?:boolean;className?:string;loading?:boolean}){
+// 上传状态按钮：数字只出现在角标里，可见文案只说一次"什么坏了 / 有多少条"。
+// 角标 5 + 文案"上传失败" ⇒ 页面上 "5" 恰好出现一次；旧版的 `，共 5 个任务` 会把同一个
+// 数字第三次印在同一个按钮里，并且把上传失败和后台任务失败混成同一个词。
+// label 只作为无状态时的短名（"上传"），一旦有失败/进行中，可见文案就换成明确主语。
+function UploadStatusButton({uploads,uploadCounts,downloads=[],queue=[],onUpload,onCenter,label="上传",alwaysCenter=false,className="",loading=false,onOpenUploadsPage}:{uploads:UploadTask[];uploadCounts?:Pick<UploadPage,"active_count"|"failed_count">;downloads?:DownloadTask[];queue?:QueueEntry[];onUpload:()=>void;onCenter:()=>void;label?:string;alwaysCenter?:boolean;className?:string;loading?:boolean;onOpenUploadsPage?:boolean}){
   const activeUploads=uploads.filter(item=>["receiving","queued","transferring","indexing"].includes(item.status));
   const activeDownloads=downloads.filter(item=>["queued","downloading","transferring"].includes(item.status));
   const failedUploads=uploads.filter(item=>item.status==="failed");const failedDownloads=downloads.filter(item=>item.status==="failed");
-  const activeCount=(uploadCounts?.active_count??activeUploads.length)+activeDownloads.length;const failedCount=(uploadCounts?.failed_count??failedUploads.length)+failedDownloads.length;
+  // 本地队列里还没创建服务端会话的条目（等待、暂停、需要重新选择文件）不在服务端计数里，
+  // 必须自己算上；已经有服务端会话的条目由服务端计数负责，避免重复。
+  const localPending=queue.filter(item=>!item.serverId&&["waiting","uploading","paused","offline","needs-file"].includes(item.status));
+  const localFailed=queue.filter(item=>!item.serverId&&item.status==="failed");
+  const activeCount=(uploadCounts?.active_count??activeUploads.length)+activeDownloads.length+localPending.length;
+  const failedCount=(uploadCounts?.failed_count??failedUploads.length)+failedDownloads.length+localFailed.length;
   const previous=useRef(activeCount);const [success,setSuccess]=useState(false);
   useEffect(()=>{if(previous.current>0&&!activeCount&&!failedCount){setSuccess(true);const timer=window.setTimeout(()=>setSuccess(false),1800);previous.current=activeCount;return()=>window.clearTimeout(timer)}previous.current=activeCount},[activeCount,failedCount]);
   const count=failedCount||activeCount;const mode=loading?"loading":failedCount?"failed":activeCount?"active":success?"success":"idle";
   const firstDownload=activeDownloads[0];
-  const stage=failedCount?`${failedCount} 个任务失败`:activeUploads[0]?.message||(firstDownload?`${firstDownload.display_name} · 后台下载 ${Math.round(firstDownload.progress*100)}%`:"传输任务进行中");
-  const description=mode==="loading"?"正在读取传输任务状态":mode==="idle"?"选择影片上传或新建后台下载":mode==="success"?"传输任务已完成":`${stage}，共 ${count} 个任务`;
+  // subject 是"谁"，detail 是"发生了什么"；两者拼起来只出现一次数量。
+  const subject=mode==="loading"?"正在读取":failedCount?"上传失败":activeCount?"上传中":success?"上传完成":(label||"上传中心");
+  const detail=mode==="loading"?"正在读取传输任务状态":mode==="idle"?"选择影片上传或新建后台下载":mode==="success"?"传输任务已完成":failedCount?`${failedCount} 条等待处理`:activeUploads[0]?.message||(firstDownload?`${firstDownload.display_name} · 后台下载 ${Math.round(firstDownload.progress*100)}%`:"传输任务进行中");
+  const description=count>0?`${subject} ${count} 条`:`${subject}：${detail}`;
+  const hint=count>0?`${description} · ${detail}`:description;
   const icon=mode==="loading"?<RefreshCw className="spin"/>:mode==="failed"?<AlertCircle/>:mode==="success"?<CheckCircle2/>:activeDownloads.length&&!activeUploads.length?<Download/>:<Upload/>;
-  return <button className={`upload-status ${mode} ${className}`.trim()} aria-busy={loading} aria-label={`${label}：${description}`} title={description} onClick={()=>loading||alwaysCenter||count?onCenter():onUpload()}>{alwaysCenter?<span className="mobile-more-icon">{icon}</span>:icon}<span>{label}</span>{count>0&&<b aria-hidden="true">{count>99?"99+":count}</b>}<small className="sr-only" aria-live="polite">{description}</small></button>
+  // 角标永远只有数字；主语在旁边的 span 里，两者各说各的，可见文本里数字恰好出现一次。
+  // 可访问名就是入口名（如「上传中心」），状态放 aria-describedby —— 先前把整句
+  // 状态文本塞进 aria-label，会让名称随失败数变化（例如"上传失败 5 条 · …点击打开上传中心"），
+  // 按名称定位会失效，屏幕阅读器读到的也不是一个入口名。
+  const statusId=useId();
+  return <button className={`upload-status ${mode} ${className}`.trim()} aria-busy={loading} data-failed={failedCount||undefined} data-subject={subject} aria-label={label||"上传中心"} aria-describedby={statusId} title={hint} onClick={()=>{
+    if(loading)return;
+    // 已经在上传中心时，这个入口应当打开上传对话框 —— 否则在有进行中任务的情况下
+    // 它只会回到本页，手机端就再也进不了上传对话框。
+    if(onOpenUploadsPage){if(!alwaysCenter)onUpload();return}
+    if(alwaysCenter||count)onCenter();else onUpload();
+  }}>{alwaysCenter?<span className="mobile-more-icon">{icon}</span>:icon}{subject!==label&&<span className="upload-status-subject">{subject}</span>}<span>{label||"上传"}</span>{count>0&&<b aria-hidden="true">{count>99?"99+":count}</b>}<small className="sr-only" id={statusId} aria-live="polite">{hint}</small></button>
 }
 
-function PreferenceSwitch({title,description,checked,onChange,disabled=false}:{title:string;description:string;checked:boolean;onChange:(value:boolean)=>void;disabled?:boolean}){
-  return <div className={`preference-item ${disabled?"disabled":""}`}><span><strong>{title}</strong><small>{description}</small></span><button type="button" role="switch" aria-checked={checked} aria-label={title} disabled={disabled} className={`preference-switch ${checked?"on":""}`} onClick={()=>onChange(!checked)}><i/><b>{checked?"开":"关"}</b></button></div>;
+
+
+// 后台任务失败计数：与上传角标完全同源的做法 —— 服务端 total，前端不数数。
+// 只覆盖任务中心拥有的 ai/scan 两条通道，所以"后台任务失败 68 条"和"上传失败 5 条"
+// 永远不会再被同一个词指代。轮询故意很轻（page_size=1，15s），列表页自己会实时取数。
+const JOB_BADGE_INTERVAL_MS=15000;
+function useJobFailureCounts(enabled:boolean){
+  const [counts,setCounts]=useState<{owned:number;external:number}>({owned:0,external:0});
+  useEffect(()=>{
+    if(!enabled){setCounts({owned:0,external:0});return}
+    let cancelled=false;
+    const read=async()=>{
+      if(document.hidden)return;
+      const [owned,external]=await Promise.all([
+        api<JobPage>("/jobs?page=1&page_size=1&lanes=ai,scan&status=failed").then(value=>value.total).catch(()=>null),
+        api<JobPage>("/jobs?page=1&page_size=1&lanes=transfer,download&status=failed").then(value=>value.total).catch(()=>null),
+      ]);
+      if(cancelled)return;
+      // 只有数字真的变了才 setState：否则每 15 秒一次轮询都会重建侧栏按钮，
+      // 用户（和 Playwright）点下去的一瞬间节点就换了。
+      setCounts(current=>{
+        const next={owned:owned??current.owned,external:external??current.external};
+        return next.owned===current.owned&&next.external===current.external?current:next;
+      });
+    };
+    void read();
+    const timer=window.setInterval(()=>void read(),JOB_BADGE_INTERVAL_MS);
+    document.addEventListener("visibilitychange",read);
+    return()=>{cancelled=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",read)};
+  },[enabled]);
+  return counts;
 }
 
-function ThemeSelector({value,onChange}:{value:ThemePreference;onChange:(value:ThemePreference)=>void}){
-  const options:Array<[ThemePreference,string,ReactNode]>=[["system","跟随系统",<Monitor/>],["light","浅色",<Sun/>],["dark","深色",<Moon/>]];
-  return <div className="theme-preference"><span><strong>外观主题</strong><small>跟随系统时会随手机或电脑的外观自动切换</small></span><div role="radiogroup" aria-label="外观主题">{options.map(([key,label,icon])=><button type="button" role="radio" aria-checked={value===key} className={value===key?"active":""} key={key} onClick={()=>onChange(key)}>{icon}<span>{label}</span></button>)}</div></div>;
-}
-
-function AuthScreen({ configured, onReady }: { configured: boolean; onReady: () => void }) {
+/**
+ * 侧栏存储条的数据（原型 app.js L89 的 `.storage` 区块）。
+ *
+ * 原型写的是演示值「演示存储 · 1.68 TB / 4 TB」；正式版改为真实磁盘用量，
+ * 取不到时整条不渲染（不留空壳、不填假数字）。
+ * 与任务角标同样只做轻量轮询，并且仅在国内宽度下启用（手机外壳没有侧栏）。
+ */
+const SIDEBAR_STORAGE_INTERVAL_MS=60000;
+function useSidebarStorage(enabled:boolean){
+  const [usage,setUsage]=useState<StorageUsage|null>(null);
+  useEffect(()=>{
+    if(!enabled){setUsage(null);return}
+    let cancelled=false;
+    const read=async()=>{
+      if(document.hidden)return;
+      try{
+        const value=await api<StorageUsage>("/storage/usage");
+        // 只有形状正确才收下：缺 disk 的响应会让渲染期读属性抛错，直接白屏整个应用。
+        if(!cancelled)setUsage(value&&value.disk?value:null);
+      }catch{/* 取不到就保持 null，侧栏不渲染存储条 */}
+    };
+    void read();
+    const timer=window.setInterval(()=>void read(),SIDEBAR_STORAGE_INTERVAL_MS);
+    document.addEventListener("visibilitychange",read);
+    return()=>{cancelled=true;window.clearInterval(timer);document.removeEventListener("visibilitychange",read)};
+  },[enabled]);
+  return usage;
+}function AuthScreen({ configured, onReady }: { configured: boolean; onReady: () => void }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(true);
+  // 密码显隐：只切换输入框的 type，不影响校验与提交内容。
+  const [revealPassword, setRevealPassword] = useState(false);
   async function submit(event: FormEvent) {
     event.preventDefault(); setError("");
     if (!configured && password !== confirm) return setError("两次输入的密码不一致");
@@ -325,21 +469,25 @@ function AuthScreen({ configured, onReady }: { configured: boolean; onReady: () 
       setCsrf(value.csrf_token); onReady();
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
   }
-  return <main className="auth-shell"><section className="auth-card">
-    <div className="auth-brand"><span className="brand-symbol" /><strong>Image<span>Find</span></strong></div>
-    <div className="auth-lock"><LockKeyhole /></div>
-    <p className="eyebrow">私有媒体空间</p>
-    <h1>{configured ? "进入你的私有空间" : "创建管理员"}</h1>
-    <p className="muted">{configured ? "媒体、搜索记录与 AI 索引仅保存在你的 NAS。" : "设置独立密码，保护本机私有媒体库。"}</p>
-    <form onSubmit={submit}>
-      <label>管理员密码<input autoFocus type="password" value={password} minLength={configured ? 1 : 10} onChange={e => setPassword(e.target.value)} /></label>
-      {!configured && <label>确认密码<input type="password" value={confirm} minLength={10} onChange={e => setConfirm(e.target.value)} /></label>}
-      <label className="remember-device"><input type="checkbox" checked={rememberDevice} onChange={event=>setRememberDevice(event.target.checked)}/><span><strong>信任此设备</strong><small>{rememberDevice?"保持登录 90 天":"关闭浏览器后需要重新登录"}</small></span></label>
+  return <main className="auth-shell login-layout">
+    <section className="login-art" aria-hidden="true">
+      <div>
+        <h1>{AUTH.loginHeroTitle}</h1>
+        <p>{AUTH.loginHeroCaption}</p>
+      </div>
+    </section>
+    <form className="login-form" onSubmit={submit}>
+      <div className="auth-brand"><BrandMark/><strong>ImageFind</strong></div>
+      <h1>{configured ? PAGE_HEAD.login.title : "创建管理员"}</h1>
+      <p>{configured ? PAGE_HEAD.login.subtitle : "设置独立密码，保护本机私有媒体库。"}</p>
+      <label className="field">管理员密码<span className="password-field"><input autoFocus type={revealPassword?"text":"password"} value={password} minLength={configured ? 1 : 10} onChange={e => setPassword(e.target.value)} placeholder={AUTH.passwordPlaceholder}/><button type="button" className="password-toggle" aria-label={AUTH.passwordToggle} aria-pressed={revealPassword} onClick={()=>setRevealPassword(value=>!value)}>{revealPassword?<EyeOff/>:<Eye/>}</button></span></label>
+      {!configured && <label className="field">确认密码<input type="password" value={confirm} minLength={10} onChange={e => setConfirm(e.target.value)} placeholder={AUTH.passwordPlaceholder}/></label>}
+      <label className="remember-device"><input type="checkbox" aria-label="信任此设备" checked={rememberDevice} onChange={event=>setRememberDevice(event.target.checked)}/><span><strong>信任此设备</strong><small>{rememberDevice?"保持登录 90 天":"关闭浏览器后需要重新登录"}</small></span></label>
       {error && <div className="error"><AlertCircle />{error}</div>}
-      <button className="primary wide" disabled={busy}>{busy ? "请稍候…" : configured ? "登录" : "创建并进入"}</button>
+      <button className="primary wide" disabled={busy}>{busy ? "请稍候…" : configured ? AUTH.submit : "创建并进入"}</button>
+      <p className="note"><ShieldCheck /> 单管理员 · 本地 AI · 不上传分析数据</p>
     </form>
-    <p className="privacy-copy"><ShieldCheck /> 单管理员 · 本地 AI · 不上传分析数据</p>
-  </section></main>;
+  </main>;
 }
 
 function GatewayAccessScreen({message}:{message:string}){
@@ -351,19 +499,10 @@ function GatewayAccessScreen({message}:{message:string}){
   </section></main>;
 }
 
-function Thumb({ src, title, loading="lazy" }: { src?: string; title: string; loading?: "eager"|"lazy" }) {
-  const url=appMediaUrl(src);
-  const [settled,setSettled]=useState<{url:string;state:"loaded"|"error"}|null>(null);
-  const state: "loading"|"loaded"|"error"|"missing"=!url?"missing":settled?.url===url?settled.state:"loading";
-  return <span className={`thumb-media ${state}`}>
-    {url&&<img key={url} src={url} alt={title} loading={loading} className="thumb-image" onLoad={()=>setSettled({url,state:"loaded"})} onError={()=>setSettled({url,state:"error"})}/>}
-    {state!=="loaded"&&<span className={`thumb-placeholder ${state}`} role="status" aria-live="polite">{state==="loading"?<RefreshCw className="spin"/>:state==="error"?<AlertCircle/>:<Film/>}<small>{state==="loading"?"封面加载中":state==="error"?"封面加载失败":"暂无封面"}</small></span>}
-  </span>;
-}
 
 function VideoCard({ video, onPlay, hidden, selecting=false, selected=false, onSelect }: { video:Video;onPlay:(video:Video)=>void;hidden:boolean;selecting?:boolean;selected?:boolean;onSelect?:(video:Video)=>void }) {
   const displayTitle=mediaTitle(video);
-  const summary=[video.catalog_code,video.actors.slice(0,2).join(" / ")].filter(Boolean).join(" · ");
+  const summary=[video.catalog_code,actorNames(video.actors).slice(0,2).join(" / ")].filter(Boolean).join(" · ");
   const categoryTags=[...new Map(video.tag_items.map(tag=>[tag.id,tag])).values()];
   const visibleTags=categoryTags.slice(0,2);const hiddenTagCount=Math.max(0,categoryTags.length-visibleTags.length);
   const categoryDescription=categoryTags.length?`，分类 ${categoryTags.map(tag=>tag.name).join("、")}`:"";
@@ -390,24 +529,162 @@ function useRailState(itemCount:number,density:number){
 function HomeVideoRail({section,columns,hidden,onPlay,onViewAll,showLayout,onColumns}:{section:HomeVideoSection;columns:1|2;hidden:boolean;onPlay:(video:Video)=>void;onViewAll:()=>void;showLayout?:boolean;onColumns?:(value:1|2)=>void}){
   const {ref:trackRef,edge,move}=useRailState(section.items.length,columns);
   void showLayout;void onColumns;
-  return <section className="home-content-rail" aria-labelledby={`home-section-${section.id}`}><header><div><h2 id={`home-section-${section.id}`}>{section.title}</h2><p>{section.group_name?`${section.group_name} · `:""}{section.total} 部影片</p></div><div className="home-rail-actions"><span className="home-rail-paging"><button aria-label={`向前浏览${section.title}`} disabled={edge.start} onClick={()=>move(-1)}><ChevronLeft/></button><button aria-label={`向后浏览${section.title}`} disabled={edge.end} onClick={()=>move(1)}><ChevronRight/></button></span><button className="text-button" onClick={onViewAll}>查看全部 <ChevronRight/></button></div></header><div ref={trackRef} className={`home-rail-track columns-${columns}`}>{section.items.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={hidden}/>)}</div></section>;
+  // 首页「最近新增」按原型（app.js L104）叫「最近添加 / 为记忆留一个位置」；
+  // 其余货架（分类、标签聚合）用服务端给的标题。
+  const isRecent=section.id==="recent";
+  const title=isRecent?SECTIONS.recent.title:section.title;
+  return <section className="home-content-rail" aria-labelledby={`home-section-${section.id}`}><header><div className="rail-heading"><h2 id={`home-section-${section.id}`}>{title}</h2><p>{isRecent?<><span className="sub">{SECTIONS.recent.sub}</span> · {section.total} 部影片</>:`${section.group_name?`${section.group_name} · `:""}${section.total} 部影片`}</p></div><div className="home-rail-actions"><span className="home-rail-paging"><button aria-label={`向前浏览${title}`} disabled={edge.start} onClick={()=>move(-1)}><ChevronLeft/></button><button aria-label={`向后浏览${title}`} disabled={edge.end} onClick={()=>move(1)}><ChevronRight/></button></span><button className="text-button" onClick={onViewAll}>查看全部 <ChevronRight/></button></div></header><div ref={trackRef} className={`home-rail-track columns-${columns}`}>{section.items.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={hidden}/>)}</div></section>;
+}
+
+/**
+ * 手机首页：直接呈现最近添加的双列视频流。
+ *
+ * 与桌面首页的差异只在呈现：同一份 `/home` 载荷、同一个 VideoCard 与同一批跳转回调，
+ * 因此收藏／进度／遮罩等状态与桌面完全一致。
+ *
+ * 手机端不渲染分区标题行：计划要求「手机直接呈现最近添加的双列视频流」，
+ * 且原型约定移动端不呈现概览性区块；封面流紧贴 96px 导航之下从 96px 开始，
+ * 这样 390×844 首屏可以完整展示八张卡片，也满足「封面从约 108px 开始」的验收意图。
+ */
+/**
+ * 手机搜索结果行。
+ *
+ * 计划要求「每项先呈现主要命中，其余片段展开查看」，并且所有定位都必须使用接口返回的
+ * 毫秒时间。因此这里的结构是：
+ *   - 首个命中来源 + 命中时间直接可见；
+ *   - 其余匹配来源与命中片段文字放在 details 里按需展开；
+ *   - 时间全部来自 `segment_start_ms` / `segment_end_ms` / `timestamp_ms`，不生成虚构片段。
+ */
+const MATCH_SOURCE_LABELS:Record<string,string>={semantic:"画面语义",image:"相似画面",ocr:"OCR 文字",subtitle:"字幕",person:"人物识别",metadata:"影片资料",filename:"文件名",path:"路径"};
+function matchSourceLabel(source:string){return MATCH_SOURCE_LABELS[source]||source}
+
+function MobileResultRow({result,title,onPlay}:{result:Result;title:string;onPlay:()=>void}){
+  const sources=result.match_sources||[];
+  const primary=sources[0];
+  const rest=sources.slice(1);
+  const detail=result.match_details?.[0];
+  return <article className="mobile-result-row">
+    <button type="button" className="mobile-result-main" onClick={onPlay} aria-label={`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`}>
+      <span className="mobile-result-thumb"><Thumb src={result.thumbnail_url} title={title}/><i><Play fill="currentColor"/></i></span>
+      <span className="mobile-result-body">
+        <strong>{title}</strong>
+        <small>{result.catalog_code||result.source_name}</small>
+        <span className="mobile-result-hit">
+          {primary&&<b>{matchSourceLabel(primary)}匹配</b>}
+          <em>{formatTime(result.segment_start_ms)}–{formatTime(result.segment_end_ms)}</em>
+        </span>
+      </span>
+    </button>
+    {(rest.length>0||detail?.text)&&<details className="mobile-result-more">
+      <summary>其余片段</summary>
+      <div>
+        {rest.length>0&&<p className="mobile-result-sources">{rest.map(source=><b key={source}>{matchSourceLabel(source)}</b>)}</p>}
+        {detail?.text&&<blockquote>{detail.text}</blockquote>}
+        <p className="muted">命中时间 {formatTime(detail?.start_ms??result.segment_start_ms)}–{formatTime(detail?.end_ms??result.segment_end_ms)}</p>
+      </div>
+    </details>}
+  </article>;
+}
+
+function MobileHomePage({section,hidden,onPlay}:{section:HomeVideoSection;hidden:boolean;onPlay:(video:Video)=>void}){
+  const [extra,setExtra]=useState<Video[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  useEffect(()=>{setExtra([])},[section]);
+  const rows=[...section.items,...extra.filter(v=>!section.items.some(i=>i.id===v.id))];
+  async function more(){if(busy)return;setBusy(true);setError("");try{const next=await api<Video[]>(`/videos?sort=added&limit=24&offset=${rows.length}`);setExtra(old=>[...old,...next.filter(v=>!rows.some(i=>i.id===v.id))])}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  return <div className="mobile-home-page" aria-label={`${section.title}，共 ${section.total} 部影片`}><div className="mobile-home-grid">{rows.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={hidden}/>)}</div>{error&&<p className="error" role="alert">{error}</p>}{rows.length<section.total&&<button className="secondary browser-more" disabled={busy} onClick={()=>void more()}>{busy?"正在读取…":error?"重试":"加载更多"}</button>}</div>;
+}
+
+
+/**
+ * 桌面页头，对应原型 `pageHead`（app.js L84）：
+ * `<header class="page-head"><div><h1>…</h1><p>…</p></div><div class="page-actions">…</div></header>`
+ *
+ * 标题与副标题一律来自 `copy.ts`（逐字取自原型），页面不自造文案。
+ * `actions` 是本页真实可用的操作按钮，按原型顺序排列。
+ */
+function PageHead({title,subtitle,eyebrow,actions,back=false,className=""}:{title:string;subtitle?:string;eyebrow?:string;actions?:ReactNode;back?:boolean;className?:string}){
+  return <header className={`page-heading page-head ${className}`.trim()}>
+    {back&&<button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button>}
+    <div>{eyebrow&&<p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{subtitle&&<p>{subtitle}</p>}</div>
+    {actions&&<div className="page-heading-actions">{actions}</div>}
+  </header>;
+}
+
+/** 首页页头的日期胶囊（原型用日历图标 + 「10 月 4 日 · 星期日」），这里用真实当天。 */
+function todayChip(){
+  const now=new Date();
+  const weekday=["星期日","星期一","星期二","星期三","星期四","星期五","星期六"][now.getDay()];
+  return `${now.getMonth()+1} 月 ${now.getDate()} 日 · ${weekday}`;
+}
+
+function DesktopContinue({refreshKey,hidden,onPlay,onHistory}:{refreshKey?:string;hidden:boolean;onPlay:(v:Video,position?:number)=>void;onHistory:()=>void}){
+  const [items,setItems]=useState<Video[]>([]),[error,setError]=useState("");
+  const [saved,setSaved]=useState<Set<string>>(new Set());
+  const load=useCallback(()=>{api<Video[]>("/videos?continue_only=true&sort=last_played&limit=3").then(rows=>{const visible=rows.filter(v=>v.progress_ms>0&&!v.completed).slice(0,3);setItems(visible);setSaved(new Set(visible.filter(v=>v.favorited).map(v=>v.id)));setError("")}).catch(e=>setError((e as Error).message))},[]);
+  useEffect(()=>{load()},[load,refreshKey]);
+  async function toggleSaved(video:Video){
+    const next=!saved.has(video.id);
+    setSaved(current=>{const value=new Set(current);if(next)value.add(video.id);else value.delete(video.id);return value});
+    try{await api(`/videos/${video.id}/state`,{method:"PATCH",body:JSON.stringify({favorited:next})})}catch(reason){setError((reason as Error).message);void load()}
+  }
+  if(!items.length&&!error)return null;
+  // 原型 home()（app.js:104）的「继续观看」是**一大两小**：
+  // 左边 `.feature`（顶部「继续上次观看」胶囊 + 右上收藏 + 标题/元信息/继续播放按钮/观看进度条），
+  // 右边 `.continue-side` 两张 `.continue-item`（缩略图 + 时长 + 标题 + 「已观看 …」+ 播放按钮 + 底部细进度）。
+  const [feature,...side]=items;
+  const progress=(video:Video)=>Math.min(100,video.duration_ms?video.progress_ms/video.duration_ms*100:0);
+  const category=(video:Video)=>videoTagNames(video.tags)[0]||video.catalog_code||video.source_name||"本地媒体库";
+  return <section className="desktop-continue">
+    <div className="section-head continue-head">
+      <h2>{SECTIONS.continueWatching.title}<span className="sub">{SECTIONS.continueWatching.sub}</span></h2>
+      <button type="button" className="text-link" onClick={onHistory}>{SECTIONS.continueWatching.link}<ChevronRight/></button>
+    </div>
+    {error?<div className="error">{error}<button className="secondary" onClick={load}>重试</button></div>:<div className="continue-layout">
+      <article className={`feature ${hidden?"masked":""}`}>
+        <Thumb src={feature.thumbnail_url} title={mediaTitle(feature)} loading="eager"/>
+        <span className="feature-top"><Play/>继续上次观看</span>
+        <button type="button" className="icon-button bookmark" aria-label={`${saved.has(feature.id)?"取消收藏":"收藏"}${mediaTitle(feature)}`} aria-pressed={saved.has(feature.id)} onClick={()=>void toggleSaved(feature)}><Bookmark/></button>
+        <div className="feature-content">
+          <h2>{mediaTitle(feature)}</h2>
+          <p>{[category(feature),formatTime(feature.duration_ms)].filter(Boolean).join("  /  ")}</p>
+          <button type="button" className="btn white" onClick={()=>onPlay(feature,feature.progress_ms)}><Play/>继续播放</button>
+          <div className="watch-progress"><div className="track"><span style={{width:`${progress(feature)}%`}}/></div><small>已观看 {formatTime(feature.progress_ms)}<span style={{float:"right"}}>共 {formatTime(feature.duration_ms)}</span></small></div>
+        </div>
+      </article>
+      <div className="continue-side">{side.map(video=><article className={`continue-item ${hidden?"masked":""}`} key={video.id}>
+        <button type="button" className="thumb" onClick={()=>onPlay(video,video.progress_ms)} aria-label={`继续播放 ${mediaTitle(video)}`}><Thumb src={video.thumbnail_url} title={mediaTitle(video)}/><span className="duration">{formatTime(video.duration_ms)}</span></button>
+        <div className="info"><button type="button" className="grow" onClick={()=>onPlay(video,video.progress_ms)}><h3>{mediaTitle(video)}</h3><p>已观看 {formatTime(video.progress_ms)} · {category(video)}</p></button><button type="button" className="icon-button" onClick={()=>onPlay(video,video.progress_ms)} aria-label={`继续播放 ${mediaTitle(video)}`}><Play/></button></div>
+        <span className="mini-progress" style={{width:`${progress(video)}%`}}/>
+      </article>)}</div>
+    </div>}
+  </section>
 }
 
 function HomeCollectionRail({collections,total,onOpen,onViewAll}:{collections:CollectionItem[];total:number;onOpen:(id:string)=>void;onViewAll:()=>void}){
   const {ref:trackRef,edge,move}=useRailState(collections.length,2);
-  return <section className="home-content-rail home-collection-rail" aria-labelledby="home-section-collections"><header><div><h2 id="home-section-collections">合集</h2><p>{total} 个适合连续观看的合集</p></div><div className="home-rail-actions"><span className="home-rail-paging"><button aria-label="向前浏览合集" disabled={edge.start} onClick={()=>move(-1)}><ChevronLeft/></button><button aria-label="向后浏览合集" disabled={edge.end} onClick={()=>move(1)}><ChevronRight/></button></span><button className="text-button" onClick={onViewAll}>查看全部 <ChevronRight/></button></div></header><div ref={trackRef} className="home-rail-track home-collection-track">{collections.map(collection=><button className="home-collection-card" key={collection.id} onClick={()=>onOpen(collection.id)}><span><Thumb src={collection.thumbnail_url} title={collection.name}/><i>{collection.video_count} 部</i></span><strong>{collection.name}</strong><small>{collection.description||(collection.duration_ms?`总时长 ${formatTime(collection.duration_ms)}`:"时长待识别")}</small></button>)}</div></section>;
+  return <section className="home-content-rail home-collection-rail" aria-labelledby="home-section-collections"><header><div className="rail-heading"><h2 id="home-section-collections">{SECTIONS.myCollections.title}</h2><p><span className="sub">{SECTIONS.myCollections.sub}</span> · {total} 个适合连续观看的合集</p></div><div className="home-rail-actions"><span className="home-rail-paging"><button aria-label="向前浏览合集" disabled={edge.start} onClick={()=>move(-1)}><ChevronLeft/></button><button aria-label="向后浏览合集" disabled={edge.end} onClick={()=>move(1)}><ChevronRight/></button></span><button className="text-button" onClick={onViewAll}>查看全部 <ChevronRight/></button></div></header><div ref={trackRef} className="home-rail-track home-collection-track">{collections.map(collection=><button className="home-collection-card" key={collection.id} onClick={()=>onOpen(collection.id)}><span><Thumb src={collection.thumbnail_url} title={collection.name}/><i>{collection.video_count} 部</i></span><strong>{collection.name}</strong><small>{collection.description||(collection.duration_ms?`总时长 ${formatTime(collection.duration_ms)}`:"时长待识别")}</small></button>)}</div></section>;
 }
 
-function ContinueCard({video,onPlay,hidden}:{video:Video;onPlay:(video:Video,position?:number)=>void;hidden:boolean}){
-  const progress=Math.min(100,video.duration_ms?video.progress_ms/video.duration_ms*100:0);
-  const displayTitle=mediaTitle(video);
-  return <article className={`continue-card ${hidden?"masked":""}`} role="button" tabIndex={0} aria-label={`继续播放 ${displayTitle}`} onClick={()=>onPlay(video,video.progress_ms)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onPlay(video,video.progress_ms)}}}><div className="continue-card-thumb"><Thumb src={video.thumbnail_url} title={displayTitle} loading="eager"/><span className="duration">{formatTime(video.duration_ms)}</span><i><b style={{transform:`scaleX(${progress/100})`}}/></i><span className="continue-play"><Play fill="currentColor"/></span></div><h3>{displayTitle}</h3><p>上次看到 {formatTime(video.progress_ms)} · 已观看 {Math.round(progress)}%</p></article>
+
+/**
+ * 视频简介内容：桌面与手机共用同一份呈现，手机额外套一层 details 折叠。
+ * 抽出它是为了避免折叠时复制一份正文导致两处文案漂移。
+ */
+function PlayerIntro({video}:{video:Video}){
+  return <>
+    <div className="metadata-pills"><b>{video.width ? `${video.width >= 3800 ? "4K" : "1080P"}` : "视频"}</b><b>{formatSize(video.size_bytes)}</b>{video.studio && <b>{video.studio}</b>}{video.series && <b>{video.series}</b>}</div>
+    <p>{video.description || "这个视频尚未添加简介。可以编辑演员、番号、片商、合集和标签，AI 画面索引不受文件资料影响。"}</p>
+    {!!actorNames(video.actors).length && <div className="inline-tags"><Users />{actorNames(video.actors).map(name => <span key={name}>{name}</span>)}</div>}
+    {!!videoTagNames(video.tags).length && <div className="inline-tags"><Tags />{videoTagNames(video.tags).map(name => <span key={name}>{name}</span>)}</div>}
+  </>;
 }
 
 function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdit, onDeleted, preferences, onPreferences, onState, onCollectionsChanged }: {
   video: Video; startMs: number; videos: Video[]; onBack: () => void; onPlay: (video: Video) => void; onEdit: () => void;
   onDeleted:()=>void|Promise<void>;collections:CollectionItem[];preferences: Preferences; onPreferences:(value:Partial<Preferences>)=>void; onState:(video:Video,state:Partial<Video>)=>void;onCollectionsChanged:()=>Promise<void>;
 }) {
+  // 与外壳共用同一个断点判定，避免播放器自己再写一遍 matchMedia。
+  const isMobile = useIsMobile();
   const element = useRef<HTMLVideoElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const hls = useRef<HlsInstance | null>(null);
@@ -419,10 +696,9 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   const [liked, setLiked] = useState(video.liked);
   const [saved, setSaved] = useState(video.favorited);
   const [masked, setMasked] = useState(false);
-  const [collectionOpen,setCollectionOpen]=useState(false);
+  const [collectionOpen,setCollectionOpen]=useState(false);const [coverOpen,setCoverOpen]=useState(false);
   const [deleting,setDeleting]=useState(false);const [deleteError,setDeleteError]=useState("");
   const [markers,setMarkers]=useState<VideoMarker[]>([]);const [markersLoading,setMarkersLoading]=useState(true);const [markerError,setMarkerError]=useState("");const [markersOpen,setMarkersOpen]=useState(false);const [directoryOpen,setDirectoryOpen]=useState(false);const [collectionDetail,setCollectionDetail]=useState<CollectionDetail|null>(null);
-  const [transcript,setTranscript]=useState<TranscriptPage|null>(null);const [transcriptOpen,setTranscriptOpen]=useState(false);const [transcriptLoading,setTranscriptLoading]=useState(true);const [transcriptBusy,setTranscriptBusy]=useState(false);const [transcriptError,setTranscriptError]=useState("");const [transcriptLanguageOpen,setTranscriptLanguageOpen]=useState(false);const [transcriptLanguage,setTranscriptLanguage]=useState<"auto"|"zh"|"en"|"ja"|"ko">("auto");
   const [playing,setPlaying]=useState(false);const [currentTime,setCurrentTime]=useState(0);const [duration,setDuration]=useState(Math.max(0,(video.duration_ms||0)/1000));const [controlsVisible,setControlsVisible]=useState(true);const [muted,setMuted]=useState(false);const [volume,setVolume]=useState(1);const [rate,setRate]=useState(1);const [rateMenu,setRateMenu]=useState(false);const [gesture,setGesture]=useState("");
   const [bufferedRanges,setBufferedRanges]=useState<Array<{start:number;end:number}>>([]);const [bufferedPercent,setBufferedPercent]=useState(0);
   const displayTitle=mediaTitle(video);
@@ -433,7 +709,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   const showControls=useCallback((persistent=false)=>{window.clearTimeout(controlsTimer.current);controlsTimer.current=undefined;controlsVisibleRef.current=true;setControlsVisible(true);if(playing&&!persistent&&!markersOpen&&!directoryOpen&&!rateMenu)controlsTimer.current=window.setTimeout(hideControls,4000)},[directoryOpen,hideControls,markersOpen,playing,rateMenu]);
   const showGesture=useCallback((text:string)=>{window.clearTimeout(gestureTimer.current);setGesture(text);gestureTimer.current=window.setTimeout(()=>setGesture(""),900)},[]);
   const seekTo=useCallback((value:number)=>{const target=element.current;if(!target)return;const next=Math.max(0,Math.min(Number.isFinite(target.duration)?target.duration:duration,value));target.currentTime=next;setCurrentTime(next)},[duration]);
-  const togglePlayback=useCallback(()=>{const target=element.current;if(!target)return;if(target.paused){void target.play().catch(reason=>{setPlayerStatus("error");setMessage(`无法开始播放：${(reason as Error).message||"浏览器拒绝了播放请求"}`)})}else target.pause();showControls()},[showControls]);
+  const togglePlayback=useCallback(()=>{const target=element.current;if(!target)return;if(target.paused){if(Number.isFinite(target.duration)&&target.currentTime>=target.duration-.1)target.currentTime=0;void target.play().catch(reason=>{setPlayerStatus("error");setMessage(`无法开始播放：${(reason as Error).message||"浏览器拒绝了播放请求"}`)})}else target.pause();showControls()},[showControls]);
   const toggleFullscreen=useCallback(async()=>{if(!stage.current)return;try{if(document.fullscreenElement)await document.exitFullscreen();else await stage.current.requestFullscreen()}catch(reason){setPlayerStatus("error");setMessage(`无法进入全屏：${(reason as Error).message}`)}},[]);
   const togglePictureInPicture=useCallback(async()=>{const target=element.current;if(!target||!document.pictureInPictureEnabled)return;try{if(document.pictureInPictureElement)await document.exitPictureInPicture();else await target.requestPictureInPicture()}catch(reason){setPlayerStatus("error");setMessage(`无法打开画中画：${(reason as Error).message}`)}},[]);
 
@@ -473,13 +749,11 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   }, [video.id, video.playback_url]);
   useEffect(()=>{if(metadataReady||playerStatus==="error"||playerStatus==="ready")return;const started=Date.now();const update=()=>setLoadSeconds(Math.max(0,Math.floor((Date.now()-started)/1000)));update();const timer=window.setInterval(update,1000);return()=>window.clearInterval(timer)},[metadataReady,playerStatus,video.id]);
   useEffect(()=>{let active=true;setMarkersLoading(true);setMarkerError("");api<VideoMarker[]>(`/videos/${video.id}/markers`).then(value=>{if(active)setMarkers(value)}).catch(reason=>{if(active)setMarkerError((reason as Error).message)}).finally(()=>{if(active)setMarkersLoading(false)});return()=>{active=false}},[video.id]);
-  const loadTranscript=useCallback(async(page=1)=>{setTranscriptLoading(true);setTranscriptError("");try{const value=await api<TranscriptPage>(`/videos/${video.id}/transcript?page=${page}&page_size=30`);setTranscript(value)}catch(reason){setTranscriptError((reason as Error).message)}finally{setTranscriptLoading(false)}},[video.id]);
-  useEffect(()=>{setTranscript(null);setTranscriptOpen(false);void loadTranscript()},[loadTranscript]);
   useEffect(()=>{if(!video.collection_id){setCollectionDetail(null);return}let active=true;api<CollectionDetail>(`/collections/${video.collection_id}`).then(value=>{if(active)setCollectionDetail(normalizeCollectionDetail(value))}).catch(()=>{if(active)setCollectionDetail(null)});return()=>{active=false}},[video.collection_id,video.id]);
 
   useEffect(()=>{showControls(!playing||markersOpen||directoryOpen||rateMenu);return()=>window.clearTimeout(controlsTimer.current)},[directoryOpen,markersOpen,playing,rateMenu,showControls]);
   useEffect(()=>()=>{window.clearTimeout(gestureTimer.current);window.clearTimeout(longPressTimer.current);window.clearTimeout(tapTimer.current)},[]);
-  useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.key==="Escape"&&(markersOpen||directoryOpen)){event.preventDefault();setMarkersOpen(false);setDirectoryOpen(false);showControls();return}if((event.target as HTMLElement)?.matches("input,textarea,select"))return;const actions:Record<string,()=>void>={" ":togglePlayback,k:togglePlayback,K:togglePlayback,ArrowLeft:()=>{seekTo(currentTime-5);showGesture("快退 5 秒")},ArrowRight:()=>{seekTo(currentTime+5);showGesture("快进 5 秒")},m:()=>{if(element.current){element.current.muted=!element.current.muted;setMuted(element.current.muted)}},M:()=>{if(element.current){element.current.muted=!element.current.muted;setMuted(element.current.muted)}},f:()=>void toggleFullscreen(),F:()=>void toggleFullscreen()};const action=actions[event.key];if(action){event.preventDefault();action();showControls()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[currentTime,directoryOpen,markersOpen,seekTo,showControls,showGesture,toggleFullscreen,togglePlayback]);
+  useEffect(()=>{const key=(event:KeyboardEvent)=>{if((event.target as HTMLElement)?.closest("dialog"))return;if(event.key==="Escape"&&(markersOpen||directoryOpen)){event.preventDefault();setMarkersOpen(false);setDirectoryOpen(false);showControls();return}if((event.target as HTMLElement)?.matches("input,textarea,select")||(event.target as HTMLElement)?.closest(".dialog,dialog"))return;const actions:Record<string,()=>void>={" ":togglePlayback,k:togglePlayback,K:togglePlayback,ArrowLeft:()=>{seekTo(currentTime-5);showGesture("快退 5 秒")},ArrowRight:()=>{seekTo(currentTime+5);showGesture("快进 5 秒")},m:()=>{if(element.current){element.current.muted=!element.current.muted;setMuted(element.current.muted)}},M:()=>{if(element.current){element.current.muted=!element.current.muted;setMuted(element.current.muted)}},f:()=>void toggleFullscreen(),F:()=>void toggleFullscreen()};const action=actions[event.key];if(action){event.preventDefault();action();showControls()}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key)},[currentTime,directoryOpen,markersOpen,seekTo,showControls,showGesture,toggleFullscreen,togglePlayback]);
 
   function syncBuffered(target:HTMLVideoElement){
     const total=Number.isFinite(target.duration)&&target.duration>0?target.duration:duration;
@@ -571,7 +845,6 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
       await onDeleted();
     }catch(reason){setDeleteError((reason as Error).message)}finally{setDeleting(false)}
   }
-  async function reindexTranscript(){setTranscriptBusy(true);setTranscriptError("");try{await api(`/videos/${video.id}/transcript/reindex`,{method:"POST",body:JSON.stringify({language:transcriptLanguage})});setTranscriptLanguageOpen(false);toast(`音频重新识别任务已进入队列${transcriptLanguage==="auto"?"，将自动检测语言":`，已固定为${({zh:"中文",en:"英语",ja:"日语",ko:"韩语"} as const)[transcriptLanguage]}`}`);await loadTranscript()}catch(reason){setTranscriptError((reason as Error).message)}finally{setTranscriptBusy(false)}}
   function saveProgress(completed=false){
     const progress=Math.round((element.current?.currentTime||0)*1000);
     if(!progress&&!completed)return;
@@ -580,17 +853,19 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
       .then(()=>onState(video,{progress_ms:progress,completed,last_played_at:new Date().toISOString()})).catch(()=>{});
   }
   const related = videos.filter(item => item.id !== video.id).sort((left,right)=>{
-    const rank=(item:Video)=>(video.collection_id&&item.collection_id===video.collection_id?8:video.series&&item.series===video.series?6:0)+item.tags.filter(tag=>video.tags.includes(tag)).length*3+item.actors.filter(actor=>video.actors.includes(actor)).length*4+(item.source_id===video.source_id?1:0);
+    const rank=(item:Video)=>(video.collection_id&&item.collection_id===video.collection_id?8:video.series&&item.series===video.series?6:0)+videoTagNames(item.tags).filter(tag=>videoTagNames(video.tags).includes(tag)).length*3+actorNames(item.actors).filter(actor=>actorNames(video.actors).includes(actor)).length*4+(item.source_id===video.source_id?1:0);
     return rank(right)-rank(left);
   }).slice(0, 7);
   const collectionIndex=collectionDetail?.videos.findIndex(item=>item.id===video.id)??-1;
   const collectionNext=collectionIndex>=0?collectionDetail?.videos[collectionIndex+1]:undefined;
   function directoryNodes(nodes:CollectionTreeItem[]):ReactNode{return nodes.map(item=>item.kind==="group"?<div className="player-directory-group" key={item.id}><strong><Folder/>{item.name}</strong><div>{directoryNodes(item.children||[])}</div></div>:item.video?<button className={item.video_id===video.id?"active":""} key={item.id} onClick={()=>{onPlay(item.video!);setDirectoryOpen(false)}}><Play/><span><strong>{mediaTitle(item.video)}</strong><small>{item.path.length?item.path.join(" / "):"未分组"} · {formatTime(item.video.duration_ms)}</small></span></button>:null)}
   return <div className="player-page">
+    {/* 原型 player() 在版面最上方有一条 `.back`：「← 返回资料库」。 */}
+    <button type="button" className="player-back-link" onClick={onBack}><ArrowLeft/>返回资料库</button>
     <div className="player-layout"><div className="player-main">
       <div ref={stage} className={`player-stage custom-player ${masked?"masked-player":""} ${controlsVisible||!playing?"controls-visible":"controls-hidden"}`} data-playback-source={fallback?"compatible":"original"} onPointerMove={event=>{if(event.pointerType==="mouse")showControls()}} onMouseLeave={()=>playing&&!markersOpen&&!directoryOpen&&!rateMenu&&hideControls()}>
         <video ref={element} autoPlay playsInline poster={appMediaUrl(video.thumbnail_url)}
-          onLoadedMetadata={event => {setMetadataReady(true);setDuration(event.currentTarget.duration||duration);if(!fallback&&startMs)event.currentTarget.currentTime=startMs/1000;setCurrentTime(event.currentTarget.currentTime);syncBuffered(event.currentTarget)}}
+          onLoadedMetadata={event => {const target=event.currentTarget;setMetadataReady(true);setDuration(target.duration||duration);if(!fallback&&startMs){const requested=startMs/1000;target.currentTime=Number.isFinite(target.duration)&&requested>=target.duration-.1?0:requested}setCurrentTime(target.currentTime);syncBuffered(target)}}
           onDurationChange={event=>{setDuration(event.currentTarget.duration||duration);syncBuffered(event.currentTarget)}} onProgress={event=>syncBuffered(event.currentTarget)}
           onLoadStart={()=>setPlayerStatus(fallback?"fallback":"loading")} onCanPlay={event=>{syncBuffered(event.currentTarget);setPlayerStatus("ready")}} onPlay={()=>setPlaying(true)} onPlaying={()=>{setPlaying(true);setPlayerStatus("ready");setMessage("")}} onWaiting={event=>{syncBuffered(event.currentTarget);if(playerStatus!=="error")setPlayerStatus("buffering")}}
           onTimeUpdate={event=>{setCurrentTime(event.currentTarget.currentTime);if(Date.now()-lastSaved.current>10000)saveProgress(false)}} onPause={()=>{setPlaying(false);saveProgress(false)}} onVolumeChange={event=>{setMuted(event.currentTarget.muted);setVolume(event.currentTarget.volume)}}
@@ -607,39 +882,49 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
         {directoryOpen&&collectionDetail&&<section className="player-directory-drawer" aria-label="合集目录"><header><div><strong><ListPlus/>{collectionDetail.name}</strong><small>{collectionDetail.videos.length} 部 · 当前第 {collectionIndex+1} 部</small></div><button aria-label="关闭合集目录" onClick={()=>{setDirectoryOpen(false);showControls()}}><X/></button></header><div className="player-directory-tree">{directoryNodes(collectionDetail.items)}</div></section>}
         {masked && <button className="unmask-player" onClick={() => setMasked(false)}><Eye />显示画面</button>}
       </div>
-      <div className="player-title"><p className="eyebrow">{video.catalog_code || sourceLabel(video)}</p><h1>{displayTitle}</h1>{displayTitle!==video.display_name&&video.title===video.display_name&&<small className="raw-media-name">{video.display_name}</small>}</div>
+      <div className="player-details"><div className="player-details-header">
+      <div className="player-title"><p className="eyebrow">{video.catalog_code || sourceLabel(video)}</p><h1>{displayTitle}</h1>
+        {/* 标题下方的元信息行，按原型 player() 的 .sub：
+            风格依次为「来源/标签 · 分辨率 · 时长 · 日期」。
+            原型写的是演示值（自然 · 4K · 42:18 · 2026-10-03），这里全部取真实字段；
+            缺字段就不占位，避免出现「· ·」这种空片段。 */}
+        <p className="sub">{[videoTagNames(video.tags)[0],video.width?`${video.width>=3800?"4K":video.width>=1900?"1080P":"标清"}`:"",video.duration_ms?formatTime(video.duration_ms):"",video.release_date||video.modified_at||video.created_at?(video.release_date||new Date(video.modified_at||video.created_at||"").toLocaleDateString("zh-CN")):""].filter(Boolean).join(" · ")}</p>
+        {displayTitle!==video.display_name&&video.title===video.display_name&&<small className="raw-media-name">{video.display_name}</small>}</div>
       <div className="player-actions">
-        <div className="owner"><span className="library-avatar">{video.source_mode === "encrypted" ? <LockKeyhole /> : video.source_name.slice(0, 1)}</span><div><strong>{video.source_name}</strong><span>{sourceLabel(video)} · {video.source_mode === "direct" ? "302 直连" : "认证播放"}</span></div></div>
-        <button className={liked ? "action active" : "action"} onClick={() => toggleState("liked",!liked)}><ThumbsUp /><span>喜欢</span></button>
-        <button className={saved ? "action active" : "action"} onClick={() => toggleState("favorited",!saved)}><Bookmark /><span>收藏</span></button>
-        <button className={video.collection_id?"action active":"action"} title={video.collection_name||"加入合集"} onClick={()=>setCollectionOpen(true)}><Boxes/><span>{video.collection_name||"加入合集"}</span></button>
-        <a className="action" href={appMediaUrl(video.download_url)}><Download /><span>下载</span></a>
-        <button className="action" onClick={() => setMasked(!masked)}>{masked ? <Eye /> : <EyeOff />}<span>遮罩</span></button>
-        <button className="action" onClick={onEdit}><Pencil /><span>编辑资料</span></button>
-        <button className="action danger-action" disabled={deleting} onClick={deleteVideo}>{deleting?<RefreshCw className="spin"/>:<Trash2 />}<span>{deleting?"正在删除…":"删除视频"}</span></button>
+        <button aria-label="喜欢" aria-pressed={liked} className={liked ? "action active" : "action"} onClick={() => toggleState("liked",!liked)}><ThumbsUp /><span>喜欢</span></button>
+        <button aria-label="收藏" aria-pressed={saved} className={saved ? "action active" : "action"} onClick={() => toggleState("favorited",!saved)}><Bookmark /><span>收藏</span></button>
+        <details className="player-more-actions"><summary aria-label="更多视频操作"><MoreHorizontal/></summary><div className="player-more-panel"><div className="owner"><span className="library-avatar">{video.source_mode === "encrypted" ? <LockKeyhole /> : video.source_name.slice(0, 1)}</span><div><strong>{video.source_name}</strong><span>{sourceLabel(video)} · {video.source_mode === "direct" ? "302 直连" : "认证播放"}</span></div></div>
+        <button aria-label={video.collection_name||"加入合集"} className={video.collection_id?"action active":"action"} title={video.collection_name||"加入合集"} onClick={()=>setCollectionOpen(true)}><Boxes/><span>{video.collection_name||"加入合集"}</span></button>
+        <a aria-label="下载视频" className="action" href={appMediaUrl(video.download_url)}><Download /><span>下载</span></a>
+        <button aria-label="遮罩" className="action" onClick={() => setMasked(!masked)}>{masked ? <Eye /> : <EyeOff />}<span>遮罩</span></button>
+        <button aria-label="设置封面" className="action" onClick={()=>{element.current?.pause();setCoverOpen(true)}}><ImageIcon/><span>设置封面</span></button>
+        <button aria-label="编辑资料" className="action" onClick={onEdit}><Pencil /><span>编辑资料</span></button>
+        <button aria-label="删除视频" className="action danger-action" disabled={deleting} onClick={deleteVideo}>{deleting?<RefreshCw className="spin"/>:<Trash2 />}<span>{deleting?"正在删除…":"删除视频"}</span></button>
+        </div></details>
+      </div>
       </div>
       {deleteError&&<div className="error player-delete-error"><AlertCircle/>{deleteError}<button onClick={()=>setDeleteError("")}>关闭</button></div>}
       <section className="description-card">
-        <div className="metadata-pills"><b>{video.width ? `${video.width >= 3800 ? "4K" : "1080P"}` : "视频"}</b><b>{formatSize(video.size_bytes)}</b>{video.studio && <b>{video.studio}</b>}{video.series && <b>{video.series}</b>}</div>
-        <p>{video.description || "这个视频尚未添加简介。可以编辑演员、番号、片商、合集和标签，AI 画面索引不受文件资料影响。"}</p>
-        {!!video.actors.length && <div className="inline-tags"><Users />{video.actors.map(name => <span key={name}>{name}</span>)}</div>}
-        {!!video.tags.length && <div className="inline-tags"><Tags />{video.tags.map(name => <span key={name}>{name}</span>)}</div>}
+        {/* ≤720px：简介折叠为一行摘要；桌面端直接铺开，不使用 details 包裹。 */}
+        {isMobile
+          ? <details className="player-intro-fold">
+              <summary>视频简介{!video.description&&<em>（尚未添加）</em>}</summary>
+              <PlayerIntro video={video}/>
+            </details>
+          : <PlayerIntro video={video}/>}
       </section>
       <section className="ai-panel"><div className="ai-head"><span><Sparkles /></span><div><h2>视频内智能检索</h2><p>搜索画面、字幕、OCR 或已命名人物，直接跳到相关时间点</p></div></div>
         <form className="within-search" onSubmit={event => { event.preventDefault(); const input = event.currentTarget.elements.namedItem("within") as HTMLInputElement; if (input.value.trim()) window.dispatchEvent(new CustomEvent("imagefind-search", { detail: input.value.trim() })); }}><Search /><input name="within" placeholder="例如：红色衣服、字幕中的关键词、演员名字…"/><button>搜索</button></form>
       </section>
-      <section className={`transcript-panel ${transcriptOpen?"open":""}`}>
-        <button className="transcript-toggle" aria-expanded={transcriptOpen} onClick={()=>setTranscriptOpen(value=>!value)}><span><Volume2/><span><strong>音频转写</strong><small>{transcriptLoading?"正在读取识别状态…":transcript?.status==="ready"?`${transcript.total} 个高可信时间片段`:transcript?.status==="filtered"?`${transcript.total} 个可搜索片段，部分内容已过滤`:transcript?.status==="low_quality"?"识别质量偏低，系统将进行一次增强修复":transcript?.status==="empty"?"已识别，未检测到语音":transcript?.status==="running"?`正在识别 ${Math.round((transcript.job?.progress||0)*100)}%`:transcript?.status==="queued"?"等待后台识别":transcript?.status==="failed"?"识别失败":transcript?.status==="unavailable"?"音频模型未安装":"尚未识别"}</small></span></span>{transcriptLoading?<RefreshCw className="spin"/>:transcriptOpen?<ArrowUp/>:<ArrowDown/>}</button>
-        {transcriptOpen&&<div className="transcript-body">{transcriptLoading?<AsyncNotice compact label="正在读取音频转写…"/>:<>{transcript&&<div className={`transcript-quality ${transcript.quality_state}`} role="status"><span><strong>{transcript.detected_language?`识别语言：${({zh:"中文",en:"英语",ja:"日语",ko:"韩语"} as Record<string,string>)[transcript.detected_language]||transcript.detected_language}`:"识别语言：自动"}</strong><small>{transcript.quality_state==="low_quality"?`检测到整片重复或低质量风险，结果仅供诊断且不进入搜索`:transcript.quality_state==="filtered"?`已过滤 ${transcript.rejected_segments} 个不可信片段`:transcript.quality_state==="empty"?"有界语音检测未发现可识别内容":transcript.quality_state==="legacy"?"旧版转写，建议重新识别":"规则检查未发现明显异常"}{typeof transcript.quality_score==="number"?` · 规则检查分 ${Math.round(transcript.quality_score*100)}%`:""}{transcript.repeated_phrases?.length?<>{" · 重复："+transcript.repeated_phrases.slice(0,3).map(item=>item.text+"×"+item.count).join("、")}</>:null}</small></span>{["filtered","low_quality","legacy"].includes(transcript.quality_state)?<AlertCircle/>:<ShieldCheck/>}</div>}{transcript?.items.length?<><div className="transcript-list">{transcript.items.map(item=><button key={item.id} onClick={()=>{seekTo(item.start_ms/1000);void element.current?.play().catch(()=>{})}}><time>{formatTime(item.start_ms)}</time><span>{item.raw_text}</span><Play/></button>)}</div>{transcript.pages>1&&<div className="transcript-pages"><button disabled={transcript.page<=1} onClick={()=>void loadTranscript(transcript.page-1)}><ChevronLeft/>上一页</button><span>{transcript.page} / {transcript.pages}</span><button disabled={transcript.page>=transcript.pages} onClick={()=>void loadTranscript(transcript.page+1)}>下一页<ChevronRight/></button></div>}</>:<div className="transcript-empty"><VolumeX/><p>{transcript?.job?.error||transcript?.job?.message||"当前视频还没有可显示的音频转写。"}</p></div>}</>}{transcriptError&&<div className="error"><AlertCircle/>{transcriptError}</div>}<button className="secondary transcript-reindex" disabled={transcriptBusy||transcript?.status==="running"||transcript?.status==="queued"} onClick={()=>setTranscriptLanguageOpen(true)}>{transcriptBusy?<RefreshCw className="spin"/>:<RefreshCw/>}{transcript?.status==="failed"?"重试识别":"重新识别"}</button></div>}
-      </section>
+      </div>
     </div>
     <aside className={`related player-side-panel ${collectionDetail?"player-collection-directory":""}`}>
       <header className="player-side-head"><div><h2>{collectionDetail?collectionDetail.name:"接下来播放"}</h2><p>{collectionDetail?`合集选集 · ${collectionDetail.videos.length} 部`:"根据当前影片为你推荐"}</p></div><button className={`switch ${preferences.autoplay?"on":""}`} onClick={()=>onPreferences({autoplay:!preferences.autoplay})}>自动播放 <i /></button></header>
       {collectionDetail&&<section className="player-queue"><div className="player-directory-tree">{directoryNodes(collectionDetail.items)}</div></section>}
       <section className="player-recommendations"><div className="player-recommendations-title"><h3>{collectionDetail?"接下来播放":"相关推荐"}</h3><span>{related.length} 部影片</span></div><div className="player-recommendations-list">{related.map(item => {const title=mediaTitle(item);return <article key={item.id} role="button" tabIndex={0} aria-label={`播放 ${title}`} onClick={() => onPlay(item)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();onPlay(item)}}}><div className="related-thumb"><Thumb src={item.thumbnail_url} title={title}/><span className="duration">{formatTime(item.duration_ms)}</span></div><div><h3>{title}</h3><p>{item.catalog_code || item.source_name}</p><p>{sourceLabel(item)}</p></div></article>})}</div></section>
     </aside></div>
+    {coverOpen&&<CoverDialog video={video} timestampMs={Math.round(currentTime*1000)} onClose={()=>setCoverOpen(false)} onSaved={async()=>{const updated=await api<Video>(`/videos/${video.id}`);onState(video,{thumbnail_url:updated.thumbnail_url,cover_version:updated.cover_version});await onCollectionsChanged()}}/>}
     {collectionOpen&&<CollectionPickerDialog video={video} collections={collections} onClose={()=>setCollectionOpen(false)} onAssigned={async collection=>{onState(video,{collection_id:collection?.id,collection_name:collection?.name,series:collection?.name});await onCollectionsChanged()}}/>}
-    {transcriptLanguageOpen&&<div className="modal-backdrop transcript-language-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setTranscriptLanguageOpen(false)}}><form className="dialog transcript-language-dialog" role="dialog" aria-modal="true" aria-labelledby="transcript-language-title" onSubmit={event=>{event.preventDefault();void reindexTranscript()}}><header><div><h2 id="transcript-language-title">重新识别音频</h2><p>自动检测适合混合媒体；语言明确时固定语言可减少乱码和误识别。</p></div><button type="button" className="icon-button" aria-label="关闭" onClick={()=>setTranscriptLanguageOpen(false)}><X/></button></header><div className="transcript-language-options" role="radiogroup" aria-label="音频语言">{(["auto","zh","en","ja","ko"] as const).map(language=><button type="button" role="radio" aria-checked={transcriptLanguage===language} className={transcriptLanguage===language?"active":""} key={language} onClick={()=>setTranscriptLanguage(language)}><span><strong>{({auto:"自动检测",zh:"中文",en:"英语",ja:"日语",ko:"韩语"} as const)[language]}</strong><small>{language==="auto"?"优先读取音轨信息，并对有声片段智能检测":"固定解码语言，适合语言明确的视频"}</small></span>{transcriptLanguage===language?<CheckCircle2/>:<i/>}</button>)}</div><footer><button type="button" className="secondary" onClick={()=>setTranscriptLanguageOpen(false)}>取消</button><button className="primary" disabled={transcriptBusy}>{transcriptBusy?<RefreshCw className="spin"/>:<Volume2/>}开始识别</button></footer></form></div>}
   </div>;
 }
 
@@ -656,7 +941,7 @@ function CollectionPickerDialog({video,collections,onClose,onAssigned}:{video:Vi
   async function remove(){
     if(!video.collection_id)return;setBusy(true);setError("");try{await api(`/collections/${video.collection_id}/videos/${video.id}`,{method:"DELETE"});await onAssigned(null);toast("已移出合集");onClose()}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
   }
-  return <div className="modal-backdrop collection-picker-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="dialog collection-picker" role="dialog" aria-modal="true" aria-label="加入合集"><header><div><p className="eyebrow">加入合集</p><h2>加入合集</h2></div><button className="icon-button" aria-label="关闭" onClick={onClose}><X/></button></header><p className="collection-picker-video">{video.title}</p>{collections.length?<div className="collection-picker-fields"><label>合集<select value={collectionId} disabled={busy} onChange={event=>{setCollectionId(event.target.value);setParentId("")}}>{collections.map(collection=><option value={collection.id} key={collection.id}>{collection.name} · {collection.video_count} 部</option>)}</select></label><label>章节或小节<select value={parentId} disabled={busy||loading} onChange={event=>setParentId(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(detail?.items||[]).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</select></label>{loading&&<AsyncNotice compact label="正在读取合集目录…"/>}<button className="primary collection-picker-assign" disabled={busy||loading||!collectionId} onClick={assign}><Boxes/>加入所选位置</button></div>:<div className="empty compact"><Boxes/><p>还没有合集，可以在下方直接创建。</p></div>}<form className="collection-picker-create" onSubmit={create}><label>新建合集<input maxLength={200} value={name} onChange={event=>setName(event.target.value)} placeholder="输入合集名称"/></label><button className="primary" disabled={busy||!name.trim()}><Plus/>创建并加入</button></form>{video.collection_id&&<button className="danger-text collection-picker-remove" disabled={busy} onClick={remove}><X/>从“{video.collection_name||video.series}”移出</button>}{error&&<div className="error"><AlertCircle/>{error}</div>}</section></div>
+  return <ModalBackdrop className="modal-backdrop collection-picker-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section className="dialog collection-picker" role="dialog" aria-modal="true" aria-label="加入合集"><header><div><p className="eyebrow">加入合集</p><h2>加入合集</h2></div><button className="icon-button" aria-label="关闭" onClick={onClose}><X/></button></header><p className="collection-picker-video">{video.title}</p>{collections.length?<div className="collection-picker-fields"><label>合集<Select value={collectionId} disabled={busy} onChange={event=>{setCollectionId(event.target.value);setParentId("")}}>{collections.map(collection=><option value={collection.id} key={collection.id}>{collection.name} · {collection.video_count} 部</option>)}</Select></label><label>章节或小节<Select value={parentId} disabled={busy||loading} onChange={event=>setParentId(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(detail?.items||[]).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</Select></label>{loading&&<AsyncNotice compact label="正在读取合集目录…"/>}<button className="primary collection-picker-assign" disabled={busy||loading||!collectionId} onClick={assign}><Boxes/>加入所选位置</button></div>:<div className="empty compact"><Boxes/><p>还没有合集，可以在下方直接创建。</p></div>}<form className="collection-picker-create" onSubmit={create}><label>新建合集<input maxLength={200} value={name} onChange={event=>setName(event.target.value)} placeholder="输入合集名称"/></label><button className="primary" disabled={busy||!name.trim()}><Plus/>创建并加入</button></form>{video.collection_id&&<button className="danger-text collection-picker-remove" disabled={busy} onClick={remove}><X/>从“{video.collection_name||video.series}”移出</button>}{error&&<div className="error"><AlertCircle/>{error}</div>}</section></ModalBackdrop>
 }
 
 function DirectoryPicker({sourceId,value,onChange}:{sourceId:string;value:string;onChange:(value:string)=>void}){
@@ -671,7 +956,7 @@ function DirectoryPicker({sourceId,value,onChange}:{sourceId:string;value:string
   </div>;
 }
 
-function UploadDialog({ open, sources, uploads, groups, collections, preferences, onPreferences, onClose, onChanged, onCollectionsChanged }: { open:boolean;sources: Source[]; uploads:UploadTask[];groups:TagGroup[];collections:CollectionItem[];preferences:Preferences;onPreferences:(value:Partial<Preferences>)=>void;onClose:()=>void;onChanged:()=>void|Promise<unknown>;onCollectionsChanged:()=>Promise<void> }) {
+function UploadDialog({ open, sources, groups, collections, preferences, onPreferences, onClose, onEnqueue, onCollectionsChanged }: { open:boolean;sources: Source[];groups:TagGroup[];collections:CollectionItem[];preferences:Preferences;onPreferences:(value:Partial<Preferences>)=>void;onClose:()=>void;onEnqueue:(files:File[],options:EnqueueOptions)=>Promise<number>;onCollectionsChanged:()=>Promise<void> }) {
   const writable = sources.filter(source => source.config.writable || source.config.driver === "alist" || source.config.storage_backend === "openlist_native");
   const [sourceId, setSourceId] = useState(writable[0]?.id || "");
   const [path, setPath] = useState(preferences.upload_paths[writable[0]?.id] || "");
@@ -699,8 +984,7 @@ function UploadDialog({ open, sources, uploads, groups, collections, preferences
       const next={...current};
       for(const file of additions){
         const key=fileKey(file);if(key in next)continue;
-        const prior=uploads.find(task=>task.status==="receiving"&&task.source_id===sourceId&&task.relative_path===path&&task.filename===file.name&&task.size_bytes===file.size);
-        next[key]=prior?.title||"";
+        next[key]="";
       }
       return next;
     });
@@ -709,60 +993,45 @@ function UploadDialog({ open, sources, uploads, groups, collections, preferences
       return [...current,...additions.filter(file=>!known.has(fileKey(file)))];
     });
   }
+  // 「开始上传」只把整批文件交给应用级队列：任务立刻出现在上传中心，关闭弹窗或切换
+  // 页面都不会打断；真正的调度与暂停/继续由队列负责。
   async function start() {
     if (!sourceId || !files.length) return;
     setBusy(true); setError("");
-    let completed=0;let failed=0;
     try {
-      for (const file of files) {
-        const key=fileKey(file);
-        setFileErrors(current=>{const next={...current};delete next[key];return next});
-        try{
-          setStatus(`正在上传 ${file.name}（${completed+failed+1}/${files.length}）`);
-          const prior=uploads.find(task=>task.status==="receiving"&&task.source_id===sourceId&&task.relative_path===path&&task.filename===file.name&&task.size_bytes===file.size);
-          const title=fileTitles[key]?.trim()||null;
-          const session = prior
-            ? await api<UploadTask>(`/uploads/${prior.id}`,{method:"PATCH",body:JSON.stringify({title,collection_id:collectionId||null,collection_parent_id:collectionParentId||null,tag_ids:tagIds})})
-            : await api<UploadTask>("/uploads", {
-              method: "POST", body: JSON.stringify({ source_id: sourceId, relative_path: path, filename: file.name, title,collection_id:collectionId||null,collection_parent_id:collectionParentId||null,tag_ids:tagIds,size_bytes:file.size,conflict })
-            });
-          await onChanged();
-          const received=new Set(session.received_chunks||[]);
-          for (let index = 0; index < session.total_chunks; index++) {
-            if(received.has(index)){setProgress(current=>({...current,[key]:(index+1)/session.total_chunks}));continue;}
-            const blob = file.slice(index * session.chunk_size, Math.min(file.size, (index + 1) * session.chunk_size));
-            const data = await blob.arrayBuffer();
-            const headers: Record<string,string> = { "Content-Type": "application/octet-stream" };
-            const subtle = globalThis.crypto?.subtle;
-            if (subtle) {
-              headers["X-Chunk-SHA256"] = [...new Uint8Array(await subtle.digest("SHA-256", data))].map(value => value.toString(16).padStart(2, "0")).join("");
-            }
-            await api(`/uploads/${session.id}/chunks/${index}`, { method: "PUT", body: data, headers });
-            setProgress(current => ({ ...current, [key]: (index + 1) / session.total_chunks }));
-          }
-          await api(`/uploads/${session.id}/complete`, { method: "POST", body: "{}" });
-          completed+=1;
-        }catch(reason){
-          failed+=1;setFileErrors(current=>({...current,[key]:(reason as Error).message}));
-        }
-      }
+      const added = await onEnqueue(files, {
+        sourceId,
+        relativePath: path,
+        conflict,
+        title: file => fileTitles[fileKey(file)] || "",
+        collectionId,
+        collectionParentId,
+        tagIds,
+      });
       await onPreferences({upload_paths:{...preferences.upload_paths,[sourceId]:path}});
-      setStatus(failed?`${completed} 个文件已排队，${failed} 个失败，可直接重试`:`${completed} 个文件已进入后台传输队列`);await onChanged();
-      if(!failed){const target=writable.find(source=>source.id===sourceId);toast(`已上传到 ImageFind，正在后台${target?.kind==="webdav"?`转存到 ${target.name}`:`写入 ${target?.name||"目标媒体库"}`}，可在上传中心查看`);setTimeout(onClose,700)}
+      const target=writable.find(source=>source.id===sourceId);
+      toast(added
+        ? `已把 ${added} 个文件加入上传队列，可在上传中心查看`
+        : "所选文件已经在上传队列里，未重复添加");
+      setFiles([]);setFileTitles({});setProgress({});setFileErrors({});setStatus("");
+      void target;
+      setTimeout(onClose,500);
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(false); }
   }
   if(!open)return null;
-  return <div className="modal-backdrop"><section className="dialog upload-dialog"><header><div><p className="eyebrow">上传</p><h2>上传到私有媒体库</h2></div><button className="icon-button" aria-label={busy?"关闭弹窗并在后台继续":"关闭"} onClick={onClose}><X /></button></header>
+  return <ModalBackdrop className="modal-backdrop"><section className="dialog upload-dialog"><header><div><h2>把新的影像带进来</h2></div><button className="icon-button" aria-label={busy?"关闭弹窗并在后台继续":"关闭"} onClick={onClose}><X /></button></header><p className="upload-intro">选择视频文件，上传到你的私人媒体库。</p>
     {!writable.length ? <div className="empty compact"><AlertCircle /><h3>没有可写入的媒体库</h3><p>请先添加 AList，或在资料库中为本地目录启用写入。</p></div> : <>
-      <div className="form-row"><label>目标媒体库<select value={sourceId} onChange={e => {setSourceId(e.target.value);setPath(preferences.upload_paths[e.target.value]||"")}}>{writable.map(source => <option value={source.id} key={source.id}>{source.name} · {sourceLabel(source)}</option>)}</select></label><label>同名文件<select value={conflict} onChange={event=>setConflict(event.target.value as typeof conflict)}><option value="rename">自动重命名</option><option value="replace">替换原文件</option><option value="skip">跳过</option></select></label></div>
-      <DirectoryPicker sourceId={sourceId} value={path} onChange={setPath}/>
-      <section className="upload-batch-metadata"><header><div><strong>本批分类与合集</strong><small>可选；选择后会应用到本次上传的全部视频</small></div><button type="button" onClick={quickCollection}><Plus/>新建合集</button></header><div className="upload-collection-fields"><label>加入合集<select value={collectionId} disabled={busy} onChange={event=>{setCollectionId(event.target.value);setCollectionParentId("")}}><option value="">不加入合集</option>{collections.map(collection=><option key={collection.id} value={collection.id}>{collection.name}</option>)}</select></label>{collectionId&&<label>章节或小节<select value={collectionParentId} disabled={busy||!collectionDetail} onChange={event=>setCollectionParentId(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(collectionDetail?.items||[]).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</select></label>}</div>{groups.some(group=>group.tags.length>0)&&<div className="upload-tag-groups">{groups.filter(group=>group.tags.length>0).map(group=><fieldset key={group.id}><legend>{group.name}<small>{group.selection_mode==="single"?"单选":"多选"}</small></legend><div>{group.tags.map(tag=><button type="button" disabled={busy} aria-pressed={tagIds.includes(tag.id)} className={tagIds.includes(tag.id)?"active":""} key={tag.id} onClick={()=>toggleTag(group,tag.id)}>{tagIds.includes(tag.id)&&<CheckCircle2/>}{tag.name}</button>)}</div></fieldset>)}</div>}</section>
-      <label className="drop-zone"><Upload /><strong>选择一个或多个视频</strong><span>可分批追加选择；支持大文件分块续传，单文件最大 100 GB</span><input type="file" multiple accept="video/*,.mkv,.avi,.wmv,.ts,.m2ts" onChange={event=>{addFiles(event.target.files);event.currentTarget.value=""}}/></label>
+      <label className="drop-zone" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();addFiles(event.dataTransfer.files)}}><Upload /><strong>拖拽视频到这里，或选择文件</strong><span>支持大文件分块续传，单文件最大 100 GB</span><span className="secondary upload-file-action"><Folder/>选择文件</span><input type="file" multiple accept="video/*,.mkv,.avi,.wmv,.ts,.m2ts" onChange={event=>{addFiles(event.target.files);event.currentTarget.value=""}}/></label>
       {!!files.length && <div className="selected-files">{files.map(file => {const key=fileKey(file);return <div className={fileErrors[key]?"failed":""} key={key}><Film /><span><strong>{file.name}</strong><label className="upload-title-field"><span>视频标题（可选）</span><input maxLength={500} disabled={busy} value={fileTitles[key]||""} onChange={event=>setFileTitles(current=>({...current,[key]:event.target.value}))} placeholder="留空则使用文件名"/></label><small>{fileErrors[key]||formatSize(file.size)}</small><i><b style={{width:`${(progress[key] || 0) * 100}%`}} /></i></span><button type="button" aria-label={`移除 ${file.name}`} disabled={busy} onClick={()=>{setFiles(current=>current.filter(item=>fileKey(item)!==key));setFileTitles(current=>{const next={...current};delete next[key];return next})}}><X/></button></div>})}</div>}
+      <div className="upload-destination"><label>目标媒体库<Select value={sourceId} onChange={e => {setSourceId(e.target.value);setPath(preferences.upload_paths[e.target.value]||"")}}>{writable.map(source => <option value={source.id} key={source.id}>{source.name} · {sourceLabel(source)}</option>)}</Select></label></div>
+<details className="upload-advanced"><summary><Settings/>高级选项：目录、同名文件与分类</summary><div className="form-row"><label>同名文件<Select value={conflict} onChange={event=>setConflict(event.target.value as typeof conflict)}><option value="rename">自动重命名</option><option value="replace">替换原文件</option><option value="skip">跳过</option></Select></label></div>
+      <DirectoryPicker sourceId={sourceId} value={path} onChange={setPath}/>
+      <section className="upload-batch-metadata"><header><div><strong>本批分类与合集</strong><small>可选；选择后会应用到本次上传的全部视频</small></div><button type="button" onClick={quickCollection}><Plus/>新建合集</button></header><div className="upload-collection-fields"><label>加入合集<Select value={collectionId} disabled={busy} onChange={event=>{setCollectionId(event.target.value);setCollectionParentId("")}}><option value="">不加入合集</option>{collections.map(collection=><option key={collection.id} value={collection.id}>{collection.name}</option>)}</Select></label>{collectionId&&<label>章节或小节<Select value={collectionParentId} disabled={busy||!collectionDetail} onChange={event=>setCollectionParentId(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(collectionDetail?.items||[]).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</Select></label>}</div>{groups.some(group=>group.tags.length>0)&&<div className="upload-tag-groups">{groups.filter(group=>group.tags.length>0).map(group=><fieldset key={group.id}><legend>{group.name}<small>{group.selection_mode==="single"?"单选":"多选"}</small></legend><div>{group.tags.map(tag=><button type="button" disabled={busy} aria-pressed={tagIds.includes(tag.id)} className={tagIds.includes(tag.id)?"active":""} key={tag.id} onClick={()=>toggleTag(group,tag.id)}>{tagIds.includes(tag.id)&&<CheckCircle2/>}{tag.name}</button>)}</div></fieldset>)}</div>}</section>
+</details>
       {status && <p className="status-line"><Activity />{status}</p>}{error && <div className="error"><AlertCircle />{error}</div>}
       <footer><button className="secondary" onClick={onClose}>{busy?"后台继续":"取消"}</button><button className="primary" disabled={busy || !files.length} onClick={start}>{busy ? <RefreshCw className="spin" /> : <Upload />}{busy?"正在后台上传":"开始上传"}</button></footer>
     </>}
-  </section></div>;
+  </section></ModalBackdrop>;
 }
 
 function MetadataDialog({ video, groups, seriesOptions, onClose, onSaved }: { video: Video; groups:TagGroup[];seriesOptions:string[]; onClose: () => void; onSaved: () => void }) {
@@ -781,7 +1050,7 @@ function MetadataDialog({ video, groups, seriesOptions, onClose, onSaved }: { vi
   function selectTag(group:TagGroup,tagId:string,checked:boolean){setTagIds(current=>group.selection_mode==="single"?[...current.filter(id=>!group.tags.some(tag=>tag.id===id)),...(checked?[tagId]:[])]:checked?[...new Set([...current,tagId])]:current.filter(id=>id!==tagId))}
   async function decide(suggestion:Suggestion,action:"accept"|"reject",replace=false){try{await api("/tag-suggestions/decide",{method:"POST",body:JSON.stringify({suggestion_ids:[suggestion.id],action,replace_single:replace})});if(action==="accept")selectTag(groups.find(group=>group.id===suggestion.group_id)!,suggestion.tag_id,true);loadSuggestions();}catch(reason){if((reason as Error).message.includes("确认替换")&&await appConfirm("替换单选标签","该单选组已有标签，继续后会替换现有标签。"))return decide(suggestion,action,true);setError((reason as Error).message)}}
   async function analyze(){setAnalyzing(true);setError("");try{await api("/tag-suggestions/analyze",{method:"POST",body:JSON.stringify({video_ids:[video.id],force:true})});setError("分析任务已创建，完成后重新打开或刷新候选。")}catch(reason){setError((reason as Error).message)}finally{setAnalyzing(false)}}
-  return <div className="modal-backdrop"><form className="dialog metadata-dialog" onSubmit={save}><header><div><p className="eyebrow">影片资料</p><h2>编辑影片资料</h2></div><button type="button" className="icon-button" onClick={onClose}><X /></button></header>
+  return <ModalBackdrop className="modal-backdrop"><form className="dialog metadata-dialog" onSubmit={save}><header><div><p className="eyebrow">影片资料</p><h2>编辑影片资料</h2></div><button type="button" className="icon-button" onClick={onClose}><X /></button></header>
     <label>显示标题<input value={form.title} onChange={e => setForm({...form,title:e.target.value})}/></label>
     <div className="form-row"><label>番号<input value={form.catalog_code} onChange={e => setForm({...form,catalog_code:e.target.value})} placeholder="例如 ABC-123"/></label><label>发行日期<input type="date" value={form.release_date} onChange={e => setForm({...form,release_date:e.target.value})}/></label></div>
     <div className="form-row"><label>片商<input value={form.studio} onChange={e => setForm({...form,studio:e.target.value})}/></label><label>合集<input list="series-suggestions" value={form.series} onChange={e => setForm({...form,series:e.target.value})}/><datalist id="series-suggestions">{seriesOptions.map(name=><option key={name} value={name}/>)}</datalist></label></div>
@@ -791,10 +1060,10 @@ function MetadataDialog({ video, groups, seriesOptions, onClose, onSaved }: { vi
     <label>简介<textarea value={form.description} onChange={e => setForm({...form,description:e.target.value})}/></label>
     <p className="muted tiny">编辑资料不会重命名或移动源文件。</p>{error && <div className="error"><AlertCircle />{error}</div>}
     <footer><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={busy}>{busy ? <RefreshCw className="spin"/> : <Pencil/>}保存</button></footer>
-  </form></div>;
+  </form></ModalBackdrop>;
 }
 
-function TagsPage({groups,videos,reload,onVideosChanged}:{groups:TagGroup[];videos:Video[];reload:()=>void;onVideosChanged:()=>void}){
+function TagsPage({groups,videos,reload,onVideosChanged,onBrowse}:{groups:TagGroup[];videos:Video[];reload:()=>void;onVideosChanged:()=>void;onBrowse:(tagId:string)=>void}){
   const [editing,setEditing]=useState<{tag?:Tag;groupId:string}|null>(null);const [suggestions,setSuggestions]=useState<Suggestion[]>([]);const [selected,setSelected]=useState<string[]>([]);const [bulkTag,setBulkTag]=useState("");const [error,setError]=useState("");
   const loadSuggestions=useCallback(()=>api<Suggestion[]>("/tag-suggestions?status=pending&limit=200").then(setSuggestions).catch(reason=>setError((reason as Error).message)),[]);
   useEffect(()=>{loadSuggestions()},[loadSuggestions]);
@@ -802,23 +1071,52 @@ function TagsPage({groups,videos,reload,onVideosChanged}:{groups:TagGroup[];vide
   async function editGroup(group:TagGroup){const name=await appPrompt("修改分类组",group.name);if(!name?.trim())return;await api(`/tag-groups/${group.id}`,{method:"PATCH",body:JSON.stringify({name:name.trim()})});reload()}
   async function toggleMode(group:TagGroup){try{await api(`/tag-groups/${group.id}`,{method:"PATCH",body:JSON.stringify({selection_mode:group.selection_mode==="single"?"multi":"single"})});reload()}catch(reason){setError((reason as Error).message)}}
   async function removeGroup(group:TagGroup){if(!await appConfirm(`删除分类组“${group.name}”`,"只允许删除不含标签的分类组。",true))return;try{await api(`/tag-groups/${group.id}`,{method:"DELETE"});reload()}catch(reason){setError((reason as Error).message)}}
-  async function removeTag(tag:Tag){if(!await appConfirm(`删除标签“${tag.name}”`,"影片与该标签的关联也会移除。",true))return;await api(`/tags/${tag.id}`,{method:"DELETE"});reload();onVideosChanged()}
-  async function mergeTag(tag:Tag,group:TagGroup){const targetName=await appPrompt("合并标签","",`请输入“${group.name}”中的目标标签名称`);if(!targetName)return;const target=group.tags.find(item=>item.name===targetName&&item.id!==tag.id);if(!target)return setError("未找到同组目标标签");await api(`/tags/${target.id}/merge`,{method:"POST",body:JSON.stringify({source_ids:[tag.id]})});reload();onVideosChanged()}
+  async function removeTag(tag:Tag){if(!await appConfirm(`删除标签“${tag.name}”`,"影片与该标签的关联也会移除。",true))return;await api(`/tags/${tag.id}`,{method:"DELETE"});setEditing(null);reload();onVideosChanged()}
+  async function mergeTag(tag:Tag,group:TagGroup){const targetName=await appPrompt("合并标签","",`请输入“${group.name}”中的目标标签名称`);if(!targetName)return;const target=group.tags.find(item=>item.name===targetName&&item.id!==tag.id);if(!target)return setError("未找到同组目标标签");await api(`/tags/${target.id}/merge`,{method:"POST",body:JSON.stringify({source_ids:[tag.id]})});setEditing(null);reload();onVideosChanged()}
   async function decide(ids:string[],action:"accept"|"reject",replace_single=false){try{await api("/tag-suggestions/decide",{method:"POST",body:JSON.stringify({suggestion_ids:ids,action,replace_single})});loadSuggestions();onVideosChanged()}catch(reason){if((reason as Error).message.includes("确认替换")&&await appConfirm("替换单选标签","部分单选组已有标签，继续后将替换。"))return decide(ids,action,true);setError((reason as Error).message)}}
   async function bulk(action:"add"|"remove"|"replace"){if(!selected.length||!bulkTag)return;await api("/videos/tags/bulk",{method:"POST",body:JSON.stringify({video_ids:selected,tag_ids:[bulkTag],action})});onVideosChanged();setSelected([])}
   async function analyzeAll(){if(!videos.length)return;await api("/tag-suggestions/analyze",{method:"POST",body:JSON.stringify({video_ids:videos.map(video=>video.id),force:false})});setError("已创建全库标签分析任务，可在通知中心查看进度")}
-  return <div className="page tags-page"><header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><p className="eyebrow">分类与标签</p><h1>分类与标签</h1><p>按单选或多选分组管理标签；AI 只提供建议，确认后才写入影片资料。</p></div><div className="page-heading-actions"><button className="secondary" onClick={analyzeAll}><Sparkles/>分析全库</button><button className="primary" onClick={addGroup}><Plus/>新建分类组</button></div></header>{error&&<div className="error banner"><AlertCircle/>{error}</div>}
-    <div className="tag-groups">{groups.map(group=><section className="tag-group-card" key={group.id}><header><div><h2>{group.name}</h2><p>{group.selection_mode==="single"?"单选组":"多选组"} · {group.tag_count} 个标签 · {group.video_count} 部影片</p></div><div><button onClick={()=>toggleMode(group)}>{group.selection_mode==="single"?"改为多选":"改为单选"}</button><button aria-label={`编辑分类组 ${group.name}`} onClick={()=>editGroup(group)}><Pencil/></button><button aria-label={`删除分类组 ${group.name}`} className="danger-text" onClick={()=>removeGroup(group)}><Trash2/></button></div></header><div className="tag-list">{group.tags.map(tag=><article key={tag.id}><span className={tag.ai_enabled?"ai-dot on":"ai-dot"}><Sparkles/></span><div><strong>{tag.name}</strong><small>{tag.video_count} 部影片 · {tag.ai_enabled?(tag.ai_method==="visual"?`画面识别 ≥ ${tag.ai_threshold.toFixed(2)}`:`文本规则 ${tag.match_terms.join(" / ")||tag.name}`):"仅手动"}</small></div><button aria-label={`配置标签 ${tag.name}`} onClick={()=>setEditing({tag,groupId:group.id})}><Pencil/></button><button aria-label={`合并标签 ${tag.name}`} onClick={()=>mergeTag(tag,group)}><Share2/></button><button aria-label={`删除标签 ${tag.name}`} className="danger-text" onClick={()=>removeTag(tag)}><Trash2/></button></article>)}<button className="add-tag" onClick={()=>setEditing({groupId:group.id})}><Plus/>添加标签</button></div></section>)}</div>
-    <section className="panel batch-panel"><h2><Tags/>批量赋值</h2><div className="batch-controls"><select value={bulkTag} onChange={event=>setBulkTag(event.target.value)}><option value="">选择标签</option>{groups.map(group=><optgroup label={group.name} key={group.id}>{group.tags.map(tag=><option value={tag.id} key={tag.id}>{tag.name}</option>)}</optgroup>)}</select><button onClick={()=>bulk("add")}>添加</button><button onClick={()=>bulk("remove")}>移除</button><button className="danger-text" onClick={()=>bulk("replace")}>替换全部标签</button></div><div className="batch-videos">{videos.map(video=><label key={video.id}><input type="checkbox" checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><Thumb src={video.thumbnail_url} title={video.title}/><span>{video.title}</span></label>)}</div></section>
-    <section className="panel suggestion-review"><h2><Sparkles/>待确认 AI 建议 <small>{suggestions.length}</small></h2>{suggestions.length?<><div className="suggestion-actions"><button onClick={()=>decide(suggestions.map(item=>item.id),"reject")}>全部拒绝</button><button className="primary" onClick={()=>decide(suggestions.map(item=>item.id),"accept")}>全部接受</button></div>{suggestions.map(item=><article key={item.id}>{item.evidence[0]?.thumbnail_url?<img src={appMediaUrl(item.evidence[0].thumbnail_url)} alt="AI 建议证据画面"/>:<span><Sparkles/></span>}<div><strong>{item.video_title}</strong><b>{item.group_name} / {item.tag_name}</b><small>匹配分 {item.confidence.toFixed(3)}{item.evidence[0]?.text?` · ${item.evidence[0].text}`:""}</small></div><button onClick={()=>decide([item.id],"reject")}>拒绝</button><button className="primary" onClick={()=>decide([item.id],"accept")}>接受</button></article>)}</>:<div className="empty compact"><Sparkles/><h3>暂无待确认建议</h3><p>索引新视频后会自动分析已启用 AI 的标签。</p></div>}</section>
-    {editing&&<TagEditor value={editing.tag} groupId={editing.groupId} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);reload()}}/>}
+  const browsable=groups.filter(group=>group.tags.length>0);
+  return <div className="page tags-page"><PageHead title={PAGE_HEAD.tags.title} subtitle={PAGE_HEAD.tags.subtitle} back actions={<button className="primary" disabled={!groups.length} onClick={()=>setEditing({groupId:groups[0]?.id||""})}><Plus/>{PAGE_ACTIONS.newTag}</button>}/>{error&&<div className="error banner"><AlertCircle/>{error}</div>}
+    {/* 分类浏览：原型（app.js L112）的第一个区块是三张**带封面的图块**，标题与视频数压
+        在封面左下、箭头压右下。正式版用真实标签组当分类、封面取该组任意视频的缩略图，
+        点击进入资料库并按该分类过滤 —— 原型的固定演示分类（自然/旅行/城市）不迁移。 */}
+    {browsable.length>0&&<>
+      <div className="section-head"><h2>{SECTIONS.categoryBrowse.title}</h2></div>
+      <div className="collection-grid">{browsable.map(group=>{
+        const tagIds=new Set(group.tags.map(tag=>tag.id));
+        const cover=videos.find(video=>video.tag_items.some(tag=>tagIds.has(tag.id)));
+        return <button type="button" className="collection" key={group.id} onClick={()=>onBrowse(group.tags[0]?.id||"")}><Thumb src={cover?.thumbnail_url} title={group.name}/><div><h3>{group.name}</h3><p>{group.video_count||0} 部视频</p><ChevronRight/></div></button>;
+      })}</div>
+    </>}
+    <div className="section-head"><h2>{SECTIONS.myTags.title}</h2></div>
+    {/* 按原型（app.js L112）：我的标签是**一整排扁平药丸**（带计数），点击进入该标签的设置。
+        原型没有「每组一张带工具栏的大卡」这种结构。 */}
+    <div className="tag-pills">
+      {groups.flatMap(group=>group.tags.map(tag=><button type="button" className={`tag-pill ${tag.ai_enabled?"ai":""}`} key={tag.id} onClick={()=>setEditing({tag,groupId:group.id})} title={tag.ai_enabled?(tag.ai_method==="visual"?`画面识别 ≥ ${tag.ai_threshold.toFixed(2)}`:`文本规则 ${tag.match_terms.join(" / ")||tag.name}`):"仅手动"}><Tags/>{tag.name}<b>{tag.video_count}</b></button>))}
+      <button type="button" className="tag-pill add" onClick={()=>setEditing({groupId:groups[0]?.id||""})} disabled={!groups.length}><Plus/>添加标签</button>
+    </div>
+    <div className="section-head"><h2>{SECTIONS.pendingSuggestions.title}</h2><button type="button" className="text-link" onClick={()=>void analyzeAll()}><Sparkles/>分析全库</button></div>
+    <section className="panel suggestion-review">{suggestions.length?<><div className="suggestion-actions"><span className="subtle-label">{suggestions.length} 条待确认</span><button onClick={()=>decide(suggestions.map(item=>item.id),"reject")}>全部拒绝</button><button className="primary" onClick={()=>decide(suggestions.map(item=>item.id),"accept")}>全部接受</button></div>{suggestions.map(item=><article key={item.id}>{item.evidence[0]?.thumbnail_url?<img src={appMediaUrl(item.evidence[0].thumbnail_url)} alt="AI 建议证据画面"/>:<span><Sparkles/></span>}<div><strong>{item.video_title}</strong><b>{item.group_name} / {item.tag_name}</b><small>匹配分 {item.confidence.toFixed(3)}{item.evidence[0]?.text?` · ${item.evidence[0].text}`:""}</small></div><button onClick={()=>decide([item.id],"reject")}>拒绝</button><button className="primary" onClick={()=>decide([item.id],"accept")}>接受</button></article>)}</>:<div className="empty compact"><Sparkles/><h3>暂无待确认建议</h3><p>索引新视频后会自动分析已启用 AI 的标签。</p></div>}</section>
+    {/* 分组管理与批量赋值是正式版独有的能力，原型没有对应结构；收进默认折叠的「更多管理」里，
+        让页面自上而下的可见结构与原型一致，功能一个都不少。 */}
+    <details className="page-advanced">
+      <summary><Settings/>更多管理 · 分类组与批量赋值</summary>
+      <div className="tag-group-manage">
+        <header><strong>分类组</strong><button type="button" onClick={addGroup}><Plus/>新建分类组</button></header>
+        {groups.map(group=><span key={group.id}><strong>{group.name}</strong><small>{group.selection_mode==="single"?"单选组":"多选组"} · {group.tag_count} 个标签 · {group.video_count} 部影片</small><button onClick={()=>toggleMode(group)}>{group.selection_mode==="single"?"改为多选":"改为单选"}</button><button aria-label={`编辑分类组 ${group.name}`} onClick={()=>editGroup(group)}><Pencil/></button><button aria-label={`删除分类组 ${group.name}`} className="danger-text" onClick={()=>removeGroup(group)}><Trash2/></button></span>)}
+      </div>
+      <section className="panel batch-panel"><h2><Tags/>批量赋值</h2><div className="batch-controls"><Select value={bulkTag} onChange={event=>setBulkTag(event.target.value)}><option value="">选择标签</option>{groups.map(group=><optgroup label={group.name} key={group.id}>{group.tags.map(tag=><option value={tag.id} key={tag.id}>{tag.name}</option>)}</optgroup>)}</Select><button onClick={()=>bulk("add")}>添加</button><button onClick={()=>bulk("remove")}>移除</button><button className="danger-text" onClick={()=>bulk("replace")}>替换全部标签</button></div><div className="batch-videos">{videos.map(video=><label key={video.id}><input type="checkbox" aria-label={`选择 ${video.title}`} checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><Thumb src={video.thumbnail_url} title={video.title}/><span>{video.title}</span></label>)}</div></section>
+    </details>
+    {editing&&<TagEditor value={editing.tag} groupId={editing.groupId} group={groups.find(g=>g.id===editing.groupId)} onMerge={mergeTag} onDelete={removeTag} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);reload()}}/>}
   </div>;
 }
 
-function TagEditor({value,groupId,onClose,onSaved}:{value?:Tag;groupId:string;onClose:()=>void;onSaved:()=>void}){
+function TagEditor({value,groupId,group,onMerge,onDelete,onClose,onSaved}:{value?:Tag;groupId:string;group?:TagGroup;onMerge:(tag:Tag,group:TagGroup)=>void;onDelete:(tag:Tag)=>void;onClose:()=>void;onSaved:()=>void}){
   const [form,setForm]=useState({name:value?.name||"",ai_enabled:value?.ai_enabled||false,ai_method:value?.ai_method||"visual",ai_description:value?.ai_description||"",ai_threshold:value?.ai_threshold??.28,match_terms:value?.match_terms.join("，")||""});const [error,setError]=useState("");const [busy,setBusy]=useState(false);
   async function save(event:FormEvent){event.preventDefault();setBusy(true);setError("");try{const body={group_id:groupId,name:form.name,ai_enabled:form.ai_enabled,ai_method:form.ai_method,ai_description:form.ai_description,ai_threshold:Number(form.ai_threshold),match_terms:form.match_terms.split(/[,，]/).map(item=>item.trim()).filter(Boolean)};await api(value?`/tags/${value.id}`:"/tags",{method:value?"PATCH":"POST",body:JSON.stringify(body)});onSaved()}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}}
-  return <div className="modal-backdrop"><form className="dialog" onSubmit={save}><header><div><p className="eyebrow">标签设置</p><h2>{value?"配置标签":"添加标签"}</h2></div><button type="button" className="icon-button" onClick={onClose}><X/></button></header><label>标签名称<input required value={form.name} onChange={event=>setForm({...form,name:event.target.value})}/></label><label className="check"><input type="checkbox" checked={form.ai_enabled} onChange={event=>setForm({...form,ai_enabled:event.target.checked})}/>启用 AI 建议</label>{form.ai_enabled&&<><div className="form-row"><label>识别方式<select value={form.ai_method} onChange={event=>setForm({...form,ai_method:event.target.value as "visual"|"text"})}><option value="visual">画面语义</option><option value="text">文本规则</option></select></label><label>匹配阈值<input type="number" min="-1" max="1" step="0.01" value={form.ai_threshold} onChange={event=>setForm({...form,ai_threshold:Number(event.target.value)})}/></label></div>{form.ai_method==="visual"?<label>AI 画面描述<textarea value={form.ai_description} onChange={event=>setForm({...form,ai_description:event.target.value})} placeholder="描述这个标签在画面中的视觉特征"/></label>:<label>匹配关键词（逗号分隔）<textarea value={form.match_terms} onChange={event=>setForm({...form,match_terms:event.target.value})} placeholder="番号、片商、字幕或 OCR 关键词"/></label>}</>}{error&&<div className="error"><AlertCircle/>{error}</div>}<footer><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={busy}>{busy?<RefreshCw className="spin"/>:<Pencil/>}保存</button></footer></form></div>;
+  return <ModalBackdrop className="modal-backdrop"><form className="dialog" onSubmit={save}><header><h2>{value?"配置标签":PAGE_ACTIONS.newTag}</h2><button type="button" className="icon-button" aria-label="关闭" onClick={onClose}><X/></button></header><label>标签名称<input required value={form.name} onChange={event=>setForm({...form,name:event.target.value})}/></label><label className="check"><input type="checkbox" aria-label="启用 AI 建议" checked={form.ai_enabled} onChange={event=>setForm({...form,ai_enabled:event.target.checked})}/>启用 AI 建议</label>{form.ai_enabled&&<><div className="form-row"><label>识别方式<Select value={form.ai_method} onChange={event=>setForm({...form,ai_method:event.target.value as "visual"|"text"})}><option value="visual">画面语义</option><option value="text">文本规则</option></Select></label><label>匹配阈值<input type="number" min="-1" max="1" step="0.01" value={form.ai_threshold} onChange={event=>setForm({...form,ai_threshold:Number(event.target.value)})}/></label></div>{form.ai_method==="visual"?<label>AI 画面描述<textarea value={form.ai_description} onChange={event=>setForm({...form,ai_description:event.target.value})} placeholder="描述这个标签在画面中的视觉特征"/></label>:<label>匹配关键词（逗号分隔）<textarea value={form.match_terms} onChange={event=>setForm({...form,match_terms:event.target.value})} placeholder="番号、片商、字幕或 OCR 关键词"/></label>}</>}{error&&<div className="error"><AlertCircle/>{error}</div>}{/* 删除标签与合并标签原本挂在每个标签行的按钮上；改成一排药丸后没有行内按钮了，
+        能力移到这个对话框里，避免为了形态丢掉功能。 */}{value&&group&&<div className="management-row"><button type="button" className="secondary" onClick={()=>onMerge(value,group)}><Share2/>合并到其他标签</button><button type="button" className="danger-text" onClick={()=>onDelete(value)}><Trash2/>删除标签</button></div>}<footer><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary" disabled={busy}>{busy?<RefreshCw className="spin"/>:value?<Pencil/>:<Plus/>}{value?"保存":"添加"}</button></footer></form></ModalBackdrop>;
 }
 
 function TrashDialog({sources,initialSourceId,onClose}:{sources:Source[];initialSourceId?:string;onClose:()=>void}){
@@ -843,17 +1141,7 @@ function TrashDialog({sources,initialSourceId,onClose}:{sources:Source[];initial
     const previous=document.activeElement as HTMLElement|null;const bodyOverflow=document.body.style.overflow;
     const content=document.querySelector<HTMLElement>(".content");const contentOverflow=content?.style.overflow||"";
     document.body.style.overflow="hidden";if(content)content.style.overflow="hidden";
-    window.setTimeout(()=>dialog.current?.querySelector<HTMLElement>("button,select")?.focus(),0);
-    const keydown=(event:KeyboardEvent)=>{
-      if(document.querySelector(".app-dialog-backdrop"))return;
-      if(event.key==="Escape"){event.preventDefault();onClose();return}
-      if(event.key!=="Tab")return;
-      const focusable=[...(dialog.current?.querySelectorAll<HTMLElement>("button,select,[href]")||[])].filter(item=>!item.hasAttribute("disabled"));
-      if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];
-      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}
-    };
-    window.addEventListener("keydown",keydown);
-    return()=>{window.removeEventListener("keydown",keydown);document.body.style.overflow=bodyOverflow;if(content)content.style.overflow=contentOverflow;previous?.focus()};
+    return()=>{document.body.style.overflow=bodyOverflow;if(content)content.style.overflow=contentOverflow;previous?.focus()};
   },[onClose]);
   async function restore(item:TrashItem){
     setPending(item.id);setError("");
@@ -866,10 +1154,12 @@ function TrashDialog({sources,initialSourceId,onClose}:{sources:Source[];initial
     try{await api(`/trash/${item.id}`,{method:"DELETE"});toast("已永久删除");await load()}
     catch(reason){setError((reason as Error).message)}finally{setPending("")}
   }
-  return createPortal(<div className="modal-backdrop trash-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section ref={dialog} className="dialog trash-dialog" role="dialog" aria-modal="true" aria-labelledby="trash-title" aria-busy={phase==="loading"||refreshing}><header><div><p className="eyebrow">回收站</p><h2 id="trash-title">回收站</h2></div><button className="icon-button" aria-label="关闭回收站" onClick={onClose}><X/></button></header><div className="trash-toolbar"><label>媒体库<select value={sourceId} onChange={event=>setSourceId(event.target.value)}><option value="">全部媒体库</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label><button className="secondary" disabled={refreshing||phase==="loading"} onClick={()=>void load()}><RefreshCw className={refreshing?"spin":""}/>{refreshing?"正在刷新":"刷新"}</button></div>{error&&<div className="error trash-error"><AlertCircle/><span>{error}</span><button onClick={()=>void load()}>重试</button></div>}{phase==="loading"?<div className="loading trash-loading" role="status"><RefreshCw className="spin"/><p>正在读取回收站…</p></div>:phase==="error"?<div className="empty compact"><Trash2/><h3>暂时无法读取回收站</h3><p>请检查媒体库连接后重试。</p><button className="secondary" onClick={()=>void load()}><RefreshCw/>重新加载</button></div>:items.length?<div className="trash-list">{items.map(item=>{const source=sources.find(value=>value.id===item.source_id);const working=pending===item.id;return <article key={item.id}><span className="trash-item-icon"><Trash2/></span><div className="trash-item-main"><strong>{item.display_name}</strong><p>{item.original_key}</p><div><span>{source?.name||"未知媒体库"}</span><span>{item.size_bytes?formatSize(item.size_bytes):"大小未知"}</span><span>删除于 {new Date(item.deleted_at).toLocaleString()}</span><span>清理于 {new Date(item.expires_at).toLocaleString()}</span></div></div><div className="trash-actions"><button className="secondary" disabled={Boolean(pending)} onClick={()=>void restore(item)}>{working?<RefreshCw className="spin"/>:<RefreshCw/>}恢复</button><button className="danger-text" disabled={Boolean(pending)} onClick={()=>void purge(item)}><Trash2/>永久删除</button></div></article>})}</div>:<div className="empty trash-empty"><Trash2/><h3>回收站是空的</h3><p>{sourceId?"这个媒体库没有待清理的项目。":"删除的视频和文件会在保留期内显示在这里。"}</p></div>}</section></div>,document.body);
+  return createPortal(<ModalBackdrop className="modal-backdrop trash-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)onClose()}}><section ref={dialog} className="dialog trash-dialog" role="dialog" aria-modal="true" aria-labelledby="trash-title" aria-busy={phase==="loading"||refreshing}><header><div><p className="eyebrow">回收站</p><h2 id="trash-title">回收站</h2></div><button className="icon-button" aria-label="关闭回收站" onClick={onClose}><X/></button></header><div className="trash-toolbar"><label>媒体库<Select value={sourceId} onChange={event=>setSourceId(event.target.value)}><option value="">全部媒体库</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select></label><button className="secondary" disabled={refreshing||phase==="loading"} onClick={()=>void load()}><RefreshCw className={refreshing?"spin":""}/>{refreshing?"正在刷新":"刷新"}</button></div>{error&&<div className="error trash-error"><AlertCircle/><span>{error}</span><button onClick={()=>void load()}>重试</button></div>}{phase==="loading"?<div className="loading trash-loading" role="status"><RefreshCw className="spin"/><p>正在读取回收站…</p></div>:phase==="error"?<div className="empty compact"><Trash2/><h3>暂时无法读取回收站</h3><p>请检查媒体库连接后重试。</p><button className="secondary" onClick={()=>void load()}><RefreshCw/>重新加载</button></div>:items.length?<div className="trash-list">{items.map(item=>{const source=sources.find(value=>value.id===item.source_id);const working=pending===item.id;return <article key={item.id}><span className="trash-item-icon"><Trash2/></span><div className="trash-item-main"><strong>{item.display_name}</strong><p>{item.original_key}</p><div><span>{source?.name||"未知媒体库"}</span><span>{item.size_bytes?formatSize(item.size_bytes):"大小未知"}</span><span>删除于 {new Date(item.deleted_at).toLocaleString()}</span><span>清理于 {new Date(item.expires_at).toLocaleString()}</span></div></div><div className="trash-actions"><button className="secondary" disabled={Boolean(pending)} onClick={()=>void restore(item)}>{working?<RefreshCw className="spin"/>:<RefreshCw/>}恢复</button><button className="danger-text" disabled={Boolean(pending)} onClick={()=>void purge(item)}><Trash2/>永久删除</button></div></article>})}</div>:<div className="empty trash-empty"><Trash2/><h3>回收站是空的</h3><p>{sourceId?"这个媒体库没有待清理的项目。":"删除的视频和文件会在保留期内显示在这里。"}</p></div>}</section></ModalBackdrop>,document.body);
 }
 
-function LibraryPage({ sources, videos, uploads, uploadCounts, downloads, transfersLoading, reload, onUpload, onUploadCenter }: { sources: Source[]; videos:Video[];uploads:UploadTask[];uploadCounts:Pick<UploadPage,"active_count"|"failed_count">;downloads:DownloadTask[];transfersLoading:boolean;reload: () => void; onUpload: () => void;onUploadCenter:()=>void }) {
+function LibraryPage({ sources, videos, uploads, uploadCounts, downloads, queue, transfersLoading, reload, onUpload, onUploadCenter,groups,tagId,onTag,onPlay,masked,onChanged }: { sources: Source[]; videos:Video[];uploads:UploadTask[];uploadCounts:Pick<UploadPage,"active_count"|"failed_count">;downloads:DownloadTask[];queue:QueueEntry[];transfersLoading:boolean;reload: () => void; onUpload: () => void;onUploadCenter:()=>void;groups:TagGroup[];tagId:string;onTag:(id:string)=>void;onPlay:(v:Video)=>void;masked:boolean;onChanged:()=>void }) {
+  const [manageSources,setManageSources]=useState(false);
+  const [sourceSheet,setSourceSheet]=useState(()=>{const open=sessionStorage.getItem("imagefind:open-sources")==="1";sessionStorage.removeItem("imagefind:open-sources");return open});
   const [showAdd, setShowAdd] = useState(false);
   const [mode, setMode] = useState<"local"|"webdav"|"alist-direct"|"alist-encrypted">("alist-encrypted");
   const [form, setForm] = useState({ name:"", path:"", base_url:"", root_path:"", username:"", password:"", verify_tls:true });
@@ -940,86 +1230,476 @@ function LibraryPage({ sources, videos, uploads, uploadCounts, downloads, transf
   async function trashSelected(){if(!activeSource||!selected.length||!await appConfirm(`回收 ${selected.length} 项`,"项目将移入 ImageFind 回收站。",true))return;await api("/files/trash",{method:"POST",body:JSON.stringify({source_id:activeSource.id,keys:selected})});loadFiles(activeSource,currentPath)}
   async function createDirectory(){if(!activeSource)return;const name=await appPrompt("新建目录");if(!name?.trim())return;await api("/files/directories",{method:"POST",body:JSON.stringify({source_id:activeSource.id,path:[currentPath,name.trim()].filter(Boolean).join("/")})});loadFiles(activeSource,currentPath)}
   async function trashOne(file:FileItem){if(!activeSource||!await appConfirm(`回收“${file.name}”`,"项目可在回收站恢复。",true))return;await api("/files/trash",{method:"POST",body:JSON.stringify({source_id:activeSource.id,keys:[file.key]})});loadFiles(activeSource,currentPath)}
-  return <div className="page"><header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><p className="eyebrow">媒体资料库</p><h1>媒体资料库</h1><p>本地、WebDAV、AList 直连与加密保险库使用统一索引。</p></div><div className="page-heading-actions"><button className="secondary" onClick={()=>setShowTrash(true)}><Trash2/>回收站</button><UploadStatusButton uploads={uploads} uploadCounts={uploadCounts} downloads={downloads} loading={transfersLoading} onUpload={onUpload} onCenter={onUploadCenter}/><button className="primary" onClick={()=>setShowAdd(true)}><Plus/>添加资料库</button></div></header>
+  return <div className="page library-page"><MediaBrowser sources={sources} groups={groups} tagId={tagId} onTag={onTag} onPlay={onPlay} masked={masked} onManage={()=>setSourceSheet(true)} onUpload={onUpload} onChanged={onChanged} onMessage={(message,error)=>toast(message,error?"error":"success")}/>{sourceSheet&&<Sheet title="媒体来源" className="form-sheet source-sheet" onClose={()=>setSourceSheet(false)}><p className="sheet-intro">连接本地文件夹或远程存储，统一管理你的媒体。</p><div className="source-sheet-list">{sources.map(source=><button key={source.id} aria-label={`打开媒体来源 ${source.name}`} onClick={()=>{setSourceSheet(false);setManageSources(true);void loadFiles(source)}}><span className="source-icon">{source.kind==="local"?<HardDrive/>:<Cloud/>}</span><span><strong>{source.name}</strong><small>{sourceLabel(source)} · {source.status==="idle"?"可用":source.status}</small></span><ChevronRight/></button>)}</div><footer className="sheet-actions"><button className="secondary" onClick={()=>{setSourceSheet(false);setManageSources(true)}}><Settings/>管理文件与目录</button><button className="primary" onClick={()=>{setShowAdd(true)}}><Plus/>添加媒体来源</button></footer></Sheet>}<div className="source-management" hidden={!manageSources}><button className="secondary" onClick={()=>setManageSources(false)}><ArrowLeft/>返回视频</button><header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><p className="eyebrow">媒体</p><h1>媒体资料库</h1><p>本地、WebDAV、AList 直连与加密保险库使用统一索引。</p></div><div className="page-heading-actions"><button className="secondary" onClick={()=>setShowTrash(true)}><Trash2/>回收站</button><UploadStatusButton uploads={uploads} uploadCounts={uploadCounts} downloads={downloads} queue={queue} loading={transfersLoading} onUpload={onUpload} onCenter={onUploadCenter}/><button className="primary" onClick={()=>setShowAdd(true)}><Plus/>添加资料库</button></div></header>
     {error && <div className="error banner"><AlertCircle/>{error}</div>}
     <div className="source-grid">{sources.map(source=><article className={`source-card ${activeSource?.id===source.id?"active":""}`} key={source.id} role="button" tabIndex={0} aria-label={`打开媒体来源 ${source.name}`} onClick={()=>loadFiles(source)} onKeyDown={event=>{if(event.target===event.currentTarget&&(event.key==="Enter"||event.key===" ")){event.preventDefault();loadFiles(source)}}}><span className={`source-icon ${source.config.mode||source.kind}`}>{source.config.mode==="encrypted"?<LockKeyhole/>:source.config.storage_backend==="openlist_native"?<Cloud/>:source.config.mode==="direct"?<Wifi/>:source.kind==="local"?<HardDrive/>:<Cloud/>}</span><div><h3>{source.name}</h3><p>{sourceLabel(source)}</p><small className={source.status}>{source.status === "idle" ? "可用" : source.status}</small></div><button className="icon-button mini" aria-label={`扫描 ${source.name}`} onClick={event=>{event.stopPropagation();api(`/sources/${source.id}/scan`,{method:"POST",body:"{}"});}}><RefreshCw/></button>{source.kind==="webdav"&&<button className={`icon-button mini native-config ${source.config.storage_backend==="openlist_native"?"active":""}`} aria-label={`配置 ${source.name} 的 OpenList 后台复制`} onClick={event=>{event.stopPropagation();openNative(source)}}><Settings/></button>}{source.kind==="local"&&<button className={source.config.writable?"write-toggle on":"write-toggle"} onClick={event=>{event.stopPropagation();toggleWritable(source)}}>{source.config.writable?"可写":"只读"}</button>}</article>)}</div>
     {activeSource && <section className="file-panel"><header><div><h2>{activeSource.name}</h2><p className="breadcrumbs"><button onClick={()=>loadFiles(activeSource,"")}>根目录</button>{currentPath.split("/").filter(Boolean).map((part,index,parts)=><span key={`${part}-${index}`}><ChevronRight/><button onClick={()=>loadFiles(activeSource,parts.slice(0,index+1).join("/"))}>{part}</button></span>)}</p></div><div className="page-heading-actions">{!!selected.length&&<button className="danger-text" onClick={trashSelected}><Trash2/>回收 {selected.length} 项</button>}<button className="secondary" onClick={createDirectory}><FolderPlus/>新建目录</button></div></header>
-      {filesLoad.phase==="loading"?<AsyncNotice label="正在读取目录…"/>:filesLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>目录加载失败</h3><p>{filesLoad.error}</p><button className="secondary" onClick={()=>void loadFiles(activeSource,currentPath)}><RefreshCw/>重试</button></div>:<div className="file-table"><div className="file-row file-head"><span><input type="checkbox" checked={!!files.length&&selected.length===files.length} onChange={event=>setSelected(event.target.checked?files.map(file=>file.key):[])}/>名称</span><span>大小</span><span>修改时间</span><span/></div>{files.map(file=>{const video=videos.find(item=>item.source_id===activeSource.id&&item.source_key===file.key);return <div className="file-row" key={file.key} onDoubleClick={()=>file.is_dir&&loadFiles(activeSource,file.key)}><span><input type="checkbox" checked={selected.includes(file.key)} onChange={event=>setSelected(current=>event.target.checked?[...current,file.key]:current.filter(key=>key!==file.key))}/>{file.is_dir?<Folder/>:<Film/>}<strong>{file.name}</strong></span><span>{file.is_dir?"—":formatSize(file.size_bytes)}</span><span>{file.modified_at?new Date(file.modified_at).toLocaleDateString():"—"}</span><span className="file-actions">{video&&<a className="icon-button mini" href={appUrl(video.download_url)}><Download/></a>}<button className="icon-button mini" onClick={()=>moveFile(file)}><Pencil/></button><button className="icon-button mini danger" onClick={()=>trashOne(file)}><Trash2/></button></span></div>})}{!files.length&&<div className="empty compact file-empty"><Folder/><h3>当前目录为空</h3></div>}</div>}
+      {filesLoad.phase==="loading"?<AsyncNotice label="正在读取目录…"/>:filesLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>目录加载失败</h3><p>{filesLoad.error}</p><button className="secondary" onClick={()=>void loadFiles(activeSource,currentPath)}><RefreshCw/>重试</button></div>:<div className="file-table"><div className="file-row file-head"><span><input type="checkbox" aria-label="选择当前目录全部文件" checked={!!files.length&&selected.length===files.length} onChange={event=>setSelected(event.target.checked?files.map(file=>file.key):[])}/>名称</span><span>大小</span><span>修改时间</span><span/></div>{files.map(file=>{const video=videos.find(item=>item.source_id===activeSource.id&&item.source_key===file.key);return <div className="file-row" key={file.key} onDoubleClick={()=>file.is_dir&&loadFiles(activeSource,file.key)}><span><input type="checkbox" checked={selected.includes(file.key)} onChange={event=>setSelected(current=>event.target.checked?[...current,file.key]:current.filter(key=>key!==file.key))}/>{file.is_dir?<Folder/>:<Film/>}<strong>{file.name}</strong></span><span>{file.is_dir?"—":formatSize(file.size_bytes)}</span><span>{file.modified_at?new Date(file.modified_at).toLocaleDateString():"—"}</span><span className="file-actions">{video&&<a className="icon-button mini" href={appUrl(video.download_url)}><Download/></a>}<button className="icon-button mini" onClick={()=>moveFile(file)}><Pencil/></button><button className="icon-button mini danger" onClick={()=>trashOne(file)}><Trash2/></button></span></div>})}{!files.length&&<div className="empty compact file-empty"><Folder/><h3>当前目录为空</h3></div>}</div>}
     </section>}
+    </div>
     {showTrash&&<TrashDialog sources={sources} initialSourceId={activeSource?.id} onClose={()=>setShowTrash(false)}/>}
-    {nativeSource&&<div className="modal-backdrop"><form className="dialog source-dialog openlist-dialog" onSubmit={event=>{event.preventDefault();void nativeAction("save")}}><header><div><p className="eyebrow">OpenList 原生 API</p><h2>后台复制到“{nativeSource.name}”</h2></div><button type="button" className="icon-button" aria-label="关闭" onClick={()=>setNativeSource(null)}><X/></button></header><div className="info-callout"><Cloud/><span><strong>网盘传输由 OpenList 执行</strong>ImageFind 只接收、加密和校验；这里显示的是 OpenList 后台任务真实进度。</span></div><label>OpenList API 地址<input required type="url" value={nativeForm.endpoint} onChange={event=>setNativeForm({...nativeForm,endpoint:event.target.value})} placeholder="http://127.0.0.1:5244"/><small>填写站点根地址，不要包含 /dav。</small></label><div className="form-row"><label>用户名<input value={nativeForm.username} onChange={event=>setNativeForm({...nativeForm,username:event.target.value})} placeholder="留空沿用原账号"/></label><label>密码<input type="password" value={nativeForm.password} onChange={event=>setNativeForm({...nativeForm,password:event.target.value})} placeholder={nativeSource.has_password?"留空沿用已保存密码":"请输入密码"}/></label></div><label>ImageFind 本地中转目录<input required value={nativeForm.local_staging_path} onChange={event=>setNativeForm({...nativeForm,local_staging_path:event.target.value})} placeholder="/vol1/@appdata/imagefind/openlist-staging"/></label><label>OpenList 源挂载路径<input required value={nativeForm.source_path} onChange={event=>setNativeForm({...nativeForm,source_path:event.target.value})} placeholder="/ImageFind中转"/><small>OpenList 中的本地存储必须映射到上面的同一物理目录。</small></label><label>OpenList 目标根目录<input value={nativeForm.target_path} onChange={event=>setNativeForm({...nativeForm,target_path:event.target.value})} placeholder="/网盘/视频"/></label><label className="check"><input type="checkbox" checked={nativeForm.verify_tls} onChange={event=>setNativeForm({...nativeForm,verify_tls:event.target.checked})}/>验证 HTTPS 证书</label>{nativeResult&&<div className="success-callout"><CheckCircle2/>{nativeResult}</div>}{error&&<div className="error"><AlertCircle/>{error}</div>}<footer className="openlist-actions">{nativeSource.config.storage_backend==="openlist_native"&&<button type="button" className="danger-text" disabled={!!nativeBusy} onClick={()=>void nativeAction("disable")}>{nativeBusy==="disable"?<RefreshCw className="spin"/>:<X/>}停用原生模式</button>}<span/><button type="button" className="secondary" disabled={!!nativeBusy} onClick={()=>void nativeAction("test")}>{nativeBusy==="test"?<RefreshCw className="spin"/>:<Activity/>}测试完整链路</button><button className="primary" disabled={!!nativeBusy}>{nativeBusy==="save"?<RefreshCw className="spin"/>:<CheckCircle2/>}测试并启用</button></footer></form></div>}
-    {showAdd && <div className="modal-backdrop"><form className="dialog source-dialog" onSubmit={addSource}><header><div><p className="eyebrow">添加来源</p><h2>添加媒体资料库</h2></div><button type="button" className="icon-button" onClick={()=>setShowAdd(false)}><X/></button></header>
+    {nativeSource&&<ModalBackdrop className="modal-backdrop"><form className="dialog source-dialog openlist-dialog" onSubmit={event=>{event.preventDefault();void nativeAction("save")}}><header><div><p className="eyebrow">OpenList 原生 API</p><h2>后台复制到“{nativeSource.name}”</h2></div><button type="button" className="icon-button" aria-label="关闭" onClick={()=>setNativeSource(null)}><X/></button></header><div className="info-callout"><Cloud/><span><strong>网盘传输由 OpenList 执行</strong>ImageFind 只接收、加密和校验；这里显示的是 OpenList 后台任务真实进度。</span></div><label>OpenList API 地址<input required type="url" value={nativeForm.endpoint} onChange={event=>setNativeForm({...nativeForm,endpoint:event.target.value})} placeholder="http://127.0.0.1:5244"/><small>填写站点根地址，不要包含 /dav。</small></label><div className="form-row"><label>用户名<input value={nativeForm.username} onChange={event=>setNativeForm({...nativeForm,username:event.target.value})} placeholder="留空沿用原账号"/></label><label>密码<input type="password" value={nativeForm.password} onChange={event=>setNativeForm({...nativeForm,password:event.target.value})} placeholder={nativeSource.has_password?"留空沿用已保存密码":"请输入密码"}/></label></div><label>ImageFind 本地中转目录<input required value={nativeForm.local_staging_path} onChange={event=>setNativeForm({...nativeForm,local_staging_path:event.target.value})} placeholder="/vol1/@appdata/imagefind/openlist-staging"/></label><label>OpenList 源挂载路径<input required value={nativeForm.source_path} onChange={event=>setNativeForm({...nativeForm,source_path:event.target.value})} placeholder="/ImageFind中转"/><small>OpenList 中的本地存储必须映射到上面的同一物理目录。</small></label><label>OpenList 目标根目录<input value={nativeForm.target_path} onChange={event=>setNativeForm({...nativeForm,target_path:event.target.value})} placeholder="/网盘/视频"/></label><label className="check"><input type="checkbox" aria-label="验证 HTTPS 证书" checked={nativeForm.verify_tls} onChange={event=>setNativeForm({...nativeForm,verify_tls:event.target.checked})}/>验证 HTTPS 证书</label>{nativeResult&&<div className="success-callout"><CheckCircle2/>{nativeResult}</div>}{error&&<div className="error"><AlertCircle/>{error}</div>}<footer className="openlist-actions">{nativeSource.config.storage_backend==="openlist_native"&&<button type="button" className="danger-text" disabled={!!nativeBusy} onClick={()=>void nativeAction("disable")}>{nativeBusy==="disable"?<RefreshCw className="spin"/>:<X/>}停用原生模式</button>}<span/><button type="button" className="secondary" disabled={!!nativeBusy} onClick={()=>void nativeAction("test")}>{nativeBusy==="test"?<RefreshCw className="spin"/>:<Activity/>}测试完整链路</button><button className="primary" disabled={!!nativeBusy}>{nativeBusy==="save"?<RefreshCw className="spin"/>:<CheckCircle2/>}测试并启用</button></footer></form></ModalBackdrop>}
+    {showAdd && <ModalBackdrop className="modal-backdrop"><form className="dialog source-dialog" onSubmit={addSource}><header><div><p className="eyebrow">添加来源</p><h2>添加媒体资料库</h2></div><button type="button" className="icon-button" onClick={()=>setShowAdd(false)}><X/></button></header>
       <div className="mode-tabs"><button type="button" className={mode==="alist-encrypted"?"active":""} onClick={()=>setMode("alist-encrypted")}><LockKeyhole/>AList 加密</button><button type="button" className={mode==="alist-direct"?"active":""} onClick={()=>setMode("alist-direct")}><Wifi/>AList 直连</button><button type="button" className={mode==="local"?"active":""} onClick={()=>setMode("local")}><HardDrive/>本地</button><button type="button" className={mode==="webdav"?"active":""} onClick={()=>setMode("webdav")}><Cloud/>WebDAV</button></div>
       {mode==="alist-encrypted"&&<div className="info-callout"><ShieldCheck/><span><strong>{recovery?"正在恢复已有加密库":"推荐用于私有媒体"}</strong>{recovery?"地址、目录、账号和密钥已从恢复文件载入；请输入当前 AList 密码。":"文件内容和名称加密后存入网盘；AI 正常工作，播放经 NAS 解密。"}<label className="recovery-picker"><KeyRound/>{recovery?"更换恢复文件":"从恢复文件导入"}<input type="file" accept="application/json,.json" onChange={event=>selectRecovery(event.target.files?.[0])}/></label></span></div>}{mode==="alist-direct"&&<div className="warning-callout"><Wifi/><span><strong>节省 NAS 播放带宽</strong>浏览器通过 302 直接读取网盘，但远端保存的是明文。</span></div>}
       <label>显示名称<input required value={form.name} onChange={e=>setForm({...form,name:e.target.value})} placeholder={mode.startsWith("alist")?"私有云媒体":"私有影片"}/></label>
       {mode==="local"?<label>fnOS 目录路径<input required value={form.path} onChange={e=>setForm({...form,path:e.target.value})} placeholder="/vol1/1000/媒体/私有影片"/></label>:<><label>{mode.startsWith("alist")?"AList 地址":"WebDAV 地址"}<input required type="url" value={form.base_url} onChange={e=>setForm({...form,base_url:e.target.value})} placeholder="https://alist.example.com"/></label>{mode.startsWith("alist")&&<label>根目录<input value={form.root_path} onChange={e=>setForm({...form,root_path:e.target.value})} placeholder="例如：Private/Videos（可留空）"/></label>}<div className="form-row"><label>用户名<input required value={form.username} onChange={e=>setForm({...form,username:e.target.value})}/></label><label>密码<input required type="password" value={form.password} onChange={e=>setForm({...form,password:e.target.value})}/></label></div><label className="check"><input type="checkbox" checked={form.verify_tls} onChange={e=>setForm({...form,verify_tls:e.target.checked})}/>验证 HTTPS 证书</label></>}
       {error&&<div className="error"><AlertCircle/>{error}</div>}<footer><button type="button" className="secondary" onClick={()=>setShowAdd(false)}>取消</button><button className="primary" disabled={busy}>{busy?<RefreshCw className="spin"/>:<Plus/>}连接并扫描</button></footer>
-    </form></div>}
+    </form></ModalBackdrop>}
   </div>;
 }
 
-function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, reload, onPage, onUpload }: { uploads: UploadTask[];uploadPage:UploadPage;downloads:DownloadTask[];onDownloads:(items:DownloadTask[])=>void;sources:Source[];reload: () => void;onPage:(page:number)=>Promise<unknown>;onUpload:()=>void }) {
-  const [filteredPage,setFilteredPage]=useState<UploadPage|null>(null);const visiblePage=filteredPage||uploadPage;
-  const visibleUploads=(filteredPage?.items||uploads).map(task=>({...task,can_retry:task.can_retry??task.status==="failed",can_cancel:task.can_cancel??!["completed","cancelled","indexing"].includes(task.status)}));
-  const [tab,setTab]=useState<"uploads"|"downloads">("uploads");const [paging,setPaging]=useState(false);const [runtime,setRuntime]=useState<{available:boolean;running:boolean}|null>(null);const [runtimeLoad,setRuntimeLoad]=useState<LoadStatus>(idleLoad());const [showAdd,setShowAdd]=useState(false);const [url,setUrl]=useState("");const [sourceId,setSourceId]=useState("");const [relativePath,setRelativePath]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [filters,setFilters]=useState<UploadFilters>({status:"all",source_id:"",query:""});const [queryDraft,setQueryDraft]=useState("");const [selected,setSelected]=useState<Set<string>>(new Set());const [taskBusy,setTaskBusy]=useState<Set<string>>(new Set());const torrentInput=useRef<HTMLInputElement>(null);
+// 上传行的缩略图：有封面就渲染真封面，404（影片已删）回退成中性的阶段序号块；
+// 右下角常显体积角标 —— 体积从「体积」列搬到这里，避免同一信息出现两次。
+function UploadThumb({task,ordinal}:{task:UploadTask;ordinal:string}){
+  const url=appMediaUrl(task.thumbnail_url||undefined);const [broken,setBroken]=useState(false);
+  const show=Boolean(url)&&!broken;
+  return <>
+    {show?<img className="thumb-cover-image" src={url} alt="" loading="lazy" onError={()=>setBroken(true)}/>:<b className="thumb-glyph" aria-hidden="true">{ordinal}</b>}
+    {task.size_bytes>0&&<b className="thumb-badge">{formatSize(task.size_bytes)}</b>}
+  </>;
+}
+
+// 上传清理对话框：dry-run 先报数，确认按钮把同一个数字印在自己身上，
+// 删除后再用服务端的 freed_bytes 复核（"说删了多少"和"实际删了多少"必须一致）。
+type UploadPurgeScope="failed"|"cancelled"|"completed"|"terminal";
+const UPLOAD_PURGE_SCOPES:Array<[UploadPurgeScope,string]>=[["failed","仅失败"],["cancelled","仅已取消"],["completed","仅已完成"],["terminal","全部已结束"]];
+function UploadPurgeDialog({onClose,onDone}:{onClose:()=>void;onDone:(freed:number,removed:number)=>void|Promise<void>}){
+  const [scope,setScope]=useState<UploadPurgeScope>("failed");
+  const [days,setDays]=useState("30");
+  const [includeRecovery,setIncludeRecovery]=useState(true);
+  const [preview,setPreview]=useState<{signature:string;result:PurgeResult}|null>(null);
+  const [previewing,setPreviewing]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [attempt,setAttempt]=useState(0);
+  const validDays=/^\d+$/.test(days)&&Number.isSafeInteger(Number(days))&&Number(days)<=3650;
+  const retained=Number(days);
+  const signature=`${scope}|${days}|${includeRecovery}|${attempt}`;
+  const currentPreview=validDays&&preview?.signature===signature?preview.result:null;
+  const previewSignature=useRef("");
+  const previewPromise=useRef<Promise<PurgeResult>|null>(null);
+  useEffect(()=>{
+    setPreview(null);setError("");
+    if(!validDays){setPreviewing(false);return}
+    if(previewSignature.current!==signature){previewSignature.current=signature;previewPromise.current=null}
+    setPreviewing(true);
+    const pending=previewPromise.current||api<PurgeResult>("/uploads/purge",{method:"POST",body:JSON.stringify({scope,older_than_days:retained,include_recovery:includeRecovery,dry_run:true})});
+    previewPromise.current=pending;
+    let cancelled=false;
+    void pending.then(result=>{if(!cancelled)setPreview({signature,result})})
+      .catch(reason=>{if(!cancelled)setError((reason as Error).message)})
+      .finally(()=>{if(!cancelled)setPreviewing(false)});
+    return()=>{cancelled=true};
+  },[scope,retained,includeRecovery,signature,validDays]);
+  async function confirm(){
+    const matched=currentPreview?.matched??0;
+    if(busy||previewing||!matched)return;
+    setBusy(true);setError("");
+    try{
+      if(!await appConfirm(`删除 ${matched} 条上传记录`,`范围：${UPLOAD_PURGE_SCOPES.find(([key])=>key===scope)?.[1]}；${retained===0?"不限时间":`保留最近 ${retained} 天`}。${includeRecovery?"恢复副本会一并删除，删除后无法断点续传，只能重新上传。":"保留恢复副本。"}已入库媒体不受影响。`,true))return;
+      const result=await api<PurgeResult>("/uploads/purge",{method:"POST",body:JSON.stringify({scope,older_than_days:retained,include_recovery:includeRecovery,dry_run:false})});
+      await onDone(result.freed_bytes||0,result.removed||0);
+      onClose();
+    }catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
+  }
+  const count=currentPreview?.matched??0;
+  const zeroReason=currentPreview&&count===0
+    ?currentPreview.eligible_terminal_count===0?"没有对应状态的已结束记录。"
+    :(currentPreview.skipped_recent??0)>0?`记录均在最近 ${retained} 天的保留期限内；可选择“不限时间”。`
+    :"当前条件没有可删除的记录。" :"";
+  return <ModalBackdrop className="modal-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
+    <form className="dialog upload-purge-dialog" role="dialog" aria-modal="true" aria-label="清理上传记录" onSubmit={event=>{event.preventDefault();void confirm()}}>
+      <header><div><h2>清理上传记录</h2></div><button type="button" className="icon-button" aria-label="关闭清理对话框" disabled={busy} onClick={onClose}><X/></button></header>
+      <p className="muted">只清理已经结束的条目；进行中的记录会被服务端跳过，不会被中断。已入库媒体不受影响。</p>
+      <label>范围<Select disabled={busy} value={scope} onChange={event=>setScope(event.target.value as UploadPurgeScope)}>{UPLOAD_PURGE_SCOPES.map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></label>
+      <label>保留最近 N 天<input type="number" min="0" max="3650" step="1" disabled={busy} value={days} aria-invalid={!validDays} aria-describedby="upload-purge-age-help" onChange={event=>setDays(event.target.value)}/></label>
+      <div className="purge-age-tools"><p className="muted" id="upload-purge-age-help">按任务最近更新时间计算；0 表示不限时间。</p><button type="button" className="secondary" disabled={busy||days==="0"} onClick={()=>setDays("0")}>不限时间</button></div>
+      {!validDays&&<p className="error" role="alert">请输入 0–3650 之间的整数天数。</p>}
+      <label className="check"><input type="checkbox" disabled={busy} checked={includeRecovery} onChange={event=>setIncludeRecovery(event.target.checked)}/>同时删除恢复副本</label>
+      {includeRecovery&&<div className="warning-callout purge-warning" role="note"><AlertCircle/><span><strong>删除后无法断点续传，只能重新上传</strong>勾选后同时删除这些任务的恢复副本；已入库媒体不受影响。</span></div>}
+      <div className="purge-preview" role="status" aria-live="polite">
+        {!validDays?<span>请先修正保留天数。</span>:previewing||(!currentPreview&&!error)?<span>正在试算…</span>:currentPreview?<span data-dry-run-count={count}>将删除 <b>{count}</b> 条 · 约 {formatSize(currentPreview.will_free_bytes??currentPreview.freed_bytes??0)} · 跳过 <b>{currentPreview.skipped_active}</b> 条进行中{zeroReason&&<span className="purge-zero-reason">{zeroReason}</span>}</span>:<span>暂时无法试算</span>}
+      </div>
+      {error&&<div className="error" role="alert"><AlertCircle/>{error}<button type="button" className="secondary" disabled={busy||previewing} onClick={()=>setAttempt(value=>value+1)}>重新试算</button></div>}
+      <footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="submit" className="primary destructive" disabled={busy||previewing||!currentPreview||!count}>{busy?<RefreshCw className="spin"/>:<Trash2/>}删除 {count} 条</button></footer>
+    </form>
+  </ModalBackdrop>;
+}
+
+// 任务清理对话框：契约里 jobs 的 freed_bytes 恒为 0（任务行不占文件），所以这里
+// 只说"删掉多少条"，绝不出渲染"将释放 0 B"——那会读成"没什么可清"。
+// 注意 scope:"terminal" 在后端含失败，而列表里的 terminal_count 只含已完成+已取消。
+type JobPurgeScope="failed"|"completed"|"terminal";
+const JOB_PURGE_SCOPES:Array<[JobPurgeScope,string]>=[["failed","仅失败"],["completed","仅已完成"],["terminal","全部已结束（已完成 + 已取消 + 失败）"]];
+function JobCleanupDialog({scope=JOB_PURGE_SCOPES[0][0],onClose,onDone}:{scope?:JobPurgeScope;onClose:()=>void;onDone:(removed:number)=>void|Promise<void>}){
+  const [chosen,setChosen]=useState<JobPurgeScope>(scope);
+  const [days,setDays]=useState("30");
+  const [preview,setPreview]=useState<PurgeResult|null>(null);
+  const [previewing,setPreviewing]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const retained=Math.max(0,Math.floor(Number(days)||0));
+  // 同一组参数只试算一次（in-flight ref：StrictMode 重复执行 effect 也不会重复打 dry-run）。
+  const previewSignature=useRef("");
+  const previewPromise=useRef<Promise<PurgeResult>|null>(null);
+  useEffect(()=>{
+    const signature=`${chosen}|${retained}`;
+    if(previewSignature.current!==signature){previewSignature.current=signature;previewPromise.current=null}
+    const reuse=previewPromise.current;
+    if(!reuse)setPreviewing(true);
+    const pending=reuse||api<PurgeResult>("/jobs/purge",{method:"POST",body:JSON.stringify({scope:chosen,older_than_days:retained,dry_run:true})});
+    if(!reuse)previewPromise.current=pending;
+    let cancelled=false;
+    void pending.then(value=>{if(!cancelled)setPreview(value)})
+      .catch(reason=>{if(!cancelled){setError((reason as Error).message);setPreview(null)}})
+      .finally(()=>{if(!cancelled)setPreviewing(false)});
+    return()=>{cancelled=true};
+  },[chosen,retained]);
+  async function confirm(){
+    const matched=preview?.matched??0;
+    if(!matched)return;
+    if(!await appConfirm(`删除 ${matched} 条任务记录`,`范围：${JOB_PURGE_SCOPES.find(([key])=>key===chosen)?.[1]}；保留最近 ${retained} 天。任务行不占磁盘，删除只会清掉记录，不会释放磁盘空间。`,true))return;
+    setBusy(true);setError("");
+    try{
+      const result=await api<PurgeResult>("/jobs/purge",{method:"POST",body:JSON.stringify({scope:chosen,older_than_days:retained,dry_run:false})});
+      await onDone(result.removed||0);
+      onClose();
+    }catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
+  }
+  const count=preview?.matched??0;
+  return <ModalBackdrop className="modal-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
+    <form className="dialog job-cleanup-dialog" role="dialog" aria-modal="true" aria-label="清理任务记录" onSubmit={event=>{event.preventDefault();void confirm()}}>
+      <header><div><p className="eyebrow">管理</p><h2>清理任务记录</h2></div><button type="button" className="icon-button" aria-label="关闭清理对话框" disabled={busy} onClick={onClose}><X/></button></header>
+      <p className="muted">只会删除已经结束的记录；运行中与等待中的任务会被服务端跳过，不会被中断。</p>
+      <label>范围<Select value={chosen} onChange={event=>setChosen(event.target.value as JobPurgeScope)}>{JOB_PURGE_SCOPES.map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></label>
+      <label>保留最近 N 天<input type="number" min="0" max="3650" value={days} onChange={event=>setDays(event.target.value)}/></label>
+      <div className="purge-preview" role="status" aria-live="polite">
+        {previewing?<span>正在试算…</span>:preview?<span data-dry-run-count={count}>将删除 <b>{count}</b> 条 · 跳过 <b>{preview.skipped_active}</b> 条未结束{preview.job_ids?.length?` · 例如 ${preview.job_ids.slice(0,3).join("、")}${count>preview.job_ids.length?" 等":""}`:""}</span>:<span>{error||"暂时无法试算"}</span>}
+      </div>
+      <p className="purge-purgeable">任务记录不占磁盘空间，所以这里不报"会释放多少"。清理只影响任务历史与"重试"入口。</p>
+      {error&&<div className="error"><AlertCircle/>{error}</div>}
+      <footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="submit" className="primary destructive" disabled={busy||previewing||!count}>{busy?<RefreshCw className="spin"/>:<Trash2/>}删除 {count} 条</button></footer>
+    </form>
+  </ModalBackdrop>;
+}
+
+// 「取消并清理暂存」的状态文案；idle 不显示，避免给没请求过清理的任务编状态。
+const UPLOAD_CLEANUP_TEXT:Record<string,string>={pending:"等待在途写入退出后清理",done:"暂存已清理",failed:"清理失败，可重试",not_applicable:"已入库，无需清理"};
+const UPLOAD_RECOVERY_TEXT:Record<string,string>={available:"恢复副本已保留，可直接重试",catalog:"已入库，只需重新整理目录",missing:"恢复副本已丢失，需要重新上传",released:"恢复副本已释放",receiving:"正在接收"};
+// 本地队列条目的状态文案；详情面板借用上传任务的形状展示同一组字段。
+const QUEUE_STATUS_TEXT:Record<string,string>={waiting:"待上传",uploading:"上传中",paused:"已暂停",offline:"等待网络","needs-file":"需要重新选择原文件",failed:"上传失败"};
+function queueToTask(entry:QueueEntry):UploadTask{
+  return {id:entry.id,filename:entry.name,title:entry.title,source_id:entry.sourceId,status:entry.status,progress:entry.progress,bytes_received:entry.bytesSent,size_bytes:entry.size,relative_path:entry.relativePath,chunk_size:entry.chunkSize,total_chunks:entry.totalChunks,received_chunks:entry.receivedChunks,error:entry.error||undefined,stage_label:entry.stage?({hashing:"正在检查重复文件",creating:"创建上传任务",sending:"上传文件分块",completing:"确认上传完整性"}[entry.stage]):QUEUE_STATUS_TEXT[entry.status]||"待上传",created_at:new Date(entry.createdAt).toISOString()};
+}
+
+/**
+ * 共用传输详情面板：上传与下载卡片点击后打开同一套面板。
+ * 只展示已知字段——未知的字段直接不出现，不编造速度或预计时间。
+ */
+function TransferDetail({kind,task,target,statusText,onClose}:{kind:"upload"|"download";task:UploadTask|DownloadTask;target?:Source;statusText:string;onClose:()=>void}){
+  const rows:Array<[string,ReactNode]>=[];
+  const push=(label:string,value:ReactNode)=>{if(value===null||value===undefined||value==="")return;rows.push([label,value])};
+  if(kind==="upload"){
+    const t=task as UploadTask;
+    push("完整文件名",t.filename);
+    const title=t.title?.trim();
+    if(title&&title!==cleanMediaTitle(t.filename))push("标题",title);
+    push("大小",t.size_bytes?formatSize(t.size_bytes):"");
+    push("目标路径",[target?.name,t.relative_path].filter(Boolean).join(" / ")||target?.name||"");
+    push("传输阶段",t.stage_label||statusText);
+    const moved=t.transferred_bytes||t.bytes_received||0;
+    if(moved)push("已传字节",t.size_bytes?`${formatSize(moved)} / ${formatSize(t.size_bytes)}`:formatSize(moved));
+    if(!["completed","cancelled","failed"].includes(t.status)&&t.progress>0)push("进度",`${Math.round(Math.max(0,Math.min(1,t.progress))*100)}%`);
+    push("创建时间",t.created_at?new Date(t.created_at).toLocaleString():"");
+    push("错误",t.error);
+    if(t.recovery_state)push("恢复信息",UPLOAD_RECOVERY_TEXT[t.recovery_state]||t.recovery_state);
+    if(t.cleanup_state&&t.cleanup_state!=="idle")push("暂存清理",UPLOAD_CLEANUP_TEXT[t.cleanup_state]||t.cleanup_state);
+    if(t.cleanup_error)push("清理失败原因",t.cleanup_error);
+  }else{
+    const d=task as DownloadTask;
+    push("完整文件名",d.display_name);
+    push("目标路径",[target?.name,d.relative_path].filter(Boolean).join(" / ")||target?.name||"");
+    push("类型",({url:"HTTP",magnet:"磁力链接",torrent:"种子文件"} as Record<string,string>)[d.kind]||"");
+    push("状态",statusText);
+    if(d.total_bytes)push("已下载字节",`${formatSize(d.completed_bytes||0)} / ${formatSize(d.total_bytes)}`);
+    else if(d.completed_bytes)push("已下载字节",formatSize(d.completed_bytes));
+    if(d.download_speed)push("速度",`${formatSize(d.download_speed)}/s`);
+    if(d.files?.length)push("包含文件",d.files.join("、"));
+    push("创建时间",d.created_at?new Date(d.created_at).toLocaleString():"");
+    push("错误",d.error);
+  }
+  return <Sheet title={kind==="upload"?"上传详情":"下载详情"} className="transfer-detail" onClose={onClose}>
+    <dl className="transfer-detail-list">{rows.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+  </Sheet>;
+}
+
+function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, filters, reload, onPage, onUpdate, onUpload, onTasks, queue, onQueuePause, onQueueResume, onQueueRetry, onQueueCancel, onQueueAttach }: { uploads: UploadTask[];uploadPage:UploadPage;downloads:DownloadTask[];onDownloads:(items:DownloadTask[])=>void;sources:Source[];filters:UploadFilters;reload: () => Promise<unknown>;onPage:(page:number,filters?:UploadFilters)=>Promise<unknown>;onUpdate:(ids:string[],action:"cancel"|"retry"|"discard")=>void;onUpload:()=>void;onTasks:()=>void;queue:QueueEntry[];onQueuePause:(id:string)=>void;onQueueResume:(id:string)=>void;onQueueRetry:(id:string)=>void;onQueueCancel:(id:string)=>void;onQueueAttach:(id:string,file:File)=>Promise<{ok:boolean;error?:string}> }) {
+  const isMobile=useIsMobile();const [mobilePanel,setMobilePanel]=useMobilePanel();
+  const visiblePage=uploadPage;
+  const visibleUploads=uploads.filter(task=>!queue.some(entry=>entry.serverId===task.id&&LOCAL_QUEUE_STATUSES.includes(entry.status))).map(task=>({...task,can_retry:task.can_retry??task.status==="failed",can_cancel:task.can_cancel??!["completed","cancelled","indexing"].includes(task.status)}));
+  // 本地队列里还没有服务端会话的条目（等待、暂停、需要重新选择文件）。已经有 serverId
+  // 的条目由服务端任务行代表，按稳定标识去重，不再重复渲染。
+  const localRows=queue.filter(entry=>LOCAL_QUEUE_STATUSES.includes(entry.status));
+  const attachInput=useRef<HTMLInputElement>(null);const attachTarget=useRef<string>("");
+  // 详情面板按 id 记录，渲染时再从最新列表里取一次，保证「操作后列表与详情同步刷新」。
+  const [detail,setDetail]=useState<{kind:"upload"|"download";id:string;fallback:UploadTask|DownloadTask}|null>(null);
+  const openDetail=(kind:"upload"|"download",id:string,fallback:UploadTask|DownloadTask)=>setDetail({kind,id,fallback});
+  const detailTask=detail
+    ? detail.kind==="upload"
+      ? visibleUploads.find(item=>item.id===detail.id)||(queue.find(entry=>entry.id===detail.id)?queueToTask(queue.find(entry=>entry.id===detail.id)!):undefined)
+      : downloads.find(item=>item.id===detail.id)||(detail.fallback as DownloadTask)
+    : null;
+  useEffect(()=>{if(detail?.kind==="upload"&&!detailTask)setDetail(null)},[detail,detailTask]);
+  const [tab,setTab]=useState<"all"|"uploads"|"downloads">("all");const [moreFilters,setMoreFilters]=useState(false);const [paging,setPaging]=useState(false);const [runtime,setRuntime]=useState<{available:boolean;running:boolean}|null>(null);const [runtimeLoad,setRuntimeLoad]=useState<LoadStatus>(idleLoad());const [showAdd,setShowAdd]=useState(false);const [url,setUrl]=useState("");const [sourceId,setSourceId]=useState("");const [relativePath,setRelativePath]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [queryDraft,setQueryDraft]=useState(filters.query);const [selected,setSelected]=useState<Set<string>>(new Set());const [selectMode,setSelectMode]=useState(false);const [rowMenu,setRowMenu]=useState<Set<string>>(new Set());const [taskBusy,setTaskBusy]=useState<Set<string>>(new Set());const [purgeOpen,setPurgeOpen]=useState(false);const [lastPurge,setLastPurge]=useState<{freed:number;removed:number}|null>(null);const torrentInput=useRef<HTMLInputElement>(null);
   const writable=useMemo(()=>sources.filter(source=>source.config.writable||source.config.driver==="alist"||source.config.storage_backend==="openlist_native"),[sources]);
-  const loadDownloads=useCallback(async()=>{setRuntimeLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));setError("");try{const [items,state]=await Promise.all([api<DownloadTask[]>("/downloads"),api<{available:boolean;running:boolean}>("/downloads/runtime")]);onDownloads(items);setRuntime(state);setRuntimeLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setError(message);setRuntimeLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[onDownloads]);
-  useEffect(()=>{if(tab!=="downloads")return;void loadDownloads();const refresh=()=>{if(!document.hidden)void loadDownloads()};const timer=window.setInterval(refresh,2000);document.addEventListener("visibilitychange",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh)}},[tab,loadDownloads]);
+  const loadDownloads=useCallback(async()=>{setRuntimeLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{const [items,state]=await Promise.all([api<DownloadTask[]>("/downloads"),api<{available:boolean;running:boolean}>("/downloads/runtime")]);onDownloads(items);setRuntime(state);setRuntimeLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setError(message);setRuntimeLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[onDownloads,setError,setRuntime,setRuntimeLoad]);
+  useEffect(()=>{if(tab==="uploads")return;void loadDownloads();const refresh=()=>{if(!document.hidden)void loadDownloads()};const timer=window.setInterval(refresh,2000);document.addEventListener("visibilitychange",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh)}},[tab,loadDownloads]);
   useEffect(()=>{if(!sourceId&&writable[0])setSourceId(writable[0].id)},[sourceId,writable]);
-  const labels: Record<string,string>={receiving:"接收中",queued:"等待上传通道",downloading:"下载中",paused:"已暂停",transferring:"写入媒体库",indexing:"正在加入媒体库",completed:"已完成",failed:"失败",cancelled:"已取消"};
+  const labels: Record<string,string>={queued:"等待下载",downloading:"下载中",paused:"已暂停",completed:"下载完成",failed:"下载失败",cancelled:"已取消"};
   async function createDownload(event:FormEvent){event.preventDefault();if(!url.trim()||!sourceId)return;setBusy(true);setError("");try{await api("/downloads",{method:"POST",body:JSON.stringify({url:url.trim(),source_id:sourceId,relative_path:relativePath})});setUrl("");setShowAdd(false);await loadDownloads()}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}}
   async function createTorrent(file?:File){if(!file||!sourceId)return;setBusy(true);setError("");try{const form=new FormData();form.append("file",file);form.append("source_id",sourceId);form.append("relative_path",relativePath);await api("/downloads/torrent",{method:"POST",body:form});setShowAdd(false);await loadDownloads()}catch(reason){setError((reason as Error).message)}finally{setBusy(false);if(torrentInput.current)torrentInput.current.value=""}}
   async function action(task:DownloadTask,name:"pause"|"resume"|"retry"){try{await api(`/downloads/${task.id}/${name}`,{method:"POST",body:"{}"});await loadDownloads()}catch(reason){setError((reason as Error).message)}}
   async function removeDownload(task:DownloadTask){if(!await appConfirm(`移除“${task.display_name}”`,"未完成的暂存文件会一并删除；已写入媒体库的文件不会受影响。",true))return;await api(`/downloads/${task.id}`,{method:"DELETE"});await loadDownloads()}
-  async function fetchFiltered(page:number,next:UploadFilters){const params=new URLSearchParams({page:String(page),page_size:"10",status:next.status});if(next.source_id)params.set("source_id",next.source_id);if(next.query)params.set("query",next.query);setFilteredPage(await api<UploadPage>(`/uploads?${params}`))}
-  async function refreshUploadView(){if(filteredPage)await fetchFiltered(filteredPage.page,filters);else reload()}
-  async function applyFilters(next:UploadFilters){setFilters(next);setSelected(new Set());setPaging(true);try{await fetchFiltered(1,next)}catch(reason){setError((reason as Error).message)}finally{setPaging(false)}}
+  async function refreshUploadView(afterAction=false){
+    const result=await reload();
+    if(result!==undefined)setError(current=>current.includes("列表刷新失败")?"":current);
+    if(result===undefined)setError(current=>[current,afterAction?"操作已成功，列表刷新失败，请重新刷新。":"列表刷新失败，请重试。"].filter(Boolean).join(" "));
+  }
+  async function applyFilters(next:UploadFilters){setSelected(new Set());setPaging(true);try{await onPage(1,next)}catch(reason){setError((reason as Error).message)}finally{setPaging(false)}}
+  function reconcileAction(ids:string[],action:"cancel"|"retry"|"discard"){
+    onUpdate(ids,action);
+    setSelected(current=>new Set([...current].filter(id=>!ids.includes(id))));
+    setRowMenu(current=>new Set([...current].filter(id=>!ids.includes(id))));
+    if(action==="discard")setDetail(current=>current?.kind==="upload"&&ids.includes(current.id)?null:current);
+  }
   async function taskAction(task:UploadTask,action:"cancel"|"retry"|"discard"){
     if(taskBusy.has(task.id))return;
     const title=task.title?.trim()||cleanMediaTitle(task.filename);
     if(action==="cancel"&&!await appConfirm(`取消“${title}”`,"任务会停止，但恢复副本会保留，之后仍可重试。",true))return;
     if(action==="discard"&&!await appConfirm(`删除“${title}”及恢复副本`,"这会永久删除上传暂存和任务记录，无法撤销。",true))return;
     setTaskBusy(current=>new Set(current).add(task.id));setError("");
-    try{await api(action==="discard"?`/uploads/${task.id}/recovery`:action==="retry"?`/uploads/${task.id}/retry`:`/uploads/${task.id}`,{method:action==="retry"?"POST":"DELETE",body:action==="retry"?"{}":undefined});await refreshUploadView()}catch(reason){setError((reason as Error).message)}finally{setTaskBusy(current=>{const next=new Set(current);next.delete(task.id);return next})}
+    try{await api(action==="discard"?`/uploads/${task.id}/recovery`:action==="retry"?`/uploads/${task.id}/retry`:`/uploads/${task.id}`,{method:action==="retry"?"POST":"DELETE",body:action==="retry"?"{}":undefined});reconcileAction([task.id],action);await refreshUploadView(true)}catch(reason){setError((reason as Error).message)}finally{setTaskBusy(current=>{const next=new Set(current);next.delete(task.id);return next})}
   }
-  async function bulkAction(action:"cancel"|"retry"){
-    const ids=[...selected].filter(id=>{const task=visibleUploads.find(item=>item.id===id);return action==="cancel"?task?.can_cancel:task?.can_retry});if(!ids.length)return;
+  async function bulkAction(action:"cancel"|"retry"|"discard"){
+    const ids=[...selected].filter(id=>{const task=visibleUploads.find(item=>item.id===id);return action==="cancel"?task?.can_cancel:action==="retry"?task?.can_retry:task?.can_discard});
+    if(!ids.length)return;
     if(action==="cancel"&&!await appConfirm(`取消 ${ids.length} 个上传任务`,"任务会停止，所有可恢复副本都会保留。",true))return;
-    setBusy(true);setError("");try{const response=await api<{results:Array<{id:string;ok:boolean;error?:string}>}>("/uploads/bulk-actions",{method:"POST",body:JSON.stringify({upload_ids:ids,action})});const failures=response.results.filter(item=>!item.ok);if(failures.length)setError(`${response.results.length-failures.length} 条成功，${failures.length} 条失败：${failures[0].error||"状态不允许"}`);setSelected(new Set());await refreshUploadView()}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
+    if(action==="discard"&&!await appConfirm(`删除所选 ${ids.length} 条记录及恢复副本`,"这会永久删除上传暂存和任务记录，无法撤销；已写入媒体库的文件不受影响。",true))return;
+    setBusy(true);setError("");try{const response=await api<{results:Array<{id:string;ok:boolean;error?:string}>}>("/uploads/bulk-actions",{method:"POST",body:JSON.stringify({upload_ids:ids,action})});const failures=response.results.filter(item=>!item.ok);if(failures.length)setError(`${response.results.length-failures.length} 条成功，${failures.length} 条失败：${failures[0].error||"状态不允许"}`);else toast(action==="discard"?`已删除 ${response.results.length} 条上传记录`:`已提交 ${response.results.length} 条${action==="cancel"?"取消":"重试"}`);reconcileAction(response.results.filter(item=>item.ok).map(item=>item.id),action);await refreshUploadView(true)}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
   }
-  async function changePage(next:number){if(paging||next<1||next>visiblePage.pages||next===visiblePage.page)return;setPaging(true);try{if(filteredPage)await fetchFiltered(next,filters);else await onPage(next);document.querySelector(".transfer-center")?.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}finally{setPaging(false)}}
-  const attentionCount=visiblePage.active_count+visiblePage.failed_count;
+  async function changePage(next:number){if(paging||next<1||next>visiblePage.pages||next===visiblePage.page)return;setPaging(true);try{await onPage(next);document.querySelector(".transfer-center")?.scrollIntoView({block:"start",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"})}finally{setPaging(false)}}
+  const attentionCount=visiblePage.active_count+visiblePage.failed_count+localRows.length;
   const historyCount=Math.max(0,visiblePage.total-attentionCount);
-  const uploadControls=<><form className="upload-task-filters" onSubmit={event=>{event.preventDefault();void applyFilters({...filters,query:queryDraft.trim()})}}><label><span>状态</span><select value={filters.status} onChange={event=>void applyFilters({...filters,status:event.target.value as UploadFilters["status"]})}><option value="all">全部任务</option><option value="active">进行中</option><option value="failed">失败</option><option value="completed">已完成</option><option value="cancelled">已取消</option></select></label><label><span>媒体库</span><select value={filters.source_id} onChange={event=>void applyFilters({...filters,source_id:event.target.value})}><option value="">全部媒体库</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label><label className="upload-task-search"><span>搜索任务</span><input value={queryDraft} onChange={event=>setQueryDraft(event.target.value)} placeholder="文件名或标题"/><button className="secondary" disabled={paging}><Search/>搜索</button></label></form>{selected.size>0&&<div className="upload-selection-bar" role="status"><strong>已选择 {selected.size} 条</strong><span/><button className="secondary" disabled={busy||![...selected].some(id=>uploads.find(item=>item.id===id)?.can_retry)} onClick={()=>void bulkAction("retry")}><RefreshCw/>批量重试</button><button className="danger-text" disabled={busy||![...selected].some(id=>uploads.find(item=>item.id===id)?.can_cancel)} onClick={()=>void bulkAction("cancel")}>批量取消</button><button className="icon-button" aria-label="清除选择" onClick={()=>setSelected(new Set())}><X/></button></div>}</>;
-  function renderUploadTask(task:UploadTask){
-    const target=sources.find(source=>source.id===task.source_id);const completed=task.status==="completed";const autoRetry=task.status==="queued"&&!!task.retry_count;const transferred=task.transferred_bytes?`${formatSize(task.transferred_bytes)} / ${formatSize(task.size_bytes)}`:"";const title=task.title?.trim()||cleanMediaTitle(task.filename);const stages=task.stages||[];
-    const checked=selected.has(task.id);const operating=taskBusy.has(task.id);
-    // The ternary mutates a local Set copy and returns the boolean mutation result unused.
-    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
-    return <article className={`${completed?"completed-history ":""}${checked?"selected":""}`} key={task.id}><label className="transfer-select"><input type="checkbox" checked={checked} onChange={()=>setSelected(current=>{const next=new Set(current);next.has(task.id)?next.delete(task.id):next.add(task.id);return next})}/><span className="sr-only">选择 {title}</span></label><span className={`transfer-icon ${task.status}`}>{completed?<CheckCircle2/>:task.status==="failed"?<AlertCircle/>:<Upload/>}</span><div className="transfer-main"><div><strong>{title}</strong><span>{task.filename} · {task.stage_label||({receiving:"正在接收",queued:"等待上传",transferring:"正在转存",indexing:"正在加入媒体库",completed:"已完成",failed:"失败",cancelled:"已取消"} as Record<string,string>)[task.status]||"上传处理中"} · {formatSize(task.size_bytes)}</span></div><p className="transfer-target">目标：{target?.name||"媒体库"} · {target?sourceLabel(target):"媒体来源"}</p>{completed?<p className="transfer-completed"><CheckCircle2/>已加入媒体库，AI 识别已排队</p>:<div className="transfer-stages">{stages.map(step=><span className={step.state==="completed"?"done":step.state} key={step.key}><i><b style={{transform:`scaleX(${Math.max(0,Math.min(1,step.progress||0))})`}}/></i><small>{step.label}</small><em>{step.state==="completed"?"完成":step.state==="active"?`${Math.round((step.progress||0)*100)}%`:step.state==="failed"?"失败":step.state==="cancelled"?"已取消":"等待"}</em></span>)}</div>}<div className="transfer-meta">{task.deduplicated&&<b>SHA-256 安全秒传</b>}{task.resume_mode==="offset"&&<b>断点续传</b>}{task.recovery_state==="available"&&<b>恢复副本已保留</b>}{task.requires_reupload&&<b className="failed">源文件已丢失，需重新上传</b>}{autoRetry&&<b>自动重试中</b>}{transferred&&<span>{transferred}</span>}</div>{!completed&&<p>{task.error||task.message||"等待更新"}</p>}</div><div className="transfer-actions">{task.can_retry&&<button disabled={operating} onClick={()=>void taskAction(task,"retry")}><RefreshCw className={operating?"spin":""}/>{task.failure_stage==="catalog"?"重新入库":"重试"}</button>}{task.can_cancel&&<button disabled={operating} className="danger-text" onClick={()=>void taskAction(task,"cancel")}>取消</button>}{task.can_discard&&<button disabled={operating} className="danger-text" onClick={()=>void taskAction(task,"discard")}><Trash2/>删除任务与副本</button>}</div></article>;
+  // purgeable 来自分页载荷，和当前页无关；没有它就退回"清理"（不编数字）。
+  const purgeable=uploadPage.purgeable;
+  const purgeableCount=purgeable?purgeable.failed+purgeable.cancelled+purgeable.completed:0;
+  const uploadStatusSelect=<label className="task-status-select"><span className="sr-only">上传状态</span><Select aria-label="上传状态" value={filters.status} onChange={event=>void applyFilters({...filters,status:event.target.value as UploadFilters["status"]})}><option value="all">全部任务</option><option value="active">{UPLOAD_STATUS_TEXT.receiving}</option><option value="failed">{UPLOAD_STATUS_TEXT.failed}</option><option value="completed">{UPLOAD_STATUS_TEXT.completed}</option><option value="cancelled">{UPLOAD_STATUS_TEXT.cancelled}</option></Select></label>;
+  const uploadControls=<form className="upload-task-filters" onSubmit={event=>{event.preventDefault();void applyFilters({...filters,query:queryDraft.trim()})}}><label><span>媒体库</span><Select value={filters.source_id} onChange={event=>void applyFilters({...filters,source_id:event.target.value})}><option value="">全部媒体库</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select></label><label className="upload-task-search"><span>搜索任务</span><input value={queryDraft} onChange={event=>setQueryDraft(event.target.value)} placeholder="文件名或标题"/><button className="secondary" disabled={paging}><Search/>搜索</button></label>{purgeable&&purgeableCount>0&&<span className="subtle-label">{purgeableCount} 条符合自动清理策略</span>}</form>;
+  const uploadSelectionBar=selected.size>0?<div className="upload-selection-bar" role="status"><strong>已选择 {selected.size} 条</strong><span/><button className="secondary" disabled={busy||![...selected].some(id=>visibleUploads.find(item=>item.id===id)?.can_retry)} onClick={()=>void bulkAction("retry")}><RefreshCw/>批量重试</button><button className="danger-text" disabled={busy||![...selected].some(id=>visibleUploads.find(item=>item.id===id)?.can_cancel)} onClick={()=>void bulkAction("cancel")}>批量取消</button><button className="danger-text upload-bulk-discard" disabled={busy||![...selected].some(id=>visibleUploads.find(item=>item.id===id)?.can_discard)} onClick={()=>void bulkAction("discard")}><Trash2/>删除所选</button><button className="icon-button" aria-label="清除选择" onClick={()=>setSelected(new Set())}><X/></button></div>:null;
+  // 原型 taskPage(true)：工具栏一行（类型分段 + 状态下拉），上传与下载共用同一张任务表。
+  const showUploads=tab!=="downloads";const showDownloads=tab!=="uploads";
+  const downloadsReady=runtimeLoad.phase==="ready"&&Boolean(runtime?.available);
+  const downloadRows=showDownloads&&downloadsReady?downloads:[];
+  const rowCount=(showUploads?visibleUploads.length+localRows.length:0)+downloadRows.length;
+
+  function toggleRowMenu(id:string){setRowMenu(current=>{const next=new Set(current);if(next.has(id))next.delete(id);else next.add(id);return next})}
+  // 状态只出现在状态列：行本身不带状态着色类，前导占位块对所有状态一视同仁。
+  function uploadTone(status:string){return status==="failed"?"failed":status==="cancelled"?"cancelled":status==="completed"?"ended":["queued","paused"].includes(status)?"waiting":"active"}
+  function uploadStageGlyph(task:UploadTask){
+    const stages=task.stages||[];const active=stages.findIndex(step=>step.state==="active");
+    const index=active>=0?active:(stages.length?stages.length-1:0);
+    return ["①","②","③","④"][Math.max(0,Math.min(3,index))]||"①";
   }
-  return <div className="page transfer-center"><header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><p className="eyebrow">传输中心</p><h1>传输中心</h1><p>统一查看浏览器上传、aria2 后台下载、媒体库写入和资料解析。</p></div><div className="page-heading-actions"><button className="secondary" onClick={()=>tab==="uploads"?reload():loadDownloads()}><RefreshCw/>刷新</button>{tab==="uploads"?<button className="primary continue-upload" onClick={onUpload}><Upload/>继续上传</button>:<button className="primary" onClick={()=>setShowAdd(true)}><Download/>新建下载</button>}</div></header>
-    <nav className="segment-nav transfer-tabs"><button className={tab==="uploads"?"active":""} onClick={()=>setTab("uploads")}>上传记录 {attentionCount>0&&<b aria-label={`${attentionCount} 条需要关注`}>{attentionCount}</b>}</button><button className={tab==="downloads"?"active":""} onClick={()=>setTab("downloads")}>后台下载 <b>{downloads.length}</b></button></nav>
-    {error&&<div className="error banner"><AlertCircle/>{error}</div>}{tab==="uploads"&&uploadControls}
-    {tab==="uploads"?<><div className="transfer-summary" role="status" aria-label={`上传记录：进行中 ${uploadPage.active_count}，失败 ${uploadPage.failed_count}，历史 ${historyCount}`}><span className="active"><Upload/>进行中 <b>{uploadPage.active_count}</b></span><span className={uploadPage.failed_count?"failed":""}><AlertCircle/>失败 <b>{uploadPage.failed_count}</b></span><span><Clock3/>历史 <b>{historyCount}</b></span></div><div className="transfer-list">{uploads.map(renderUploadTask)}{!uploads.length&&<div className="empty"><Upload/><h3>还没有上传记录</h3><p>点击“继续上传”，把视频导入本地或网盘媒体库。</p></div>}</div>{uploadPage.pages>1&&<nav className="transfer-pagination" aria-label="上传任务分页"><button className="secondary" disabled={paging||uploadPage.page<=1} onClick={()=>void changePage(uploadPage.page-1)}>上一页</button><span>第 {uploadPage.page} / {uploadPage.pages} 页<small>共 {uploadPage.total} 条</small></span><button className="secondary" disabled={paging||uploadPage.page>=uploadPage.pages} onClick={()=>void changePage(uploadPage.page+1)}>下一页</button></nav>}</>:<div className="transfer-list download-list">{runtimeLoad.phase==="loading"||runtimeLoad.phase==="idle"?<AsyncNotice label="正在检查 aria2 与后台下载…"/>:runtimeLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>后台下载状态加载失败</h3><p>{runtimeLoad.error}</p><button className="secondary" onClick={()=>void loadDownloads()}><RefreshCw/>重试</button></div>:<>{runtime&&!runtime.available&&<div className="warning-callout"><AlertCircle/><span><strong>系统 aria2c 不可用</strong>请先在飞牛中安装 aria2；ImageFind 不会私自下载另一套运行时。</span></div>}{downloads.map(task=>{const target=sources.find(source=>source.id===task.source_id);return <article key={task.id}><span className={`transfer-icon ${task.status}`}>{task.status==="completed"?<CheckCircle2/>:task.status==="failed"?<AlertCircle/>:<Download/>}</span><div className="transfer-main"><div><strong>{task.display_name}</strong><span>{labels[task.status]||task.status} · {Math.round(task.progress*100)}%</span></div><p className="transfer-target">目标：{target?.name||"媒体库"}/{task.relative_path} · {task.download_speed?`${formatSize(task.download_speed)}/s`:formatSize(task.total_bytes)}</p><i className="download-progress"><b style={{transform:`scaleX(${Math.max(0,Math.min(1,task.progress))})`}}/></i><p>{task.error||`${formatSize(task.completed_bytes)} / ${formatSize(task.total_bytes)}`}</p></div><div className="transfer-actions">{task.status==="downloading"&&<button onClick={()=>action(task,"pause")}><Pause/>暂停</button>}{task.status==="paused"&&<button onClick={()=>action(task,"resume")}><Play/>继续</button>}{task.status==="failed"&&<button onClick={()=>action(task,"retry")}><RefreshCw/>重试</button>}<button className="danger-text" onClick={()=>removeDownload(task)}><Trash2/>移除</button></div></article>})}{!downloads.length&&<div className="empty"><Download/><h3>还没有后台下载</h3><p>支持 HTTP/HTTPS/FTP、磁力链接和 Torrent。</p></div>}</>}</div>}
-    {showAdd&&<div className="modal-backdrop"><form className="dialog download-dialog" onSubmit={createDownload}><header><div><p className="eyebrow">后台下载</p><h2>新建后台下载</h2></div><button type="button" className="icon-button" onClick={()=>setShowAdd(false)}><X/></button></header><label>下载地址<input autoFocus value={url} onChange={event=>setUrl(event.target.value)} placeholder="https://…、ftp://… 或 magnet:?…"/></label><label>目标媒体库<select value={sourceId} onChange={event=>setSourceId(event.target.value)}>{writable.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select></label><label>保存目录<input value={relativePath} onChange={event=>setRelativePath(event.target.value)} placeholder="可留空，Torrent 会保留安全目录结构"/></label><button type="button" className="secondary wide" onClick={()=>torrentInput.current?.click()}><Folder/>选择 .torrent 文件</button><input ref={torrentInput} hidden type="file" accept=".torrent,application/x-bittorrent" onChange={event=>createTorrent(event.target.files?.[0])}/>{runtimeLoad.phase!=="ready"?<AsyncNotice compact label="正在检查 aria2…"/>:!runtime?.available&&<div className="error"><AlertCircle/>系统未安装 aria2c</div>}<footer><button type="button" className="secondary" onClick={()=>setShowAdd(false)}>取消</button><button className="primary" disabled={busy||runtimeLoad.phase!=="ready"||!runtime?.available||!url.trim()||!sourceId}>{busy?<RefreshCw className="spin"/>:<Download/>}开始下载</button></footer></form></div>}
+  // 副行只说"这一行还需要知道的额外信息"，不重复状态、不重复名字：
+  // (a) 失败原因 → (b) 进行中的已传输量 → (c) 仅当显示名是用户自定标题时才补文件名。
+  function uploadSubLine(task:UploadTask){
+    if(task.error)return `${task.filename} · ${task.error}`;
+    const moved=task.transferred_bytes||task.bytes_received||0;
+    if(!["completed","cancelled","failed"].includes(task.status)&&moved)return `已传输 ${formatSize(moved)} / ${formatSize(task.size_bytes)}`;
+    const userTitle=task.title?.trim()||"";
+    return userTitle&&userTitle!==task.filename?task.filename:"";
+  }
+  function uploadPercent(task:UploadTask){
+    if(["completed","cancelled","failed"].includes(task.status))return null;
+    const known=task.progress>0||["receiving","transferring","encrypting"].includes(task.status);
+    return known?Math.round(Math.max(0,Math.min(1,task.progress||0))*100):null;
+  }
+  function renderUploadTask(task:UploadTask){
+    const target=sources.find(source=>source.id===task.source_id);const autoRetry=task.status==="queued"&&!!task.retry_count;
+    const title=task.title?.trim()||cleanMediaTitle(task.filename);
+    const checked=selected.has(task.id);const operating=taskBusy.has(task.id);const menuOpen=rowMenu.has(task.id);
+    const tone=uploadTone(task.status);const percent=uploadPercent(task);
+    const terminal=["completed","cancelled","failed"].includes(task.status);
+    const primary=task.can_retry?{key:"retry" as const,label:"重试",name:"重新入库"}:task.can_cancel?{key:"cancel" as const,label:"取消",name:"取消上传"}:task.can_discard?{key:"discard" as const,label:"删除",name:"删除任务与副本"}:null;
+    const extras=([task.can_cancel&&primary?.key!=="cancel"?{key:"cancel" as const,label:"取消",name:"取消上传"}:null,task.can_discard&&primary?.key!=="discard"?{key:"discard" as const,label:"删除",name:"删除任务与副本"}:null,task.can_retry&&primary?.key!=="retry"?{key:"retry" as const,label:"重试",name:"重新上传"}:null] as Array<{key:"cancel"|"retry"|"discard";label:string;name:string}|null>).filter(Boolean) as Array<{key:"cancel"|"retry"|"discard";label:string;name:string}>;
+    const badge=task.deduplicated?"SHA-256 安全秒传":task.resume_mode==="offset"?"断点续传":task.recovery_state==="available"?"恢复副本已保留":autoRetry?"自动重试中":"";
+    return <article className={`transfer-row${checked?" selected":""}`} key={task.id} onClick={event=>{if((event.target as HTMLElement).closest("button,input,label,a,select"))return;if(selectMode){setSelected(current=>{const next=new Set(current);if(next.has(task.id))next.delete(task.id);else next.add(task.id);return next});return}openDetail("upload",task.id,task)}}>
+      <span className={`cell-thumb${task.thumbnail_url?" has-cover":""}`}>
+        <UploadThumb task={task} ordinal={uploadStageGlyph(task)}/>
+        {selectMode&&<label className="row-select"><input type="checkbox" aria-label={`选择 ${title}`} checked={checked} onChange={()=>setSelected(current=>{const next=new Set(current);if(next.has(task.id))next.delete(task.id);else next.add(task.id);return next})}/></label>}
+      </span>
+      <span className="cell-name"><strong>{title}</strong><span>{uploadSubLine(task)}</span></span>
+      <span className={`cell-status ${tone}`}>
+        <span className={`chip ${tone}`} title={badge||undefined} aria-label={`${title}：${uploadStatusText(task.status)}${badge?`，${badge}`:""}`}>{task.status==="failed"?<AlertCircle/>:task.status==="completed"?<CheckCircle2/>:task.status==="cancelled"?<X/>:<Upload/>}{uploadStatusText(task.status)}</span>
+        {!terminal&&(percent===null?<i className="cell-bar indeterminate" role="progressbar" aria-label={`${title}，百分比未知`}><b/></i>:<i className="cell-bar" role="progressbar" aria-label={`${title} 进度`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{width:`${percent}%`}}/></i>)}
+        {!terminal&&percent!==null&&<em className="cell-percent">{percent}%</em>}
+      </span>
+      <span className="cell-target"><Folder/><span>{target?.name||"—"}</span></span>
+      <span className="cell-time">{relativeTime(task.created_at)}</span>
+      <span className="cell-actions">
+        {primary&&<button type="button" className="primary" disabled={operating} onClick={()=>void taskAction(task,primary.key)} aria-label={`${primary.name} ${title}`}>{operating?<RefreshCw className="spin"/>:primary.key==="cancel"?<X/>:primary.key==="discard"?<Trash2/>:<RefreshCw/>}{primary.label}</button>}
+        {!!extras.length&&<span className="row-menu-wrap">
+          <button type="button" className="icon-button" aria-expanded={menuOpen} aria-haspopup="menu" aria-label={`${title} 的更多操作`} onClick={()=>toggleRowMenu(task.id)}><MoreVertical/></button>
+          {menuOpen&&<span className="row-more" role="menu">{extras.map(item=><button key={item.key} type="button" role="menuitem" className={item.key==="retry"?"":"danger-text"} disabled={operating} aria-label={`${item.name} ${title}`} onClick={()=>{toggleRowMenu(task.id);void taskAction(task,item.key)}}>{item.label}</button>)}</span>}
+        </span>}
+      </span>
+    </article>;
+  }
+
+  function queueTone(status:string){return status==="failed"?"failed":["waiting","paused","offline","needs-file"].includes(status)?"waiting":"active"}
+  async function cancelQueueEntry(entry:QueueEntry){
+    const title=entry.title?.trim()||cleanMediaTitle(entry.name);
+    if(!await appConfirm(`取消“${title}”`,"上传会停止，已上传到服务器的暂存数据会被清理；已取消的任务记录会保留，再次上传需要重新选择文件。",true))return;
+    onQueueCancel(entry.id);
+  }
+  // 本地队列行：还没有服务端会话的等待／暂停／需要重新选择文件的条目。它和上传、下载
+  // 共用同一张六列表，主操作只保留一个（暂停／继续／重试／重新选择），取消移进「更多」。
+  function renderQueueTask(entry:QueueEntry){
+    const target=sources.find(source=>source.id===entry.sourceId);
+    const title=entry.title?.trim()||cleanMediaTitle(entry.name);
+    const tone=queueTone(entry.status);
+    const percent=entry.status==="uploading"&&entry.size>0?Math.round(Math.max(0,Math.min(1,entry.progress))*100):null;
+    const menuOpen=rowMenu.has(entry.id);
+    const primary=entry.status==="paused"?{key:"resume" as const,label:"继续",name:"继续上传"}
+      :entry.status==="needs-file"?{key:"attach" as const,label:"重新选择",name:"重新选择原文件"}
+      :entry.status==="failed"?{key:"retry" as const,label:"重试",name:"重试上传"}
+      :entry.status==="offline"?null
+      :{key:"pause" as const,label:"暂停",name:"暂停上传"};
+    return <article className="transfer-row lane-upload queue-row" key={entry.id} onClick={event=>{if((event.target as HTMLElement).closest("button,input,label,a,select"))return;openDetail("upload",entry.id,queueToTask(entry))}}>
+      <span className="cell-thumb"><b className="thumb-glyph" aria-hidden="true">待</b></span>
+      <span className="cell-name"><strong>{title}</strong><span>{(entry.stage==="hashing"&&entry.status==="uploading"?`正在检查重复文件 ${Math.round((entry.hashProgress||0)*100)}%`:entry.error?`${entry.sourcePath||entry.name} · ${entry.error}`:null)||(entry.status==="needs-file"?"刷新后需要重新选择原文件，已确认的分块会保留":`${entry.sourcePath||entry.name} · ${formatSize(entry.size)}`)}</span></span>
+      <span className={`cell-status ${tone}`}>
+        <span className={`chip ${tone}`}>{entry.status==="failed"?<AlertCircle/>:entry.status==="paused"?<Pause/>:<Upload/>}{QUEUE_STATUS_TEXT[entry.status]||"待上传"}</span>
+        {entry.status==="uploading"&&(percent===null?<i className="cell-bar indeterminate" role="progressbar" aria-label={`${title}，百分比未知`}><b/></i>:<i className="cell-bar" role="progressbar" aria-label={`${title} 进度`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{width:`${percent}%`}}/></i>)}
+        {entry.status==="uploading"&&percent!==null&&<em className="cell-percent">{percent}%</em>}
+      </span>
+      <span className="cell-target"><Folder/><span>{target?.name||"—"}</span></span>
+      <span className="cell-time">{relativeTime(new Date(entry.createdAt).toISOString())}</span>
+      <span className="cell-actions">
+        {primary&&<button type="button" className="primary" aria-label={`${primary.name} ${title}`} onClick={()=>{if(primary.key==="pause")onQueuePause(entry.id);else if(primary.key==="resume")onQueueResume(entry.id);else if(primary.key==="retry")onQueueRetry(entry.id);else{attachTarget.current=entry.id;attachInput.current?.click()}}}>{primary.key==="pause"?<Pause/>:primary.key==="resume"?<Play/>:primary.key==="attach"?<Folder/>:<RefreshCw/>}{primary.label}</button>}
+        <span className="row-menu-wrap">
+          <button type="button" className="icon-button" aria-expanded={menuOpen} aria-haspopup="menu" aria-label={`${title} 的更多操作`} onClick={()=>toggleRowMenu(entry.id)}><MoreVertical/></button>
+          {menuOpen&&<span className="row-more" role="menu"><button type="button" role="menuitem" className="danger-text" onClick={()=>{toggleRowMenu(entry.id);void cancelQueueEntry(entry)}}>取消并清理暂存</button></span>}
+        </span>
+      </span>
+    </article>;
+  }
+
+  // 后台下载行：与上传行共用原型 .task-row 的六列骨架（前导块 + 名称 / 状态·进度 /
+  // 来源·目标 / 时间 / 操作），因此「全部」标签下两类任务可以排在**同一张表**里。
+  function renderDownloadTask(task:DownloadTask){
+    const target=sources.find(source=>source.id===task.source_id);const tone=task.status==="failed"?"failed":task.status==="completed"?"ended":["queued","paused"].includes(task.status)?"waiting":"active";
+    const title=task.display_name;const menuOpen=rowMenu.has(task.id);const terminal=["completed","failed","cancelled"].includes(task.status);
+    const percent=terminal?null:["downloading","paused"].includes(task.status)||task.progress>0?Math.round(Math.max(0,Math.min(1,task.progress||0))*100):null;
+    const primary=task.status==="downloading"?{key:"pause" as const,label:"暂停",name:"暂停下载"}:task.status==="paused"?{key:"resume" as const,label:"继续",name:"继续下载"}:task.status==="failed"?{key:"retry" as const,label:"重试",name:"重试下载"}:null;
+    return <article className={`transfer-row lane-download ${tone}`} key={task.id} onClick={event=>{if((event.target as HTMLElement).closest("button,input,label,a,select"))return;openDetail("download",task.id,task)}}>
+      <span className="cell-thumb kind kind-download"><b className="thumb-glyph" aria-hidden="true">{({url:"HTTP",magnet:"磁力",torrent:"种子"} as Record<string,string>)[task.kind]||"下载"}</b></span>
+      <span className="cell-name"><strong>{title}</strong><span>{[task.error||labels[task.status]||task.status,task.download_speed?`${formatSize(task.download_speed)}/s`:"",(task.files||[]).length?`${(task.files||[]).length} 个文件`:""].filter(Boolean).join(" · ")}</span></span>
+      <span className={`cell-status ${tone}`}>
+        <span className={`chip ${tone}`}>{task.status==="completed"?<CheckCircle2/>:task.status==="failed"?<AlertCircle/>:<Download/>}{labels[task.status]||task.status}</span>
+        {!terminal&&(percent===null?<i className="cell-bar indeterminate" role="progressbar" aria-label={`${title}，百分比未知`}><b/></i>:<i className="cell-bar" role="progressbar" aria-label={`${title} 进度`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{width:`${percent}%`}}/></i>)}
+        {percent!==null&&<em className="cell-percent">{percent}%</em>}
+      </span>
+      <span className="cell-target"><Folder/><span>{target?[target.name,task.relative_path].filter(Boolean).join("/"):"—"}</span></span>
+      <span className="cell-time">{relativeTime(task.created_at)}</span>
+      <span className="cell-actions">
+        {primary&&<button type="button" className="primary" onClick={()=>void action(task,primary.key)} aria-label={`${primary.name} ${title}`}>{primary.key==="pause"?<Pause/>:primary.key==="resume"?<Play/>:<RefreshCw/>}{primary.label}</button>}
+        <span className="row-menu-wrap"><button type="button" className="icon-button" aria-expanded={menuOpen} aria-haspopup="menu" aria-label={`${title} 的更多操作`} onClick={()=>toggleRowMenu(task.id)}><MoreVertical/></button>{menuOpen&&<span className="row-more" role="menu"><button type="button" role="menuitem" className="danger-text" onClick={()=>{toggleRowMenu(task.id);void removeDownload(task)}}>移除下载</button></span>}</span>
+      </span>
+    </article>;
+  }
+
+  return <div className="page transfer-center"><PageHead title={PAGE_HEAD.uploads.title} subtitle={PAGE_HEAD.uploads.subtitle} back actions={<><button className="secondary" onClick={()=>setShowAdd(true)}><Download/>{PAGE_ACTIONS.newDownload}</button>{showUploads&&<button className="primary continue-upload" onClick={onUpload}><Upload/>{PAGE_ACTIONS.uploadVideo}</button>}</>}/>
+    {purgeOpen&&<UploadPurgeDialog onClose={()=>setPurgeOpen(false)} onDone={async(freed,removed)=>{setLastPurge({freed,removed});setSelected(new Set());toast(`已删除 ${removed} 条记录，释放 ${formatSize(freed)}`);setRowMenu(new Set());setDetail(null);await refreshUploadView(true)}}/>}
+    {lastPurge&&<p className="status-line purge-result" role="status"><CheckCircle2/>上次清理删除 {lastPurge.removed} 条，实际释放 {formatSize(lastPurge.freed)}<button type="button" className="link-button" onClick={()=>setLastPurge(null)}>知道了</button></p>}
+    {error&&<div className="error banner"><AlertCircle/>{error}</div>}
+    <div className="toolbar task-toolbar">
+      <nav className="tabs transfer-tabs" role="group" aria-label="传输任务">
+        {([["all",TASK_TABLE.uploadTypes[0]],["uploads",TASK_TABLE.uploadTypes[1]],["downloads",TASK_TABLE.uploadTypes[2]]] as Array<["all"|"uploads"|"downloads",string]>).map(([key,label])=><button key={key} type="button" aria-pressed={tab===key} className={`tab ${tab===key?"active":""}`} onClick={()=>setTab(key)}>{label}{key==="uploads"&&attentionCount>0&&<b aria-label={`${attentionCount} 条需要关注`}>{attentionCount}</b>}{key==="downloads"&&downloads.length>0&&<b>{downloads.length}</b>}</button>)}
+      </nav>
+      <button type="button" className={`icon-button upload-more-filters${moreFilters?" active":""}`} aria-expanded={moreFilters} aria-label="更多筛选与传输工具" onClick={()=>setMoreFilters(value=>!value)}><SlidersHorizontal/></button>
+      {/* 「选择」模式：默认不显示缩略图上的多选框，进入后才出现；此时点卡片是选择，
+          离开选择模式后点卡片是打开详情，两种操作互不干扰。 */}
+      {showUploads&&<button type="button" className={`icon-button upload-select-toggle${selectMode?" active":""}`} aria-pressed={selectMode} aria-label="选择" title={selectMode?"退出选择":"选择"} onClick={()=>{setSelectMode(current=>!current);setSelected(new Set())}}><CheckCircle2/></button>}
+      <button type="button" className="icon-button upload-purge-open" aria-label={`清理上传记录${purgeable&&purgeableCount?` · ${purgeableCount} 条符合自动清理策略`:""}`} title={purgeable&&purgeableCount?`自动清理策略：${purgeableCount} 条`:"清理上传记录"} disabled={busy} onClick={()=>setPurgeOpen(true)}><Trash2/></button>
+      <button type="button" className="icon-button" aria-label="刷新传输列表" disabled={showUploads?paging:runtimeLoad.refreshing} onClick={()=>{if(showUploads)void refreshUploadView();else void loadDownloads()}}><RefreshCw className={(showUploads?paging:runtimeLoad.refreshing)?"spin":""}/></button>
+      <span className="push"/>
+      {showUploads?uploadStatusSelect:null}
+    </div>
+    {moreFilters&&<div className="task-more-panel">{showUploads&&uploadControls}{showDownloads&&<p className="subtle-label">{runtimeLoad.phase==="ready"?(runtime?.available?`aria2 ${runtime.running?"运行中":"已就绪"}`:"系统未安装 aria2c"):"正在检查 aria2…"}</p>}</div>}
+    {!isMobile&&uploadSelectionBar}{mobilePanel&&<Sheet title="筛选与更多" onClose={()=>setMobilePanel(false)}><div className="panel-controls">{uploadStatusSelect}{uploadControls}<button className="secondary" onClick={()=>{setMobilePanel(false);setTab("downloads");setShowAdd(true)}}><Download/>新建下载</button><button className="secondary" onClick={()=>{setMobilePanel(false);onTasks()}}>AI 与扫描任务</button></div></Sheet>}
+    {/* 原型 taskPage 的任务表：表头常驻，行只有「名称 / 状态·进度 / 来源·目标 / 时间 / 操作」。 */}
+    <div className="data-table transfer-table">
+      <div className="row-head-line" aria-hidden="true"><span className="cell-thumb-spacer"/><span className="cell-name">{TASK_TABLE.uploadHeaders[0]}</span><span className="cell-status">{TASK_TABLE.uploadHeaders[1]}</span><span className="cell-target">{TASK_TABLE.uploadHeaders[2]}</span><span className="cell-time">{TASK_TABLE.uploadHeaders[3]}</span><span className="cell-actions">{TASK_TABLE.uploadHeaders[4]}</span></div>
+      <div className="transfer-list">
+        {showUploads&&localRows.filter(entry=>(filters.status!=="failed"||["failed","needs-file"].includes(entry.status))&&(filters.status!=="completed"&&filters.status!=="cancelled")&&(!filters.source_id||entry.sourceId===filters.source_id)&&(!filters.query||`${entry.name} ${entry.sourcePath||""} ${entry.title}`.toLowerCase().includes(filters.query.toLowerCase()))).map(renderQueueTask)}
+        {showUploads&&visibleUploads.map(renderUploadTask)}
+        {downloadRows.map(renderDownloadTask)}
+        {!rowCount&&<div className="empty">{showUploads?<Upload/>:<Download/>}<h3>{showUploads?"没有符合条件的上传记录":"还没有后台下载"}</h3><p>{showUploads?"调整筛选条件，或点击顶栏的“上传视频”导入新视频。":"支持 HTTP/HTTPS/FTP、磁力链接和 Torrent。"}</p></div>}
+      </div>
+      <div className="table-end"><span>本页 {rowCount} 条{showUploads&&showDownloads&&visibleUploads.length?` · 上传 ${visibleUploads.length}`:""}{showUploads&&showDownloads&&downloadRows.length?` · 下载 ${downloadRows.length}`:""}</span><span>{showUploads?`历史 ${historyCount} 条 · 每 5 秒自动刷新`:"每 2 秒自动刷新"}</span></div>
+    </div>
+    {showUploads&&visiblePage.pages>1&&<nav className="transfer-pagination" aria-label="上传任务分页"><button className="secondary" disabled={paging||visiblePage.page<=1} onClick={()=>void changePage(visiblePage.page-1)}>上一页</button><span>第 {visiblePage.page} / {visiblePage.pages} 页<small>共 {visiblePage.total} 条</small></span><button className="secondary" disabled={paging||visiblePage.page>=visiblePage.pages} onClick={()=>void changePage(visiblePage.page+1)}>下一页</button></nav>}
+    <p className="note"><Activity/><button type="button" className="link-button" onClick={onTasks}>AI 识别与来源扫描的进度在任务中心</button></p>
+    {detail&&detailTask&&<TransferDetail kind={detail.kind} task={detailTask} target={sources.find(source=>source.id===detailTask.source_id)} statusText={detail.kind==="upload"?uploadStatusText(detailTask.status):(labels[detailTask.status]||detailTask.status)} onClose={()=>setDetail(null)}/>}
+    {/* 重新选择原文件：核对文件名、大小与内容指纹后从服务端已确认分块继续。 */}
+    <div className="storage-location-actions"><button className="secondary" onClick={()=>void uploadQueue.retryFailed()}>重试本地失败任务</button><button className="secondary" onClick={()=>{attachTarget.current="";attachInput.current?.click()}}>批量重新选择失败文件</button><button className="secondary" onClick={()=>void navigator.clipboard.writeText([...queue.filter(e=>["failed","needs-file"].includes(e.status)).map(e=>`${e.sourcePath||e.name}\t${e.size} 字节\t${e.stage||"读取文件"}\t${e.error||"需要重新选择原文件"}`),...visibleUploads.filter(t=>t.status==="failed").map(t=>`${t.filename}\t${t.size_bytes} 字节\t${t.failure_stage||"转存"}\t${t.error||"上传失败"}`)].join("\n")).catch(reason=>setError((reason as Error).message))}>复制失败清单</button></div><input ref={attachInput} hidden multiple type="file" accept="video/*,.mkv,.avi,.wmv,.ts,.m2ts" onChange={async event=>{const files=Array.from(event.target.files||[]);const file=files[0];const id=attachTarget.current;event.currentTarget.value="";attachTarget.current="";if(!file)return;if(!id){const result=await uploadQueue.attachFiles(files);setError(result.errors.join("；"));return}const result=await onQueueAttach(id,file);if(!result.ok)setError(result.error||"无法继续该任务")}}/>
+    {showAdd&&<ModalBackdrop className="modal-backdrop"><form className="dialog download-dialog" onSubmit={createDownload}><header><div><p className="eyebrow">后台下载</p><h2>新建后台下载</h2></div><button type="button" className="icon-button" onClick={()=>setShowAdd(false)}><X/></button></header><label>下载地址<input autoFocus value={url} onChange={event=>setUrl(event.target.value)} placeholder="https://…、ftp://… 或 magnet:?…"/></label><label>目标媒体库<Select value={sourceId} onChange={event=>setSourceId(event.target.value)}>{writable.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select></label><label>保存目录<input value={relativePath} onChange={event=>setRelativePath(event.target.value)} placeholder="可留空，Torrent 会保留安全目录结构"/></label><button type="button" className="secondary wide" onClick={()=>torrentInput.current?.click()}><Folder/>选择 .torrent 文件</button><input ref={torrentInput} hidden type="file" accept=".torrent,application/x-bittorrent" onChange={event=>createTorrent(event.target.files?.[0])}/>{runtimeLoad.phase==="error"?<div className="error"><AlertCircle/>无法检查下载服务，请重试。<button type="button" className="link-button" onClick={()=>void loadDownloads()}>重试</button></div>:runtimeLoad.phase!=="ready"?<AsyncNotice compact label="正在检查 aria2…"/>:!runtime?.available&&<div className="error"><AlertCircle/>系统未安装 aria2c</div>}<footer><button type="button" className="secondary" onClick={()=>setShowAdd(false)}>取消</button><button className="primary" disabled={busy||runtimeLoad.phase!=="ready"||!runtime?.available||!url.trim()||!sourceId}>{busy?<RefreshCw className="spin"/>:<Download/>}开始下载</button></footer></form></ModalBackdrop>}
   </div>;
 }
 
-function ActorsPage({actors,people,reload,onSearch}:{actors:Actor[];people:Person[];reload:()=>void;onSearch:(name:string)=>void}){
-  const [tab,setTab]=useState<"actors"|"people">("actors");const [actorEdit,setActorEdit]=useState<Actor|"new"|null>(null);const [personEdit,setPersonEdit]=useState<Person|null>(null);
-  return <div className="page"><header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><p className="eyebrow">演员与人物</p><h1>演员与人物</h1><p>演员资料可以关联本地 AI 聚类的人物；命名、合并和拆分不会上传人脸。</p></div><div className="page-heading-actions"><button className={tab==="actors"?"secondary active":"secondary"} onClick={()=>setTab("actors")}>演员资料</button><button className={tab==="people"?"secondary active":"secondary"} onClick={()=>setTab("people")}>AI 人物</button>{tab==="actors"&&<button className="primary" onClick={()=>setActorEdit("new")}><Plus/>添加演员</button>}</div></header>
-    {tab==="actors"?<div className="actor-grid">{actors.map(actor=><article key={actor.id}><span>{actor.thumbnail_url?<img src={appMediaUrl(actor.thumbnail_url)} alt={actor.name}/>:<UserCircle2/>}</span><h3>{actor.name}</h3><p>{actor.video_count||0} 部影片{actor.person_id?" · 已关联人物":" · 未关联人物"}</p><div className="actor-actions"><button onClick={()=>onSearch(actor.name)}>查看影片</button><button onClick={()=>setActorEdit(actor)}><Pencil/>管理</button></div></article>)}{!actors.length&&<div className="empty"><Users/><h3>尚未添加演员</h3><p>添加演员后可以关联 AI 识别的人物。</p></div>}</div>:<div className="actor-grid people-grid">{people.filter(person=>!person.hidden).map(person=><article key={person.id}><span>{person.thumbnail_url?<img src={appMediaUrl(person.thumbnail_url)} alt={person.name}/>:<UserCircle2/>}</span><h3>{person.name}</h3><p>{person.face_count} 张人脸{person.actor_id?" · 已关联演员":""}</p><button onClick={()=>setPersonEdit(person)}><Pencil/>管理人物</button></article>)}{!people.length&&<div className="empty"><Users/><h3>尚未识别人物</h3><p>安装人物模型并重新索引视频后会在这里显示。</p></div>}</div>}
+function PersonDetail({person,onBack,onRename,onPlay}:{person:Person;onBack:()=>void;onRename:()=>void;onPlay:(video:Video)=>void}){
+  const [items,setItems]=useState<Video[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState("");const [retry,setRetry]=useState(0);
+  useEffect(()=>{let active=true;setLoading(true);setError("");async function load(){try{const faces=await api<Array<{video_id:string}>>(`/people/${person.id}/faces`);const ids=[...new Set(faces.map(face=>face.video_id))];const results=await Promise.allSettled(ids.map(id=>api<Video>(`/videos/${encodeURIComponent(id)}`)));if(!active)return;setItems(results.flatMap(result=>result.status==="fulfilled"?[result.value]:[]));if(results.some(result=>result.status==="rejected"))setError("部分关联视频暂时无法读取，请重试。")}catch(reason){if(active)setError((reason as Error).message)}finally{if(active)setLoading(false)}}void load();return()=>{active=false}},[person.id,retry]);
+  return <section className="person-detail"><button className="text-link" onClick={onBack}><ArrowLeft/>返回人物</button><header className="profile-head"><span className="person-detail-avatar"><UserCircle2/></span><div className="grow"><h1>{person.name}</h1><p>{loading?"正在读取关联影片…":`${items.length} 部相关视频`}</p></div><button className="secondary" onClick={onRename}><Pencil/>命名人物</button></header>{error&&<div className="error"><AlertCircle/>{error}<button className="secondary" onClick={()=>setRetry(value=>value+1)}>重试</button></div>}{loading?<AsyncNotice label="正在读取人物关联影片…"/>:items.length?<div className="video-grid">{items.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={false}/>)}</div>:!error&&<div className="empty"><Users/><h3>暂时没有关联影片</h3><p>人物识别完成后，相关影像会出现在这里。</p></div>}</section>;
+}
+
+function ActorsPage({actors,people,reload,onTasks,onPlay}:{actors:Actor[];people:Person[];reload:()=>void;onTasks:()=>void;onPlay:(video:Video)=>void}){
+  const [actorEdit,setActorEdit]=useState<Actor|"new"|null>(null);const [personEdit,setPersonEdit]=useState<Person|null>(null);
+  const [personId,setPersonId]=useState<string|null>(()=>window.history.state?.imagefindPersonDetail||null);
+  useEffect(()=>{const restore=(event:PopStateEvent)=>setPersonId(event.state?.imagefindPersonDetail||null);window.addEventListener("popstate",restore);return()=>window.removeEventListener("popstate",restore)},[]);
+  const selectedPerson=people.find(person=>person.id===personId);
+  const openPerson=(person:Person)=>{window.history.pushState({...window.history.state,imagefindPersonDetail:person.id},"");setPersonId(person.id);scrollInstant()};
+  if(selectedPerson)return <div className="page actors-page"><PersonDetail person={selectedPerson} onBack={()=>window.history.back()} onRename={()=>setPersonEdit(selectedPerson)} onPlay={onPlay}/>{personEdit&&<PersonEditor value={personEdit} people={people} onClose={()=>setPersonEdit(null)} onSaved={()=>{setPersonEdit(null);reload()}}/>}</div>;
+  const visiblePeople=people.filter(person=>!person.hidden);
+  // 按原型 peoplePage：页头只有标题 + 副标题（无分段），页头动作是「命名人物」与「添加演员」；
+  // 顺序也是原型的：行内提示在网格**上方**，网格之后才是「人物识别说明」面板。
+  // 演员资料与 AI 人物不再各占一个分段，统一并入同一张网格（原型只有一张网格）。
+  return <div className="page actors-page"><PageHead title={PAGE_HEAD.people.title} subtitle={PAGE_HEAD.people.subtitle} back actions={<><button className="secondary" onClick={()=>visiblePeople[0]&&setPersonEdit(visiblePeople[0])} disabled={!visiblePeople.length}><Pencil/>命名人物</button><button className="primary" onClick={()=>setActorEdit("new")}><Plus/>添加演员</button></>}/>
+    {/* 行内提示在网格上方（原型位置）。PEOPLE_NOTE 是正式版的真实说明，
+        原型那句「人物信息仅为演示…」是演示免责声明，不迁移。 */}
+    <p className="note people-note" role="note"><ShieldCheck/>{PEOPLE_NOTE}</p>
+    <div className="people-grid actor-grid">
+      {visiblePeople.map(person=><article role="button" tabIndex={0} aria-label={`查看 ${person.name}`} key={person.id} onClick={()=>openPerson(person)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();openPerson(person)}}}><span>{person.thumbnail_url?<img src={appMediaUrl(person.thumbnail_url)} alt={person.name}/>:<UserCircle2/>}</span><h3>{person.name}</h3><p>{person.face_count||0} 张已识别人脸</p></article>)}
+      {actors.map(actor=><article role="button" tabIndex={0} aria-label={`管理 ${actor.name}`} key={actor.id} onClick={()=>setActorEdit(actor)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();setActorEdit(actor)}}}><span>{actor.thumbnail_url?<img src={appMediaUrl(actor.thumbnail_url)} alt={actor.name}/>:<UserCircle2/>}</span><h3>{actor.name}</h3><p>{actor.video_count||0} 部相关视频</p></article>)}
+      {!visiblePeople.length&&!actors.length&&<div className="empty"><Users/><h3>尚未添加演员</h3><p>添加演员后可以关联 AI 识别的人物。</p></div>}
+    </div>
+    <section className="panel people-note-panel">
+      <h2>{SECTIONS.peopleNotice.title}</h2>
+      <h3>先识别，再由你确认</h3>
+      <p>系统会将视频中相似的人物整理在一起。你可以浏览相关片段，再为人物命名。</p>
+      <button type="button" className="text-link" onClick={onTasks}>查看识别任务 <ChevronRight/></button>
+    </section>
     {actorEdit&&<ActorEditor value={actorEdit==="new"?undefined:actorEdit} actors={actors} people={people} onClose={()=>setActorEdit(null)} onSaved={()=>{setActorEdit(null);reload()}}/>}{personEdit&&<PersonEditor value={personEdit} people={people} onClose={()=>setPersonEdit(null)} onSaved={()=>{setPersonEdit(null);reload()}}/>}
   </div>;
 }
-
 function ActorEditor({value,actors,people,onClose,onSaved}:{value?:Actor;actors:Actor[];people:Person[];onClose:()=>void;onSaved:()=>void}){
   const [name,setName]=useState(value?.name||"");const [aliases,setAliases]=useState(value?.aliases?.join("，")||"");const [personId,setPersonId]=useState(value?.person_id||"");const [mergeTarget,setMergeTarget]=useState("");const [error,setError]=useState("");
   async function save(event:FormEvent){event.preventDefault();try{await api(value?`/actors/${value.id}`:"/actors",{method:value?"PATCH":"POST",body:JSON.stringify({name,aliases:aliases.split(/[,，]/).map(item=>item.trim()).filter(Boolean),person_id:personId||null})});onSaved()}catch(reason){setError((reason as Error).message)}}
   async function merge(){if(!value||!mergeTarget)return;await api(`/actors/${mergeTarget}/merge`,{method:"POST",body:JSON.stringify({source_ids:[value.id]})});onSaved()}
   async function remove(){if(!value||!await appConfirm(`删除演员“${value.name}”`,"只会删除演员资料，影片文件不会删除。",true))return;await api(`/actors/${value.id}`,{method:"DELETE"});onSaved()}
-  return <div className="modal-backdrop"><form className="dialog" onSubmit={save}><header><div><p className="eyebrow">演员资料</p><h2>{value?"管理演员":"添加演员"}</h2></div><button type="button" className="icon-button" onClick={onClose}><X/></button></header><label>演员名称<input required value={name} onChange={event=>setName(event.target.value)}/></label><label>别名（逗号分隔）<input value={aliases} onChange={event=>setAliases(event.target.value)}/></label><label>关联 AI 人物<select value={personId} onChange={event=>setPersonId(event.target.value)}><option value="">暂不关联</option>{people.map(person=><option value={person.id} key={person.id}>{person.name} · {person.face_count} 张人脸</option>)}</select></label>{value&&<div className="management-row"><select value={mergeTarget} onChange={event=>setMergeTarget(event.target.value)}><option value="">选择合并目标</option>{actors.filter(actor=>actor.id!==value.id).map(actor=><option value={actor.id} key={actor.id}>{actor.name}</option>)}</select><button type="button" onClick={merge}>合并</button><button type="button" className="danger-text" onClick={remove}>删除演员</button></div>}{error&&<div className="error"><AlertCircle/>{error}</div>}<footer><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary"><Pencil/>保存</button></footer></form></div>;
+  return <ModalBackdrop className="modal-backdrop"><form className="dialog" onSubmit={save}><header><div><p className="eyebrow">演员资料</p><h2>{value?"管理演员":"添加演员"}</h2></div><button type="button" className="icon-button" onClick={onClose}><X/></button></header><label>演员名称<input required value={name} onChange={event=>setName(event.target.value)}/></label><label>别名（逗号分隔）<input value={aliases} onChange={event=>setAliases(event.target.value)}/></label><label>关联 AI 人物<Select value={personId} onChange={event=>setPersonId(event.target.value)}><option value="">暂不关联</option>{people.map(person=><option value={person.id} key={person.id}>{person.name} · {person.face_count} 张人脸</option>)}</Select></label>{value&&<div className="management-row"><Select value={mergeTarget} onChange={event=>setMergeTarget(event.target.value)}><option value="">选择合并目标</option>{actors.filter(actor=>actor.id!==value.id).map(actor=><option value={actor.id} key={actor.id}>{actor.name}</option>)}</Select><button type="button" onClick={merge}>合并</button><button type="button" className="danger-text" onClick={remove}>删除演员</button></div>}{error&&<div className="error"><AlertCircle/>{error}</div>}<footer><button type="button" className="secondary" onClick={onClose}>取消</button><button className="primary"><Pencil/>保存</button></footer></form></ModalBackdrop>;
 }
 
 function PersonEditor({value,people,onClose,onSaved}:{value:Person;people:Person[];onClose:()=>void;onSaved:()=>void}){
@@ -1029,23 +1709,49 @@ function PersonEditor({value,people,onClose,onSaved}:{value:Person;people:Person
   async function save(){await api(`/people/${value.id}`,{method:"PATCH",body:JSON.stringify({name,hidden})});onSaved()}
   async function merge(){if(!mergeTarget)return;await api(`/people/${mergeTarget}/merge`,{method:"POST",body:JSON.stringify({source_ids:[value.id]})});onSaved()}
   async function split(){if(!selected.length)return;await api(`/people/${value.id}/split`,{method:"POST",body:JSON.stringify({face_ids:selected,name:splitName})});onSaved()}
-  return <div className="modal-backdrop"><section className="dialog person-dialog"><header><div><p className="eyebrow">人物管理</p><h2>管理 AI 人物</h2></div><button className="icon-button" onClick={onClose}><X/></button></header><div className="form-row"><label>人物名称<input value={name} onChange={event=>setName(event.target.value)}/></label><label className="check"><input type="checkbox" checked={hidden} onChange={event=>setHidden(event.target.checked)}/>隐藏该人物</label></div><div className="face-grid">{faces.map(face=><label key={face.id}><input type="checkbox" checked={selected.includes(face.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,face.id]:current.filter(id=>id!==face.id))}/><img src={appMediaUrl(face.thumbnail_url)} alt={face.video_title}/><span>{face.video_title}<small>{formatTime(face.timestamp_ms)}</small></span></label>)}</div><div className="management-row"><input value={splitName} onChange={event=>setSplitName(event.target.value)} placeholder="拆分后人物名称（可选）"/><button onClick={split} disabled={!selected.length}>拆分所选人脸</button></div><div className="management-row"><select value={mergeTarget} onChange={event=>setMergeTarget(event.target.value)}><option value="">选择合并目标人物</option>{people.filter(person=>person.id!==value.id).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</select><button onClick={merge} disabled={!mergeTarget}>合并到目标</button></div>{error&&<div className="error"><AlertCircle/>{error}</div>}<footer><button className="secondary" onClick={onClose}>取消</button><button className="primary" onClick={save}><Pencil/>保存</button></footer></section></div>;
+  return <ModalBackdrop className="modal-backdrop"><section className="dialog person-dialog"><header><div><p className="eyebrow">人物管理</p><h2>管理 AI 人物</h2></div><button className="icon-button" onClick={onClose}><X/></button></header><div className="form-row"><label>人物名称<input value={name} onChange={event=>setName(event.target.value)}/></label><label className="check"><input type="checkbox" checked={hidden} onChange={event=>setHidden(event.target.checked)}/>隐藏该人物</label></div><div className="face-grid">{faces.map(face=><label key={face.id}><input type="checkbox" checked={selected.includes(face.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,face.id]:current.filter(id=>id!==face.id))}/><img src={appMediaUrl(face.thumbnail_url)} alt={face.video_title}/><span>{face.video_title}<small>{formatTime(face.timestamp_ms)}</small></span></label>)}</div><div className="management-row"><input value={splitName} onChange={event=>setSplitName(event.target.value)} placeholder="拆分后人物名称（可选）"/><button onClick={split} disabled={!selected.length}>拆分所选人脸</button></div><div className="management-row"><Select value={mergeTarget} onChange={event=>setMergeTarget(event.target.value)}><option value="">选择合并目标人物</option>{people.filter(person=>person.id!==value.id).map(person=><option key={person.id} value={person.id}>{person.name}</option>)}</Select><button onClick={merge} disabled={!mergeTarget}>合并到目标</button></div>{error&&<div className="error"><AlertCircle/>{error}</div>}<footer><button className="secondary" onClick={onClose}>取消</button><button className="primary" onClick={save}><Pencil/>保存</button></footer></section></ModalBackdrop>;
 }
 
-function ProfilePage({profile,preferences,onPreferences,onProfile,onLogout,onPlay,masked,accessMode}:{profile:Profile|null;preferences:Preferences;onPreferences:(value:Partial<Preferences>)=>void;onProfile:(value:Profile)=>void;onLogout:()=>void;onPlay:(video:Video,position?:number)=>void;masked:boolean;accessMode:AccessMode}){
-  const [tab,setTab]=useState<"overview"|"favorites"|"likes"|"history"|"account">("overview");const [items,setItems]=useState<Video[]>([]);const [busy,setBusy]=useState(true);const [error,setError]=useState("");const [managing,setManaging]=useState(false);const [selected,setSelected]=useState<string[]>([]);
+function ProfilePage({profile,preferences,onPreferences,onProfile,onLogout,onPlay,onBrowse,masked,accessMode}:{profile:Profile|null;preferences:Preferences;onPreferences:(value:Partial<Preferences>)=>void;onProfile:(value:Profile)=>void;onLogout:()=>void;onPlay:(video:Video,position?:number)=>void;onBrowse:()=>void;masked:boolean;accessMode:AccessMode}){
+  type ProfileTab="favorites"|"likes"|"history"|"account";
+  const [tab,setTabState]=useState<ProfileTab>(()=>{const value=window.history.state?.profileTab||sessionStorage.getItem("imagefind:profile-tab");return ["favorites","likes","history","account"].includes(value)?value:"favorites"});
+  const setTab=(value:ProfileTab)=>{setTabState(value);sessionStorage.setItem("imagefind:profile-tab",value);window.history.replaceState({...window.history.state,profileTab:value},"")};
+  useEffect(()=>{const sync=()=>{const value=window.history.state?.profileTab||sessionStorage.getItem("imagefind:profile-tab");if(["favorites","likes","history","account"].includes(value))setTabState(value)};window.addEventListener("imagefind-profile-tab",sync);window.addEventListener("popstate",sync);return()=>{window.removeEventListener("imagefind-profile-tab",sync);window.removeEventListener("popstate",sync)}},[]);const [items,setItems]=useState<Video[]>([]);const [busy,setBusy]=useState(true);const [error,setError]=useState("");const [managing,setManaging]=useState(false);const [selected,setSelected]=useState<string[]>([]);
+  const [editing,setEditing]=useState(false);
   const [nickname,setNickname]=useState(profile?.nickname||"");const [passwords,setPasswords]=useState({current_password:"",new_password:"",confirm:""});
   useEffect(()=>setNickname(profile?.nickname||""),[profile?.nickname]);
-  const loadItems=useCallback(async()=>{if(tab==="account")return;const query={overview:"?continue_only=true&sort=last_played&limit=20",favorites:"?favorite=true&limit=200",likes:"?liked=true&limit=200",history:"?played_only=true&sort=last_played&limit=200"}[tab];setBusy(true);try{setItems(await api<Video[]>(`/videos${query}`));setError("")}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}},[tab]);
+  const loadItems=useCallback(async()=>{if(tab==="account")return;const query={favorites:"?favorite=true&limit=200",likes:"?liked=true&limit=200",history:"?played_only=true&sort=last_played&limit=200"}[tab];setBusy(true);try{setItems(await api<Video[]>(`/videos${query}`));setError("")}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}},[tab]);
   useEffect(()=>{setManaging(false);setSelected([]);void loadItems()},[loadItems]);
   async function saveNickname(event:FormEvent){event.preventDefault();setError("");try{const value=await api<Profile>("/profile",{method:"PATCH",body:JSON.stringify({nickname})});onProfile(value);toast("昵称已更新")}catch(reason){setError((reason as Error).message)}}
   async function changePassword(event:FormEvent){event.preventDefault();setError("");if(passwords.new_password!==passwords.confirm)return setError("两次输入的新密码不一致");setBusy(true);try{await api("/profile/password",{method:"PATCH",body:JSON.stringify({current_password:passwords.current_password,new_password:passwords.new_password})});setCsrf("");onLogout()}catch(reason){setError((reason as Error).message)}finally{setBusy(false);setPasswords({current_password:"",new_password:"",confirm:""})}}
   async function cleanSelected(){if(!selected.length||!["favorites","likes","history"].includes(tab))return;const action=tab==="favorites"?"unfavorite":tab==="likes"?"unlike":"clear_history";const label=tab==="favorites"?"取消收藏":tab==="likes"?"取消喜欢":"清除观看记录";if(!await appConfirm(`${label} ${selected.length} 部影片`,tab==="history"?"会清除播放进度和最后观看时间，不会删除影片。":"影片文件和其他状态不会改变。",tab==="history"))return;setBusy(true);try{await api("/videos/state/bulk",{method:"PATCH",body:JSON.stringify({video_ids:selected,action})});setItems(current=>current.filter(item=>!selected.includes(item.id)));setSelected([]);setManaging(false);onProfile(await api<Profile>("/profile"));toast(`已${label}`)}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}}
-  const tabs:Array<[typeof tab,string]>=[["overview","概览"],["favorites","收藏"],["likes","喜欢"],["history","观看记录"],["account","个人资料"]];
-  return <div className="page profile-page"><header className="page-heading profile-page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><h1>个人中心</h1><p>你的观看、收藏与偏好只保存在私有空间。</p></div></header><section className="profile-hero"><AvatarMark profile={profile} className="profile-avatar"/><div><h2>{profile?.nickname||"管理员"}</h2><p>ImageFind 管理员 · 本地账户 · 创建于 {profile?.created_at?new Date(profile.created_at).toLocaleDateString():"当前设备"}</p></div><button className="secondary profile-edit" onClick={()=>setTab("account")}><Pencil/>编辑资料</button></section><nav className="segment-nav" aria-label="个人中心分段">{tabs.map(([key,label])=><button className={tab===key?"active":""} key={key} onClick={()=>setTab(key)}>{label}</button>)}</nav>{error&&<div className="error banner"><AlertCircle/>{error}</div>}
-    {tab==="overview"&&<><div className="profile-stats">{[["收藏",profile?.counts.favorites||0,<Bookmark/>],["喜欢",profile?.counts.likes||0,<ThumbsUp/>],["观看记录",profile?.counts.history||0,<Clock3/>],["继续观看",profile?.counts.continue_watching||0,<Play/>]].map(([label,value,icon])=><article key={String(label)}>{icon}<span><strong>{value as number}</strong><small>{label as string}</small></span></article>)}</div><section className="section profile-continue"><header><div><h2>继续观看</h2><p>从上次停下的位置继续</p></div></header>{busy?<div className="loading"><RefreshCw className="spin"/></div>:items.length?<div className="profile-continue-grid">{items.map(video=><ContinueCard key={video.id} video={video} onPlay={onPlay} hidden={masked}/>)}</div>:<div className="empty compact"><Clock3/><h3>还没有未看完的影片</h3></div>}</section></>}
-    {["favorites","likes","history"].includes(tab)&&<section className="section profile-videos"><header><div><h2>{tab==="favorites"?"我的收藏":tab==="likes"?"我喜欢的影片":"观看记录"}</h2><p>{items.length} 部影片</p></div>{items.length>0&&<button className={managing?"secondary active":"secondary"} onClick={()=>{setManaging(!managing);setSelected([])}}>{managing?"完成":"管理"}</button>}</header>{managing&&<div className="profile-selection-bar"><button className="secondary" onClick={()=>setSelected(selected.length===items.length?[]:items.map(item=>item.id))}>{selected.length===items.length?"取消全选":"全选"}</button><span>已选择 {selected.length} 部</span><button className="primary destructive" disabled={!selected.length||busy} onClick={cleanSelected}>{tab==="favorites"?"取消收藏":tab==="likes"?"取消喜欢":"清除记录"}</button></div>}{busy?<div className="loading"><RefreshCw className="spin"/></div>:items.length?<div className="video-grid">{items.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={masked} selecting={managing} selected={selected.includes(video.id)} onSelect={item=>setSelected(current=>current.includes(item.id)?current.filter(id=>id!==item.id):[...current,item.id])}/>)}</div>:<div className="empty compact"><Film/><h3>这里暂时没有影片</h3></div>}</section>}
-    {tab==="account"&&<div className="profile-forms"><form className="panel" onSubmit={saveNickname}><h2><UserCircle2/>个人资料</h2><label>昵称<input minLength={1} maxLength={60} value={nickname} onChange={event=>setNickname(event.target.value)}/></label><button className="primary">保存昵称</button></form><section className="panel"><h2><Play/>播放与隐私</h2><div className="preference-list"><PreferenceSwitch title="自动播放下一部" description="影片结束后继续推荐列表" checked={preferences.autoplay} onChange={value=>onPreferences({autoplay:value})}/><PreferenceSwitch title="默认遮罩封面" description="登录后在当前管理员偏好中生效" checked={preferences.mask_covers} onChange={value=>onPreferences({mask_covers:value})}/><ThemeSelector value={preferences.theme} onChange={value=>onPreferences({theme:value})}/></div></section><form className="panel password-panel" onSubmit={changePassword}><h2><KeyRound/>{accessMode==="gateway"?"修改 ImageFind 回退密码":"修改管理员密码"}</h2><label>{accessMode==="gateway"?"当前回退密码":"当前密码"}<input type="password" value={passwords.current_password} onChange={event=>setPasswords({...passwords,current_password:event.target.value})}/></label><label>新密码<input type="password" minLength={10} value={passwords.new_password} onChange={event=>setPasswords({...passwords,new_password:event.target.value})}/></label><label>确认新密码<input type="password" minLength={10} value={passwords.confirm} onChange={event=>setPasswords({...passwords,confirm:event.target.value})}/></label><p className="muted">{accessMode==="gateway"?"此密码用于直接 Web/API 入口，不会修改飞牛密码。修改后会撤销全部 ImageFind 会话。":"修改后会撤销所有设备上的登录会话，并要求重新登录。"}</p><button className="primary" disabled={busy}><KeyRound/>修改并重新登录</button></form></div>}
+  // 分段按原型（app.js L114）：收藏 / 喜欢 / 观看记录 —— 只有这三个。
+  // 「概览」（统计 + 继续观看）与「个人资料」（账户表单）是正式版承载真实能力的额外视图，
+  // 原型没有位置，因此不作为分段呈现：概览内容并入页头下方，「个人资料」由页头的
+  // 「编辑资料」按钮进入（原型页头本身就有这个按钮）。
+  // 分段严格按原型（app.js L114 profilePage）：收藏 / 喜欢 / 观看记录 —— 只有这三个。
+  // 「个人资料」（昵称 + 密码 + 播放与隐私）是正式版承载的真实能力，原型没有对应结构，
+  // 由页头那颗「编辑资料」按钮进入，不再占一个可见分段。
+  const tabs:Array<[ProfileTab,string]>=[["favorites",PROFILE_TABS[0]],["likes",PROFILE_TABS[1]],["history",PROFILE_TABS[2]]];
+  return <div className="page profile-page">
+    {/* 页头按原型 profilePage：头像 + 昵称作为 h1 + 副标题 + 右侧「编辑资料」按钮。
+        注意 h1 是**昵称**而不是"个人中心"（原型用 state.user）。 */}
+    <header className="profile-head">
+      <AvatarMark profile={profile} className="profile-avatar"/>
+      <div className="grow">
+        <h1>{profile?.nickname||"管理员"}</h1>
+        <p>一个人，一座属于自己的影像馆。</p>
+      </div>
+      <button className="secondary" onClick={()=>setEditing(true)}><Pencil/>编辑资料</button>
+    </header>
+    {/* 原型 profilePage 的工具栏：左侧三个分段，右侧 muted 的「N 部视频」。 */}
+    <div className="toolbar profile-toolbar">
+      <nav className="tabs" aria-label="个人中心分段">{tabs.map(([key,label])=><button type="button" className={`tab ${tab===key?"active":""}`} aria-pressed={tab===key} key={key} onClick={()=>setTab(key)}>{label}</button>)}</nav>
+      <span className="push muted profile-toolbar-count">{items.length} 部视频</span>
+    </div>
+    {error&&<div className="error banner"><AlertCircle/>{error}</div>}
+    {["favorites","likes","history"].includes(tab)&&<section className="section profile-videos">{managing&&<div className="profile-selection-bar"><button className="secondary" onClick={()=>setSelected(selected.length===items.length?[]:items.map(item=>item.id))}>{selected.length===items.length?"取消全选":"全选"}</button><span>已选择 {selected.length} 部</span><button className="primary destructive" disabled={!selected.length||busy} onClick={cleanSelected}>{tab==="favorites"?"取消收藏":tab==="likes"?"取消喜欢":"清除记录"}</button><button className="secondary" onClick={()=>{setManaging(false);setSelected([])}}>取消</button></div>}{busy?<div className="loading"><RefreshCw className="spin"/></div>:items.length?<><div className="toolbar profile-manage-toolbar"><button aria-label={managing?"完成":"批量管理"} className={managing?"secondary active":"secondary"} onClick={()=>{setManaging(!managing);setSelected([])}}>{managing?"完成":"批量管理"}</button></div><div className="video-grid">{items.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={masked} selecting={managing} selected={selected.includes(video.id)} onSelect={item=>setSelected(current=>current.includes(item.id)?current.filter(id=>id!==item.id):[...current,item.id])}/>)}</div></>:<div className="empty compact"><Film/><h3>{tab==="favorites"?"把喜欢的影像留在这里":"这里暂时没有影片"}</h3><p>在视频详情里点击收藏或喜欢，随时回来重温。</p><button className="primary" onClick={onBrowse}><Film/>去浏览</button></div>}</section>}
+    {(editing||tab==="account")&&<Sheet title="编辑个人资料" className="form-sheet profile-edit-sheet" onClose={()=>{setEditing(false);if(tab==="account")setTab("favorites")}}><div className="profile-forms"><form className="panel" onSubmit={saveNickname}><h2><UserCircle2/>个人资料</h2><label>昵称<input minLength={1} maxLength={60} value={nickname} onChange={event=>setNickname(event.target.value)}/></label><button className="primary">保存昵称</button></form><section className="panel"><h2><Play/>播放与隐私</h2><div className="preference-list"><PreferenceSwitch title="自动播放下一部" description="影片结束后继续推荐列表" checked={preferences.autoplay} onChange={value=>onPreferences({autoplay:value})}/><PreferenceSwitch title="默认遮罩封面" description="登录后在当前管理员偏好中生效" checked={preferences.mask_covers} onChange={value=>onPreferences({mask_covers:value})}/><ThemeSelector value={preferences.theme} onChange={value=>onPreferences({theme:value})}/></div></section><form className="panel password-panel" onSubmit={changePassword}><h2><KeyRound/>{accessMode==="gateway"?"修改 ImageFind 回退密码":"修改管理员密码"}</h2><label>{accessMode==="gateway"?"当前回退密码":"当前密码"}<input type="password" value={passwords.current_password} onChange={event=>setPasswords({...passwords,current_password:event.target.value})}/></label><label>新密码<input type="password" minLength={10} value={passwords.new_password} onChange={event=>setPasswords({...passwords,new_password:event.target.value})}/></label><label>确认新密码<input type="password" minLength={10} value={passwords.confirm} onChange={event=>setPasswords({...passwords,confirm:event.target.value})}/></label><p className="muted">{accessMode==="gateway"?"此密码用于直接 Web/API 入口，不会修改飞牛密码。修改后会撤销全部 ImageFind 会话。":"修改后会撤销所有设备上的登录会话，并要求重新登录。"}</p><button className="primary" disabled={busy}><KeyRound/>修改并重新登录</button></form></div></Sheet>}
   </div>
 }
 
@@ -1082,11 +1788,15 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
   useEffect(()=>{if(!managing||!active){setRuleTagIds([]);setRulesOpen(false);return}setRulesLoading(true);api<TagItem[]>(`/collections/${active}/tags`).then(rows=>setRuleTagIds(rows.map(row=>row.id))).catch(reason=>setError((reason as Error).message)).finally(()=>setRulesLoading(false))},[active,managing]);
   useEffect(()=>{if(active&&!collections.some(item=>item.id===active)){onRoute({mode:managing?"manage":"index"},true);setDetail(null)}},[active,collections,managing,onRoute]);
 
-  async function create(){
-    const name=await appPrompt("新建合集","","输入合集名称");if(!name?.trim())return;
-    try{const value=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});await reload();onRoute({mode:"manage",id:value.id},true);toast("合集已创建")}
-    catch(reason){setError((reason as Error).message)}
+  const [newCollection,setNewCollection]=useState(false);
+  const [collectionDraft,setCollectionDraft]=useState({name:"",description:""});
+  function create(){setCollectionDraft({name:"",description:""});setNewCollection(true)}
+  async function submitCollection(event:FormEvent){
+    event.preventDefault();if(!collectionDraft.name.trim()||busy)return;setBusy(true);
+    try{const value=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:collectionDraft.name.trim(),description:collectionDraft.description.trim()})});setNewCollection(false);await reload();onRoute({mode:"manage",id:value.id},true);toast("合集已创建")}
+    catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
   }
+  const createDialog=newCollection&&<Sheet title="新建合集" className="form-sheet collection-create-sheet" onClose={()=>setNewCollection(false)}><form onSubmit={submitCollection}><p className="sheet-intro">把想要一起观看的影像，放进同一个合集。</p><label>合集名称<input autoFocus required maxLength={120} value={collectionDraft.name} onChange={event=>setCollectionDraft({...collectionDraft,name:event.target.value})} placeholder="给这段影像一个名字"/></label><label>简介<textarea rows={3} maxLength={2000} value={collectionDraft.description} onChange={event=>setCollectionDraft({...collectionDraft,description:event.target.value})} placeholder="写一句话，记录这个合集"/></label>{error&&<p className="error" role="alert">{error}</p>}<footer className="sheet-actions"><button type="button" className="secondary" onClick={()=>setNewCollection(false)}>取消</button><button className="primary" disabled={busy||!collectionDraft.name.trim()}>创建合集</button></footer></form></Sheet>;
   async function rename(){
     if(!detail)return;const name=await appPrompt("重命名合集",detail.name);if(!name?.trim()||name.trim()===detail.name)return;
     try{await api(`/collections/${detail.id}`,{method:"PATCH",body:JSON.stringify({name:name.trim()})});await reload();await loadDetail(detail.id);toast("合集已重命名")}
@@ -1172,37 +1882,54 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
   }
   const playableVideos=detail?orderedVideos(detail.items):[];
   const firstPlayable=playableVideos[0]||detail?.videos.find(video=>video.available);
-  if(route.mode==="index")return <div className="page series-page collections-page collections-browser">
-    <header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><h1>合集</h1><p>按合集连续浏览影片，进入后可查看章节与小节。</p></div><button className="secondary" onClick={()=>onRoute({mode:"manage"})}><Settings/>管理合集</button></header>
-    <div className="collection-overview collection-browser-grid">{collections.map(item=><button className="collection-overview-card" key={item.id} onClick={()=>onRoute({mode:"detail",id:item.id})}><span><Thumb src={item.thumbnail_url} title={item.name}/><i>{item.video_count} 部</i></span><h2>{item.name}</h2><p>{item.description||"暂无简介"}</p><small>总时长 {item.duration_ms?formatTime(item.duration_ms):"待识别"}</small></button>)}{!collections.length&&<div className="empty"><Boxes/><h3>还没有合集</h3><p>进入管理模式创建合集，把适合连续观看的影片整理在一起。</p><button className="primary" onClick={()=>onRoute({mode:"manage"})}><Settings/>管理合集</button></div>}</div>
+  if(route.mode==="index")return <div className="page series-page collections-page collections-browser">{createDialog}
+    <PageHead title={PAGE_HEAD.collections.title} subtitle={PAGE_HEAD.collections.subtitle} actions={<><button className="secondary collection-manage-entry" onClick={()=>onRoute({mode:"manage"})}><Settings/>管理合集</button><button className="primary" onClick={()=>void create()}><Plus/>{PAGE_ACTIONS.newCollection}</button></>}/>
+    {/* 原型（app.js L108）：`.collection-grid` 里每张卡是**封面铺满 + 底部渐变**，
+        名称与「N 部视频 · 一句话介绍」压在左下、箭头压右下 —— 不是「封面在上、
+        信息在下的普通卡片」。 */}
+    <div className="collection-grid">{collections.map(item=><button className="collection" key={item.id} onClick={()=>onRoute({mode:"detail",id:item.id})}><Thumb src={item.thumbnail_url} title={item.name}/><div><h3>{item.name}</h3><p>{item.video_count} 部视频{item.description?` · ${item.description}`:""}</p><ChevronRight/></div></button>)}</div>
+    {!collections.length&&<div className="empty"><Boxes/><h3>还没有合集</h3><p>点右上角「新建合集」，把适合连续观看的影片整理在一起。</p><button className="primary" onClick={()=>void create()}><Plus/>{PAGE_ACTIONS.newCollection}</button></div>}
+    {/* 最近收录：原型（app.js L108）在合集总览之后还有一个「最近收录」区块，
+        右侧链到资料库。正式版用真实的最近影片，没有影片时整个区块不渲染。 */}
+    {allVideos.length>0&&<section className="section collection-recent">
+      <div className="section-head"><h2>{SECTIONS.recentlyAdded.title}</h2><button className="text-link" onClick={()=>onRoute({mode:"manage"})}>{PAGE_ACTIONS.browseLibrary}<ChevronRight/></button></div>
+      <div className="video-grid">{allVideos.slice(0,4).map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={false}/>)}</div>
+    </section>}
   </div>;
   if(route.mode==="detail")return <div className="page series-page collections-page collection-preview-page">
     <header className="collection-preview-nav"><button className="icon-button" aria-label="返回合集列表" onClick={()=>window.history.back()}><ArrowLeft/></button><span>合集详情</span><button className="secondary" onClick={()=>onRoute({mode:"manage",id:active})}><Settings/>管理合集</button></header>
     {error&&<div className="error banner"><AlertCircle/>{error}</div>}
-    {detail?<><section className="collection-preview-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><h1>{detail.name}</h1><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 部影片 · 总时长 {detail.duration_ms?formatTime(detail.duration_ms):"待识别"}</small></div><button className="primary" disabled={!firstPlayable} onClick={()=>firstPlayable&&onPlay(firstPlayable)}><Play fill="currentColor"/>播放全部</button></section><section className="collection-preview-directory"><header><div><h2>合集目录</h2><p>按章节顺序连续观看</p></div><span>{detail.video_count} 部</span></header><div>{renderPreviewNodes(detail.items)}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><p>进入管理模式添加影片。</p></div>}</div></section></>:error?<div className="empty compact collection-preview-error"><AlertCircle/><h3>合集读取失败</h3><p>{error}</p><button className="secondary" onClick={()=>void loadDetail()}><RefreshCw/>重新加载</button></div>:<div className="loading"><RefreshCw className="spin"/><p>正在读取合集…</p></div>}
+    {detail?<><section className="collection-preview-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><h1>{detail.name}</h1><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 部影片 · 总时长 {detail.duration_ms?formatTime(detail.duration_ms):"待识别"}</small></div><button className="primary" disabled={!firstPlayable} onClick={()=>firstPlayable&&onPlay(firstPlayable)}><Play fill="currentColor"/>播放全部</button></section><section className="collection-preview-directory"><header><div><h2>合集内容</h2><p>按章节顺序连续观看</p></div><span>{detail.video_count} 部</span></header><div>{detail.items.some(item=>item.kind==="group")?renderPreviewNodes(detail.items):<div className="video-grid">{detail.videos.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={false}/>)}</div>}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><p>进入管理模式添加影片。</p></div>}</div></section></>:error?<div className="empty compact collection-preview-error"><AlertCircle/><h3>合集读取失败</h3><p>{error}</p><button className="secondary" onClick={()=>void loadDetail()}><RefreshCw/>重新加载</button></div>:<div className="loading"><RefreshCw className="spin"/><p>正在读取合集…</p></div>}
   </div>;
-  return <div className="page series-page collections-page collections-manager">
-    <header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><h1>管理合集</h1><p>编辑合集资料、默认分类、章节层级和播放顺序。</p></div><div className="page-heading-actions"><button className="primary" onClick={create}><Plus/>新建合集</button><button className="secondary" onClick={()=>window.history.back()}><CheckCircle2/>完成</button></div></header>
+  return <div className="page series-page collections-page collections-manager">{createDialog}
+    <PageHead title="管理合集" subtitle="编辑合集资料、默认分类、章节层级和播放顺序。" back actions={<><button className="primary" onClick={create}><Plus/>{PAGE_ACTIONS.newCollection}</button><button className="secondary" onClick={()=>window.history.back()}><CheckCircle2/>完成</button></>}/>
     {error&&<div className="error banner"><AlertCircle/>{error}</div>}
     <div className="series-layout collection-layout"><aside className="series-list collection-list"><button className={!active?"active":""} onClick={()=>{onRoute({mode:"manage"},true);setAdding(false);setSelected([])}}><Boxes/><span><strong>全部合集</strong><small>{collections.length} 个合集</small></span></button>{collections.map(item=><button className={active===item.id?"active":""} key={item.id} onClick={()=>{onRoute({mode:"manage",id:item.id},true);setAdding(false);setSelected([])}}><span className="series-thumb"><Thumb src={item.thumbnail_url} title={item.name}/></span><span><strong>{item.name}</strong><small>{item.video_count} 部 · {formatTime(item.duration_ms)}</small></span></button>)}</aside>
       <section className="series-content collection-content">{active?detail?<>
         <header className="collection-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><p className="eyebrow">合集详情</p><h2>{detail.name}</h2><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 部影片 · 总时长 {formatTime(detail.duration_ms)}</small></div><div><button className={`secondary ${rulesOpen?"active":""}`} onClick={()=>setRulesOpen(!rulesOpen)}><Tags/>默认分类</button><button className="secondary" onClick={rename}><Pencil/>重命名</button><button className="secondary" onClick={editDescription}><Share2/>简介</button><button className="danger-text" onClick={dissolve}><Trash2/>解散</button></div></header>
         {rulesOpen&&<section className="collection-tag-rules"><header><div><strong>合集默认分类</strong><small>立即补充现有视频，之后加入的视频也会自动继承；取消规则不会删除视频已有分类。</small></div></header>{rulesLoading?<AsyncNotice compact label="正在读取默认分类…"/>:<div>{groups.filter(group=>group.tags.length).map(group=><fieldset key={group.id}><legend>{group.name}<small>{group.selection_mode==="single"?"单选":"多选"}</small></legend><div>{group.tags.map(tag=><button type="button" className={ruleTagIds.includes(tag.id)?"active":""} aria-pressed={ruleTagIds.includes(tag.id)} key={tag.id} onClick={()=>toggleRule(group,tag.id)}>{ruleTagIds.includes(tag.id)&&<CheckCircle2/>}{tag.name}</button>)}</div></fieldset>)}</div>}<footer><span>已选择 {ruleTagIds.length} 个分类</span><button className="primary" disabled={busy||rulesLoading} onClick={saveRules}>{busy?<RefreshCw className="spin"/>:<CheckCircle2/>}保存并应用</button></footer></section>}
         <div className="collection-toolbar"><div><strong>合集目录</strong><span>分组可以任意嵌套；深度优先顺序就是连续播放顺序</span></div><div><button className="secondary" onClick={()=>addGroup(null)}><FolderPlus/>新建分组</button><button className={adding?"secondary active":"primary"} onClick={()=>{setAdding(!adding);setSelected([])}}>{adding?<X/>:<ListPlus/>}{adding?"关闭选择":"添加影片"}</button></div></div>
-        {adding&&<section className="collection-add-panel"><header><strong>选择要加入的影片</strong><span>从其他合集选择时会自动移动到当前合集</span><label>加入到<select value={addParent} onChange={event=>setAddParent(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(detail.items).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</select></label></header><div className="collection-candidates">{candidates.map(video=><label key={video.id}><input type="checkbox" checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><span><Thumb src={video.thumbnail_url} title={video.title}/></span><div><strong>{video.title}</strong><small>{video.collection_name?`当前在“${video.collection_name}”`:`${video.catalog_code||"未加入合集"}`}</small></div></label>)}</div><footer><span>已选择 {selected.length} 部</span><button className="primary" disabled={!selected.length||busy} onClick={addSelected}>{busy?<RefreshCw className="spin"/>:<Plus/>}加入当前层级</button></footer></section>}
+        {adding&&<section className="collection-add-panel"><header><strong>选择要加入的影片</strong><span>从其他合集选择时会自动移动到当前合集</span><label>加入到<Select value={addParent} onChange={event=>setAddParent(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(detail.items).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</Select></label></header><div className="collection-candidates">{candidates.map(video=><label key={video.id}><input type="checkbox" aria-label={`选择 ${video.title}`} checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><span><Thumb src={video.thumbnail_url} title={video.title}/></span><div><strong>{video.title}</strong><small>{video.collection_name?`当前在“${video.collection_name}”`:`${video.catalog_code||"未加入合集"}`}</small></div></label>)}</div><footer><span>已选择 {selected.length} 部</span><button className="primary" disabled={!selected.length||busy} onClick={addSelected}>{busy?<RefreshCw className="spin"/>:<Plus/>}加入当前层级</button></footer></section>}
         <div className="collection-video-list collection-tree">{renderManageNodes(detail.items)}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><p>可以先建立章节，也可以直接添加影片。</p><button className="primary" onClick={()=>setAdding(true)}><Plus/>添加影片</button></div>}</div>
       </>:<div className="loading"><RefreshCw className="spin"/><p>正在读取合集…</p></div>:<div className="collection-overview">{collections.map(item=><button className="collection-overview-card" key={item.id} onClick={()=>onRoute({mode:"manage",id:item.id},true)}><span><Thumb src={item.thumbnail_url} title={item.name}/><i>{item.video_count} 部</i></span><h2>{item.name}</h2><p>{item.description||"暂无简介"}</p><small>总时长 {formatTime(item.duration_ms)}</small></button>)}{!collections.length&&<div className="empty"><Boxes/><h3>还没有合集</h3><p>创建合集，把适合连续观看的影片整理在一起。</p><button className="primary" onClick={create}><Plus/>创建第一个合集</button></div>}</div>}</section>
-    </div>{moving&&detail&&<div className="modal-backdrop collection-move-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setMoving(null)}}><section className="dialog collection-move-dialog" role="dialog" aria-modal="true"><header><div><p className="eyebrow">移动项目</p><h2>移动“{moving.name||moving.video?.title||"视频"}”</h2></div><button className="icon-button" onClick={()=>setMoving(null)}><X/></button></header><div className="collection-move-list"><button onClick={()=>moveItem(moving,null,detail.items.length)}><Folder/><span><strong>{detail.name}</strong><small>合集根级（未分组）</small></span></button>{collectionGroups(detail.items).map(({item,depth})=>{const disabled=item.id===moving.id||(moving.kind==="group"&&Boolean(collectionItemById(moving.children||[],item.id)));return <button disabled={disabled} style={{paddingLeft:14+depth*18}} key={item.id} onClick={()=>moveItem(moving,item.id,(item.children||[]).length)}><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 部影片</small></span></button>})}</div></section></div>}
+    </div>{moving&&detail&&<ModalBackdrop className="modal-backdrop collection-move-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setMoving(null)}}><section className="dialog collection-move-dialog" role="dialog" aria-modal="true"><header><div><p className="eyebrow">移动项目</p><h2>移动“{moving.name||moving.video?.title||"视频"}”</h2></div><button className="icon-button" onClick={()=>setMoving(null)}><X/></button></header><div className="collection-move-list"><button onClick={()=>moveItem(moving,null,detail.items.length)}><Folder/><span><strong>{detail.name}</strong><small>合集根级（未分组）</small></span></button>{collectionGroups(detail.items).map(({item,depth})=>{const disabled=item.id===moving.id||(moving.kind==="group"&&Boolean(collectionItemById(moving.children||[],item.id)));return <button disabled={disabled} style={{paddingLeft:14+depth*18}} key={item.id} onClick={()=>moveItem(moving,item.id,(item.children||[]).length)}><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 部影片</small></span></button>})}</div></section></ModalBackdrop>}
   </div>
 }
 
 function BackupPanel(){
+  const [detailsOpen,setDetailsOpen]=useState(false);
   const [status,setStatus]=useState<BackupStatus|null>(null);const [statusError,setStatusError]=useState("");
   const [scope,setScope]=useState<"keys"|"full">("full");const [exportPassword,setExportPassword]=useState("");const [exportConfirm,setExportConfirm]=useState("");
   const [exportBusy,setExportBusy]=useState(false);const [exportError,setExportError]=useState("");const [exports,setExports]=useState<BackupExport[]|null>(null);const [downloading,setDownloading]=useState("");
   const [restoreFile,setRestoreFile]=useState<File|null>(null);const [restorePassword,setRestorePassword]=useState("");const [restoreConfirmed,setRestoreConfirmed]=useState(false);
   const [restoreBusy,setRestoreBusy]=useState(false);const [restoreError,setRestoreError]=useState("");const [restoreResult,setRestoreResult]=useState<BackupResult|null>(null);const restoreInput=useRef<HTMLInputElement>(null);
-  const loadStatus=useCallback(()=>api<BackupStatus>("/backups/status").then(value=>{setStatus(value);setStatusError("")}).catch(reason=>setStatusError((reason as Error).message)),[]);
+  // 形状校验：/backups/status 若不是对象（例如返回数组），
+  // 后续 Object.entries(status.blockers) 会抛错并连带整个设置页白屏。
+  const loadStatus=useCallback(()=>api<BackupStatus>("/backups/status").then(value=>{
+    if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("备份状态响应格式不正确");
+    setStatus({...value,blockers:value.blockers&&typeof value.blockers==="object"?value.blockers:{},business_counts:value.business_counts&&typeof value.business_counts==="object"?value.business_counts:{}});
+    setStatusError("");
+  }).catch(reason=>setStatusError((reason as Error).message)),[]);
   const loadExports=useCallback(()=>api<BackupExport[]>("/backups").then(setExports).catch(reason=>setExportError((reason as Error).message)),[]);
   useEffect(()=>{loadStatus();loadExports()},[loadStatus,loadExports]);
   useEffect(()=>{
@@ -1234,8 +1961,8 @@ function BackupPanel(){
   }
   const blockerNames:Record<string,string>={sources:"来源",videos:"影片",people:"AI 人物",actors:"演员",tags:"标签"};
   const countNames:Record<string,string>={sources:"来源",videos:"影片",tag_groups:"分类组",tags:"标签",actors:"演员",video_metadata:"影片资料",video_actors:"影片演员关系",video_tags:"影片标签关系",video_state:"收藏与进度",settings:"偏好与镜像配置"};
-  return <section className="panel backup-panel"><h2><ShieldCheck/>系统备份与恢复</h2><p className="muted">生成单一加密文件。备份密码独立于管理员密码，忘记后无法解密；不会包含管理员、会话、API Token、媒体文件、模型或 AI 索引。</p>
-    <div className={`backup-readiness ${status?.can_restore?"ready":"blocked"}`}>{statusError?<><AlertCircle/>{statusError}</>:!status?<><RefreshCw className="spin"/>正在检查恢复条件…</>:status.can_restore?<><CheckCircle2/><span><strong>当前是空系统，可以恢复</strong><small>现有管理员和 API Token 会保留，不会被备份覆盖。</small></span></>:<><AlertCircle/><span><strong>当前系统已有业务数据，不能恢复</strong><small>{Object.entries(status.blockers).map(([key,value])=>`${blockerNames[key]||key} ${value}`).join(" · ")}</small></span></>}</div>
+  return <section className="panel backup-panel"><h2><ShieldCheck/>系统备份与恢复</h2><button className="secondary backup-detail-entry" onClick={()=>setDetailsOpen(true)}>查看备份详情</button>{detailsOpen&&<Sheet title="备份详情" className="form-sheet" onClose={()=>setDetailsOpen(false)}><p className="sheet-intro">备份包含媒体资料、分类与标签、合集、收藏和观看进度、来源配置；媒体文件与 AI 模型保留在原位置。</p><dl className="detail-fields">{Object.entries(status?.business_counts||{}).map(([key,value])=><div key={key}><dt>{countNames[key]||key}</dt><dd>{String(value)}</dd></div>)}</dl><p className="muted">备份使用独立密码加密。恢复入口与完整的安全检查位于当前备份设置页。</p><footer className="sheet-actions"><button className="primary" onClick={()=>setDetailsOpen(false)}>知道了</button></footer></Sheet>}<p className="muted">生成单一加密文件。备份密码独立于管理员密码，忘记后无法解密；不会包含管理员、会话、API Token、媒体文件、模型或 AI 索引。</p>
+    <div className={`backup-readiness ${status?.can_restore?"ready":"blocked"}`}>{statusError?<><AlertCircle/>{statusError}</>:!status?<><RefreshCw className="spin"/>正在检查恢复条件…</>:status.can_restore?<><CheckCircle2/><span><strong>当前是空系统，可以恢复</strong><small>现有管理员和 API Token 会保留，不会被备份覆盖。</small></span></>:<><AlertCircle/><span><strong>当前系统已有业务数据，不能恢复</strong><small>{Object.entries(status.blockers&&typeof status.blockers==="object"?status.blockers:{}).map(([key,value])=>`${blockerNames[key]||key} ${value}`).join(" · ")}</small></span></>}</div>
     <div className="backup-columns"><form className="backup-action" onSubmit={exportFile}><header><Download/><span><strong>导出加密备份</strong><small>所有备份都包含来源登录凭据与 rclone crypt 密钥。</small></span></header>
       <fieldset className="backup-scope"><legend>备份范围</legend><label><input type="radio" name="backup-scope" checked={scope==="full"} onChange={()=>setScope("full")}/><span><strong>完整备份</strong><small>密钥、来源、影片身份和全部用户元数据</small></span></label><label><input type="radio" name="backup-scope" checked={scope==="keys"} onChange={()=>setScope("keys")}/><span><strong>仅密钥与来源</strong><small>适合只迁移本地、WebDAV 与 AList 连接配置</small></span></label></fieldset>
       <label>独立备份密码<input type="password" autoComplete="new-password" minLength={10} maxLength={256} value={exportPassword} onChange={event=>setExportPassword(event.target.value)} placeholder="10–256 个字符"/></label><label>确认备份密码<input type="password" autoComplete="new-password" minLength={10} maxLength={256} value={exportConfirm} onChange={event=>setExportConfirm(event.target.value)}/></label>
@@ -1243,15 +1970,28 @@ function BackupPanel(){
       <div className="backup-history"><header><strong>最近生成记录</strong><button type="button" className="icon-button" aria-label="刷新备份记录" onClick={loadExports}><RefreshCw/></button></header>{exports===null?<AsyncNotice compact label="正在读取备份记录…"/>:exports.length?exports.map(item=><article className={item.status} key={item.id}><span className="backup-state-icon">{item.status==="completed"?<CheckCircle2/>:item.status==="failed"?<AlertCircle/>:<RefreshCw className="spin"/>}</span><div><strong>{item.filename||`${item.scope==="full"?"完整":"密钥与来源"}备份`}</strong><small>{item.status==="queued"?"等待后台任务开始":item.status==="running"?"正在加密并生成":item.status==="failed"?item.error||"生成失败":`${formatSize(item.size_bytes||0)} · 7 天内可下载`}</small></div>{item.status==="completed"&&<button type="button" className="secondary" disabled={downloading===item.id} onClick={()=>downloadExport(item)}>{downloading===item.id?<RefreshCw className="spin"/>:<Download/>}{downloading===item.id?"准备中":"下载"}</button>}</article>):<p className="muted">还没有后台备份记录。</p>}</div>{exportError&&<div className="error"><AlertCircle/>{exportError}</div>}
     </form><form className="backup-action" onSubmit={restoreFileNow}><header><Upload/><span><strong>恢复到这台设备</strong><small>只允许恢复到没有来源、影片、人物、演员或用户标签的系统。</small></span></header>
       <label className="backup-file-picker"><Upload/><span><strong>{restoreFile?.name||"选择 .ifbackup 文件"}</strong><small>{restoreFile?formatSize(restoreFile.size):`最大 ${formatSize(status?.max_upload_bytes||2*1024**3)}`}</small></span><input ref={restoreInput} type="file" accept=".ifbackup,application/vnd.imagefind.backup" onChange={event=>{const file=event.target.files?.[0]||null;setRestoreFile(file);setRestoreError("");setRestoreResult(null)}}/></label>
-      <label>备份密码<input type="password" autoComplete="current-password" minLength={10} maxLength={256} value={restorePassword} onChange={event=>setRestorePassword(event.target.value)} placeholder="创建备份时使用的密码"/></label><label className="backup-confirm"><input type="checkbox" checked={restoreConfirmed} onChange={event=>setRestoreConfirmed(event.target.checked)}/><span><strong>我确认恢复到空系统</strong><small>保留当前管理员和 Token；恢复后将为启用的来源自动创建扫描任务。</small></span></label>
-      <button className="primary backup-submit" disabled={restoreBusy||!status?.can_restore||!restoreFile||restorePassword.length<10||!restoreConfirmed}>{restoreBusy?<RefreshCw className="spin"/>:<Upload/>}{restoreBusy?"正在校验并恢复…":"确认恢复"}</button>{restoreResult&&<div className="backup-restore-result"><div className="backup-result"><CheckCircle2/><span><strong>恢复完成 · {restoreResult.scope==="full"?"完整备份":"仅密钥与来源"}</strong><small>{Object.entries(restoreResult.counts).filter(([,value])=>value).map(([key,value])=>`${countNames[key]||key} ${value}`).join(" · ")||"备份中没有业务记录"}</small></span></div><p>已创建 {restoreResult.scan_jobs.length} 个来源扫描任务</p>{restoreResult.warnings.map((warning,index)=><p className="backup-warning" key={index}><AlertCircle/>{warning}</p>)}</div>}{restoreError&&<div className="error"><AlertCircle/>{restoreError}</div>}
+      <label>备份密码<input type="password" autoComplete="current-password" minLength={10} maxLength={256} value={restorePassword} onChange={event=>setRestorePassword(event.target.value)} placeholder="创建备份时使用的密码"/></label><label className="backup-confirm"><input type="checkbox" aria-label="我确认恢复到空系统" checked={restoreConfirmed} onChange={event=>setRestoreConfirmed(event.target.checked)}/><span><strong>我确认恢复到空系统</strong><small>保留当前管理员和 Token；恢复后将为启用的来源自动创建扫描任务。</small></span></label>
+      <button className="primary backup-submit" disabled={restoreBusy||!status?.can_restore||!restoreFile||restorePassword.length<10||!restoreConfirmed}>{restoreBusy?<RefreshCw className="spin"/>:<Upload/>}{restoreBusy?"正在校验并恢复…":"确认恢复"}</button>{restoreResult&&<div className="backup-restore-result"><div className="backup-result"><CheckCircle2/><span><strong>恢复完成 · {restoreResult.scope==="full"?"完整备份":"仅密钥与来源"}</strong><small>{Object.entries(restoreResult.counts&&typeof restoreResult.counts==="object"?restoreResult.counts:{}).filter(([,value])=>value).map(([key,value])=>`${countNames[key]||key} ${value}`).join(" · ")||"备份中没有业务记录"}</small></span></div><p>已创建 {restoreResult.scan_jobs.length} 个来源扫描任务</p>{restoreResult.warnings.map((warning,index)=><p className="backup-warning" key={index}><AlertCircle/>{warning}</p>)}</div>}{restoreError&&<div className="error"><AlertCircle/>{restoreError}</div>}
     </form></div>
   </section>
 }
 
-function SettingsPage({ preferences, sources, onPreferences }: {preferences:Preferences;sources:Source[];onPreferences:(value:Partial<Preferences>)=>void }) {
-  const [section,setSection]=useState<"ai"|"storage"|"backup"|"account"|"tasks">("ai");
+// 设置分区按原型（app.js L118 的 settingsTab：外观／AI 识别／网络）重组。
+// 原型没有位置承载的正式版能力（磁盘统计、来源容量、备份恢复、REST API Token、WebDAV）
+// 归入「网络」；这是**有意偏离原型**，已在 docs/redesign/verification.md 记录。
+// 「播放与隐私」并入「外观」——它们都是同一类个人偏好。
+type SettingsSection = "appearance"|"ai"|"network"|"storage"|"backup"|"resources";
+// 设置分区是模块级常量：Hash 子路由（#/settings/<key>）与分区导航共享同一份顺序，
+// 避免组件每次渲染重建数组导致 hook 依赖不稳定。
+const SETTINGS_SECTIONS:Array<[SettingsSection,string]>=([["appearance",SETTINGS_SECTION_COPY[0].label],["ai",SETTINGS_SECTION_COPY[1].label],["network",SETTINGS_SECTION_COPY[2].label],["storage",SETTINGS_SECTION_COPY[3].label],["backup",SETTINGS_SECTION_COPY[4].label],["resources",SETTINGS_SECTION_COPY[5].label]] as Array<[SettingsSection,string]>);
+// 手机分类列表的图标：与桌面分区导航使用同一套语义。
+const SETTINGS_SECTION_ICONS:Record<SettingsSection,ReactNode>={
+  appearance:<Sun/>, ai:<Boxes/>, network:<Wifi/>, storage:<HardDrive/>, backup:<ShieldCheck/>, resources:<Activity/>,
+};
+function SettingsPage({ preferences, sources, onPreferences, reduceMotion, onReduceMotion, onAccount, onSources, onTasks }: {onSources:()=>void;onTasks:()=>void;preferences:Preferences;sources:Source[];onPreferences:(value:Partial<Preferences>)=>void;reduceMotion:boolean;onReduceMotion:(value:boolean)=>void;onAccount:()=>void }) {  const [section,setSection]=useState<SettingsSection>("appearance");
   const [models,setModels]=useState<Record<string,any>>({}); const [tokens,setTokens]=useState<any[]>([]); const [created,setCreated]=useState("");
+  const [modelOverview,setModelOverview]=useState(false);const [modelAdvanced,setModelAdvanced]=useState(false);const [networkDialog,setNetworkDialog]=useState<"tokens"|"webdav"|null>(null);const [recognitionBusy,setRecognitionBusy]=useState(false);const [recognitionError,setRecognitionError]=useState("");
+  async function saveRecognition(key:string,value:boolean){setRecognitionBusy(true);setRecognitionError("");try{await api("/models/config",{method:"PATCH",body:JSON.stringify({recognition_enabled:{[key]:value}})});setModels(current=>({...current,recognition_enabled:{visual:true,ocr:true,faces:true,...current.recognition_enabled,[key]:value}}));}catch(reason){setRecognitionError((reason as Error).message)}finally{setRecognitionBusy(false)}}
   const [modelJob,setModelJob]=useState(""); const [modelBusy,setModelBusy]=useState(false);
   const [modelMessage,setModelMessage]=useState(""); const [modelError,setModelError]=useState("");
   const [hfEndpoint,setHfEndpoint]=useState("https://hf-mirror.com");
@@ -1259,57 +1999,49 @@ function SettingsPage({ preferences, sources, onPreferences }: {preferences:Pref
   const [proxy,setProxy]=useState({enabled:false,url:"",username:"",password:""});const [storage,setStorage]=useState<StorageUsage|null>(null);const [proxyTest,setProxyTest]=useState<Record<string,{ok:boolean;latency_ms:number;error?:string}>|null>(null);const [resources,setResources]=useState<ResourceStatus|null>(null);
   const [capacities,setCapacities]=useState<Record<string,SourceCapacity>>({});const [capacityLoading,setCapacityLoading]=useState(false);
   const [capacityEdit,setCapacityEdit]=useState<{sourceId:string;totalTib:string;availableTib:string;busy:boolean;error?:string}|null>(null);
-  const [speechConfig,setSpeechConfig]=useState<SpeechConfig|null>(null);const [speechLoad,setSpeechLoad]=useState<LoadStatus>(idleLoad());const [speechBusy,setSpeechBusy]=useState(false);const [speechMessage,setSpeechMessage]=useState("");
   const [uploadInfo,setUploadInfo]=useState<{filename:string;size_bytes:number;sha256:string}|null>(null);
-  const [jobData,setJobData]=useState<JobPage>({items:[],page:1,page_size:10,total:0,pages:1,retryable_failed_count:0});
-  const [jobLane,setJobLane]=useState<"all"|JobLane>("all");
-  const [modelsLoad,setModelsLoad]=useState<LoadStatus>(idleLoad());const [tokensLoad,setTokensLoad]=useState<LoadStatus>(idleLoad());const [storageLoad,setStorageLoad]=useState<LoadStatus>(idleLoad());const [jobsLoad,setJobsLoad]=useState<LoadStatus>(idleLoad());const [resourcesLoad,setResourcesLoad]=useState<LoadStatus>(idleLoad());
+  const [modelsLoad,setModelsLoad]=useState<LoadStatus>(idleLoad());const [tokensLoad,setTokensLoad]=useState<LoadStatus>(idleLoad());const [storageLoad,setStorageLoad]=useState<LoadStatus>(idleLoad());const [resourcesLoad,setResourcesLoad]=useState<LoadStatus>(idleLoad());
   const [resourceBusy,setResourceBusy]=useState(false);const [rcloneBusy,setRcloneBusy]=useState(false);
-  const [retryingJob,setRetryingJob]=useState("");
-  const [retryingFailedJobs,setRetryingFailedJobs]=useState(false);
-  const [cancellingJob,setCancellingJob]=useState("");
+  // 存储页的三个"清理"动作各自独立：恢复副本走 /uploads/purge，预览缓存走 /system/resources/cache/cleanup。
+  const [recoveryPreview,setRecoveryPreview]=useState<PurgeResult|null>(null);const [recoveryBusy,setRecoveryBusy]=useState(false);
+  const [cacheBusy,setCacheBusy]=useState(false);const [storageNotice,setStorageNotice]=useState<{kind:"ok"|"warn";text:string}|null>(null);
+  const [recoveryNotice,setRecoveryNotice]=useState<{kind:"ok"|"warn";text:string}|null>(null);
   const [webdav,setWebdav]=useState<WebDavServerConfig|null>(null);const [webdavLoad,setWebdavLoad]=useState<LoadStatus>(idleLoad());const [webdavBusy,setWebdavBusy]=useState(false);const [webdavError,setWebdavError]=useState("");const [webdavToken,setWebdavToken]=useState("");
   const publicWebdavUrl=useMemo(()=>{if(!webdav)return "";const hostname=window.location.hostname;const host=hostname.includes(":")?`[${hostname}]`:hostname;return `http://${host}:${webdav.direct_port}/webdav/`},[webdav]);
   const modelInput=useRef<HTMLInputElement>(null);
   const loadModels=useCallback(async(quiet=false)=>{if(!quiet)setModelsLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{const m=await api<Record<string,any>>("/models?summary=true");setModels(m);setHfEndpoint(m.hf_endpoint||"https://hf-mirror.com");setPipSources({indexUrl:m.pip?.index_url||"https://pypi.tuna.tsinghua.edu.cn/simple",pytorchIndexUrl:m.pip?.pytorch_index_url||""});setProxy(current=>({enabled:Boolean(m.proxy?.enabled),url:m.proxy?.url||"",username:m.proxy?.username||"",password:current.password}));setModelsLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setModelsLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[]);
   const loadTokens=useCallback(async()=>{setTokensLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{setTokens(await api<any[]>("/tokens"));setTokensLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setTokensLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[]);
-  const loadStorage=useCallback(async(force=false)=>{setStorageLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{setStorage(await api<StorageUsage>(`/storage/usage${force?"?refresh=true":""}`));setStorageLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setStorageLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[]);
+  const loadStorage=useCallback(async(force=false)=>{setStorageLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{const value=await api<StorageUsage>(`/storage/usage${force?"?refresh=true":""}`);if(!value?.disk)throw new Error("磁盘统计响应缺少 disk 字段");setStorage({...value,categories:value.categories&&typeof value.categories==="object"?value.categories:{}});setStorageLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setStorageLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[]);
   const loadCapacities=useCallback(async(force=false)=>{setCapacityLoading(true);try{const rows=await Promise.all(sources.map(async source=>{try{return await api<SourceCapacity>(`/sources/${source.id}/capacity${force?"?refresh=true":""}`)}catch(reason){return {source_id:source.id,scope:source.kind==="local"?"local":"remote",status:"unreachable",total_bytes:0,used_bytes:0,available_bytes:0,provider:source.kind==="local"?"local":"webdav",collected_at:new Date().toISOString(),cached_seconds:30,reason:(reason as Error).message} as SourceCapacity}}));setCapacities(Object.fromEntries(rows.map(value=>[value.source_id,value])))}finally{setCapacityLoading(false)}},[sources]);
   function beginCapacityEdit(source:Source){const current=capacities[source.id];const configuredTotal=source.config.capacity_override_total_bytes;const configuredAvailable=source.config.capacity_override_available_bytes;const manual=configuredTotal!==undefined&&configuredAvailable!==undefined||current?.provider==="manual";const total=Number(configuredTotal??(current?.provider==="manual"?current.total_bytes:0));const available=Number(configuredAvailable??(current?.provider==="manual"?current.available_bytes:0));setCapacityEdit({sourceId:source.id,totalTib:manual&&total>0?(total/1024**4).toFixed(2):"",availableTib:manual?(available/1024**4).toFixed(2):"",busy:false})}
   async function saveCapacityOverride(event:FormEvent){event.preventDefault();if(!capacityEdit)return;const total=Number(capacityEdit.totalTib);const available=Number(capacityEdit.availableTib);if(!Number.isFinite(total)||total<=0||!Number.isFinite(available)||available<0||available>total){setCapacityEdit({...capacityEdit,error:"可用容量必须大于等于 0，且不能超过总容量。"});return}setCapacityEdit({...capacityEdit,busy:true,error:undefined});try{const value=await api<SourceCapacity>(`/sources/${capacityEdit.sourceId}/capacity`,{method:"PATCH",body:JSON.stringify({total_bytes:Math.round(total*1024**4),available_bytes:Math.round(available*1024**4)})});setCapacities(current=>({...current,[value.source_id]:value}));setCapacityEdit(null);toast("云盘容量已按手工值显示") }catch(reason){setCapacityEdit(current=>current?{...current,busy:false,error:(reason as Error).message}:null)}}
   async function clearCapacityOverride(){if(!capacityEdit)return;setCapacityEdit({...capacityEdit,busy:true,error:undefined});try{const value=await api<SourceCapacity>(`/sources/${capacityEdit.sourceId}/capacity`,{method:"PATCH",body:JSON.stringify({total_bytes:null,available_bytes:null})});setCapacities(current=>({...current,[value.source_id]:value}));setCapacityEdit(null);toast("已恢复自动读取云盘配额")}catch(reason){setCapacityEdit(current=>current?{...current,busy:false,error:(reason as Error).message}:null)}}
   const loadWebdav=useCallback(async()=>{setWebdavLoad({phase:"loading",refreshing:false});try{setWebdav(await api<WebDavServerConfig>("/webdav/config"));setWebdavLoad({phase:"ready",refreshing:false})}catch(reason){setWebdavLoad({phase:"error",refreshing:false,error:(reason as Error).message})}},[]);
-  const loadSpeech=useCallback(async()=>{setSpeechLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{setSpeechConfig(await api<SpeechConfig>("/speech/config"));setSpeechLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setSpeechLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[]);
-  const load=useCallback(()=>Promise.all([loadModels(),loadTokens(),loadStorage(),loadWebdav(),loadSpeech()]),[loadModels,loadSpeech,loadStorage,loadTokens,loadWebdav]);
+  const load=useCallback(()=>Promise.all([loadModels(),loadTokens(),loadStorage(),loadWebdav()]),[loadModels,loadStorage,loadTokens,loadWebdav]);
   useEffect(()=>{void load()},[load]);
+  // 媒体来源容量只渲染在「存储」分区里，就只在那个分区加载 —— 早先把分区从「网络」拆出来时
+  // 漏改了这里，导致容量卡永远停在「等待容量数据读取中」。
   useEffect(()=>{if(section==="storage")void loadCapacities()},[loadCapacities,section]);
-  const loadJobs=useCallback(async(page=jobData.page)=>{setJobsLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{const lane=jobLane==="all"?"":`&lane=${jobLane}`;setJobData(await api<JobPage>(`/jobs?page=${page}&page_size=10${lane}`));setJobsLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setJobsLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[jobData.page,jobLane]);
   const activeInstallation=Object.values(models.installations||{}).some(value=>{
     const state=value as ModelInstallation;return state.status==="queued"||state.status==="running";
   });
   useEffect(()=>{
-    const activeAi=jobData.items.some(job=>job.status==="running"&&["index_video","transcribe_audio","suggest_tags"].includes(job.kind));
-    if(section!=="ai"||(!activeAi&&!activeInstallation))return;
+    // 任务列表不再属于设置页；模型面板只跟随模型自身的安装状态刷新。
+    if(section!=="ai"||!activeInstallation)return;
     const refresh=()=>{if(!document.hidden)void loadModels(true)};
     const timer=window.setInterval(refresh,activeInstallation?1500:3500);document.addEventListener("visibilitychange",refresh);
     return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh)};
-  },[activeInstallation,jobData.items,loadModels,section]);
-  useEffect(()=>{
-    if(section!=="tasks"&&!modelJob&&!activeInstallation)return;
-    void loadJobs();const timer=window.setInterval(()=>void loadJobs(),2500);return()=>window.clearInterval(timer);
-  },[activeInstallation,loadJobs,modelJob,section]);
-  useEffect(()=>{if(section!=="tasks")return;const refresh=async()=>{if(document.hidden)return;setResourcesLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{setResources(await api<ResourceStatus>("/system/resources"));setResourcesLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setResourcesLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}};void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>window.clearInterval(timer)},[section]);
+  },[activeInstallation,loadModels,section]);
+  useEffect(()=>{if(section!=="appearance")return;const refresh=async()=>{if(document.hidden)return;setResourcesLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{setResources(await api<ResourceStatus>("/system/resources"));setResourcesLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setResourcesLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}};void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>window.clearInterval(timer)},[section]);
   useEffect(()=>{
     if(!modelJob)return;
-    const job=jobData.items.find(item=>item.id===modelJob);
-    if(!job)return;
-    setModelMessage(job.message||`模型安装 ${Math.round(job.progress*100)}%`);
-    if(job.status==="completed"){setModelJob("");setModelMessage(job.message||"模型安装完成，首次检索时才会加载到内存");load();}
-    if(job.status==="failed"){setModelJob("");setModelError((job.error||"模型安装失败").split("\n")[0]);}
-  },[jobData.items,modelJob,load]);
-  async function installOnline(component:ModelComponent|"all"="all",variant?:"small"|"medium"){
+    // 任务列表属于任务中心；设置页只按 id 取回刚上传的模型安装任务，用来显示进度。
+    const refresh=async()=>{try{const data=await api<JobPage>("/jobs?page=1&page_size=50&lanes=ai,scan");const job=data.items.find(item=>item.id===modelJob);if(!job)return;setModelMessage(job.message||`模型安装 ${Math.round(job.progress*100)}%`);if(job.status==="completed"){setModelJob("");setModelMessage(job.message||"模型安装完成，首次检索时才会加载到内存");load();}if(job.status==="failed"){setModelJob("");setModelError((job.error||"模型安装失败").split("\n")[0]);}}catch{/* 安装任务查询失败不打断设置页 */}};
+    void refresh();const timer=window.setInterval(()=>void refresh(),2500);return()=>window.clearInterval(timer);
+  },[modelJob,load]);
+  async function installOnline(component:ModelComponent|"all"="all"){
     setModelBusy(true);setModelError("");setModelMessage(component==="all"?"正在排队全部缺失模型…":"正在创建模型下载任务…");
-    try{const value=await api<{job_id:string|null;job_ids:Record<string,string>}>("/models/install",{method:"POST",body:JSON.stringify({component,...(variant?{variant}:{})})});setModelMessage(Object.keys(value.job_ids).length?`已排队 ${variant?`Whisper ${variant==="medium"?"Medium":"Small"}`:"所选"}模型安装任务`:`所选模型均已安装`);await loadModels(true);}
+    try{const value=await api<{job_id:string|null;job_ids:Record<string,string>}>("/models/install",{method:"POST",body:JSON.stringify({component})});setModelMessage(Object.keys(value.job_ids).length?"已排队所选模型安装任务":"所选模型均已安装");await loadModels(true);}
     catch(reason){setModelError((reason as Error).message);setModelMessage("");}finally{setModelBusy(false);}
   }
   async function uploadModels(file?:File){
@@ -1322,16 +2054,9 @@ function SettingsPage({ preferences, sources, onPreferences }: {preferences:Pref
   async function saveDownloadSources(){setModelBusy(true);setModelError("");try{const value=await api<{hf_endpoint:string;pip:{index_url:string;pytorch_index_url:string}}>("/models/config",{method:"PATCH",body:JSON.stringify({hf_endpoint:hfEndpoint,pip_index_url:pipSources.indexUrl,pytorch_index_url:pipSources.pytorchIndexUrl})});setHfEndpoint(value.hf_endpoint);setPipSources({indexUrl:value.pip.index_url,pytorchIndexUrl:value.pip.pytorch_index_url});setModelMessage("AI 下载源已保存，后续运行环境任务将使用新地址");await load()}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
   async function saveProxy(){setModelBusy(true);setModelError("");try{await api("/models/config",{method:"PATCH",body:JSON.stringify({proxy_enabled:proxy.enabled,proxy_url:proxy.url,proxy_username:proxy.username,...(proxy.password?{proxy_password:proxy.password}:{})})});setProxy({...proxy,password:""});setModelMessage(proxy.enabled?"AI 下载代理已启用并加密保存":"AI 下载代理已关闭，保存的地址和凭据仍会保留");await load()}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
   async function testProxy(){setModelBusy(true);setProxyTest(null);setModelError("");try{setProxyTest(await api("/models/proxy/test",{method:"POST",body:"{}"}))}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
-  async function removeModel(component:"visual"|"ocr"|"faces"|"audio"){if(!await appConfirm("删除模型组件",`将删除 ${component} 模型权重并保留既有 AI 索引。`,true))return;setModelBusy(true);try{const value=await api<{freed_bytes:number}>(`/models/${component}`,{method:"DELETE"});setModelMessage(`已释放 ${formatSize(value.freed_bytes)}`);await load()}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
+  async function removeModel(component:ModelComponent){if(!await appConfirm("删除模型组件",`将删除 ${component} 模型权重并保留既有 AI 索引。`,true))return;setModelBusy(true);try{const value=await api<{freed_bytes:number}>(`/models/${component}`,{method:"DELETE"});setModelMessage(`已释放 ${formatSize(value.freed_bytes)}`);await load()}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
   async function cleanupVisual(){if(!await appConfirm("清理重复画面模型",`将删除已有 safetensors 对应的 PyTorch/TensorFlow 重复权重，预计释放 ${formatSize(models.visual_cleanup?.reclaimable_bytes||0)}。OpenVINO 模型与配置不会删除。`,true))return;setModelBusy(true);try{const value=await api<{freed_bytes:number;removed:number}>("/models/visual/cleanup",{method:"POST",body:"{}"});setModelMessage(`已清理 ${value.removed} 个重复权重，释放 ${formatSize(value.freed_bytes)}`);await load()}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
   async function reconcile(){setModelBusy(true);setModelError("");try{const value=await api<{queued:number}>("/index/reconcile",{method:"POST",body:"{}"});setModelMessage(value.queued?`已排队补齐 ${value.queued} 部影片`:`没有需要补齐的影片`);await load()}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
-  async function saveSpeechConfig(){if(!speechConfig)return;setSpeechBusy(true);setSpeechMessage("");try{setSpeechConfig(await api<SpeechConfig>("/speech/config",{method:"PATCH",body:JSON.stringify({language_policy:speechConfig.language_policy,quality_profile:speechConfig.quality_profile,model_variant:speechConfig.model_variant})}));setSpeechMessage("语音识别策略已保存，将用于新任务和重新识别");toast("语音识别策略已保存");await loadModels(true)}catch(reason){setSpeechLoad(current=>({...current,error:(reason as Error).message}))}finally{setSpeechBusy(false)}}
-  async function removeAudioVariant(variant:"small"|"medium"){if(!await appConfirm("删除音频模型",`将删除 Whisper ${variant==="medium"?"Medium":"Small"} 权重，既有转写索引会保留。`,true))return;setModelBusy(true);setModelError("");try{const value=await api<{freed_bytes:number}>(`/models/audio?variant=${variant}`,{method:"DELETE"});setModelMessage(`已释放 ${formatSize(value.freed_bytes)}`);await loadModels(true)}catch(reason){setModelError((reason as Error).message)}finally{setModelBusy(false)}}
-  async function reconcileSpeech(){setSpeechBusy(true);setSpeechMessage("");try{const value=await api<{scanned:number;flagged:number;current:number;queued:number}>("/speech/reconcile",{method:"POST",body:"{}"});setSpeechMessage(value.flagged?`已扫描 ${value.scanned} 部，发现 ${value.flagged} 部低质量转写并排队重做`:`已扫描 ${value.scanned} 部，未发现需要重做的低质量转写`);toast("存量音频转写质量扫描完成")}catch(reason){setSpeechLoad(current=>({...current,error:(reason as Error).message}))}finally{setSpeechBusy(false)}}
-  async function retryJob(job:Job){setRetryingJob(job.id);setModelError("");try{await api(`/jobs/${job.id}/retry`,{method:"POST",body:"{}"});setModelMessage(`${jobLabel(job.kind)}已重新排队`);await loadJobs()}catch(reason){setModelError((reason as Error).message)}finally{setRetryingJob("")}}
-  async function retryFailedJobs(){const count=jobData.retryable_failed_count;if(!count)return;const scope=jobLane==="all"?"全部通道":jobLaneLabels[jobLane];if(!await appConfirm(`重试 ${count} 个失败任务`,`范围：${scope}。只会重新排队尚未被后续任务取代的失败记录；正在运行、已经完成或已被新任务接管的记录不会重复创建。`))return;setRetryingFailedJobs(true);setModelError("");try{const lane=jobLane==="all"?"":`?lane=${jobLane}`;const value=await api<{lane:string;retried:number;skipped:number;job_ids:string[]}>(`/jobs/retry-failed${lane}`,{method:"POST",body:"{}"});const message=value.retried?`已重新排队 ${value.retried} 个失败任务${value.skipped?`，跳过 ${value.skipped} 个`:""}`:"没有仍需重试的失败任务";setModelMessage(message);toast(message);await loadJobs(1)}catch(reason){setModelError((reason as Error).message)}finally{setRetryingFailedJobs(false)}}
-  async function cancelJob(job:Job){setCancellingJob(job.id);setModelError("");try{await api(`/jobs/${job.id}/cancel`,{method:"POST",body:"{}"});setModelMessage(`${jobLabel(job.kind)}正在安全停止`);await loadJobs()}catch(reason){setModelError((reason as Error).message)}finally{setCancellingJob("")}}
-  const jobInferenceSummary=(job:Job)=>{const value=job.inference_diagnostics;if(job.kind!=="transcribe_audio"||!value?.actual_device)return "";const device=String(value.actual_device).startsWith("GPU")?"Intel GPU":value.actual_device;const fallback=value.fallback_scope==="job"?" · 仅当前视频 CPU 兜底":value.fallback_scope==="component"?" · GPU 暂时熔断":"";const language=value.selected_language?` · ${value.selected_language}`:"";return `${device}${language}${fallback}`};
   async function toggleBackgroundTasks(){if(!resources)return;setResources(await api<ResourceStatus>("/system/resources",{method:"PATCH",body:JSON.stringify({manual_pause:!resources.manual_pause})}))}
   async function setResourceProfile(profile:ResourceProfile){if(!resources||profile===resources.profile)return;setResourceBusy(true);try{setResources(await api<ResourceStatus>("/system/resources",{method:"PATCH",body:JSON.stringify({profile})}));toast(`资源保护已切换为${({quiet:"安静",balanced:"平衡",turbo:"极速"} as const)[profile]}档`)}catch(reason){toast(`切换失败：${(reason as Error).message}`)}finally{setResourceBusy(false)}}
   async function setAiGpuMode(mode:AiGpuMode){if(!resources||mode===resources.ai_gpu_mode)return;setResourceBusy(true);try{setResources(await api<ResourceStatus>("/system/resources",{method:"PATCH",body:JSON.stringify({ai_gpu_mode:mode})}));toast(`AI GPU 推理已切换为${({low:"低占用",balanced:"平衡",throughput:"吞吐"} as const)[mode]}档`)}catch(reason){toast(`切换失败：${(reason as Error).message}`)}finally{setResourceBusy(false)}}
@@ -1339,6 +2064,48 @@ function SettingsPage({ preferences, sources, onPreferences }: {preferences:Pref
   async function cleanupRemoteCache(){return cleanupCache(["remote_media","rclone_vfs"],"清理可回收远程缓存","只会删除未被任务使用的 AI 远程媒体缓存和旧 rclone VFS 缓存，不影响视频、模型、索引或正在进行的任务。")}
   async function cleanupStorageTarget(target:"remote_media"|"rclone_vfs"){return cleanupCache([target],target==="remote_media"?"清理 AI 远程媒体":"清理旧 rclone VFS 缓存",target==="remote_media"?"只删除未被 AI 任务使用的完整媒体缓存。":"只删除已确认没有活动连接的旧 rclone 缓存；当前正在播放或扫描的实例会被跳过。")}
   async function reconcileRclone(){setRcloneBusy(true);try{const result=await api<{reaped:number;verifying:number;unresolved:number;status:ResourceStatus["rclone"]}>("/system/resources/rclone/reconcile",{method:"POST",body:"{}"});setResources(current=>current&&result.status?{...current,rclone:result.status}:current);toast(result.reaped?`已安全回收 ${result.reaped} 个旧 rclone 实例`:result.verifying?`${result.verifying} 个实例仍在安全观察期`:result.unresolved?`${result.unresolved} 个实例身份不匹配，未执行终止`:"没有需要回收的旧实例")}catch(reason){toast(`核验失败：${(reason as Error).message}`,"error")}finally{setRcloneBusy(false)}}
+  // 清理过期恢复副本：dry-run 只报数，确认时才真删除，删除后保留服务端给出的 freed_bytes。
+  // 契约：POST /v1/uploads/purge {scope, older_than_days, include_recovery, dry_run}。
+  const RECOVERY_RETENTION_DAYS=30;
+  async function previewRecoveryPurge(){
+    setRecoveryBusy(true);setRecoveryNotice(null);
+    try{setRecoveryPreview(await api<PurgeResult>("/uploads/purge",{method:"POST",body:JSON.stringify({scope:"terminal",older_than_days:RECOVERY_RETENTION_DAYS,include_recovery:true,dry_run:true})}))}
+    catch(reason){setRecoveryNotice({kind:"warn",text:`试算失败：${(reason as Error).message}`});setRecoveryPreview(null)}
+    finally{setRecoveryBusy(false)}
+  }
+  async function confirmRecoveryPurge(){
+    const matched=recoveryPreview?.matched??0;
+    if(!matched){setRecoveryPreview(null);return}
+    const estimate=recoveryPreview?.will_free_bytes??recoveryPreview?.freed_bytes??0;
+    if(!await appConfirm(`删除 ${matched} 条已结束上传记录及其恢复副本`,`保留最近 ${RECOVERY_RETENTION_DAYS} 天；预计释放 ${formatSize(estimate)}。删除后无法断点续传，只能重新上传。`,true))return;
+    setRecoveryBusy(true);
+    try{
+      const result=await api<PurgeResult>("/uploads/purge",{method:"POST",body:JSON.stringify({scope:"terminal",older_than_days:RECOVERY_RETENTION_DAYS,include_recovery:true,dry_run:false})});
+      setRecoveryPreview(null);
+      setRecoveryNotice({kind:result.freed_bytes?"ok":"warn",text:result.freed_bytes?`已删除 ${result.removed} 条记录，实际释放 ${formatSize(result.freed_bytes)}`:`已删除 ${result.removed} 条记录，服务端报告释放 0 B（预期 ${formatSize(estimate)}）`});
+      await Promise.all([loadStorage(true),loadCapacities(true)]);
+    }catch(reason){setRecoveryNotice({kind:"warn",text:`清理失败：${(reason as Error).message}`})}
+    finally{setRecoveryBusy(false)}
+  }
+  // 预览缓存清理：POST /v1/system/resources/cache/cleanup {targets:["preview_cache"]}。
+  // 若服务端一个字节都放不出来，而 /storage/usage 同时声称有 1.08 GB，就把这个矛盾说出来，
+  // 而不是安静地什么都不做。
+  async function cleanupPreviewCache(){
+    setCacheBusy(true);setStorageNotice(null);
+    const entry=storage?.categories?.preview_cache;
+    const claimed=entry&&entry.available!==false?entry.bytes||0:0;
+    const reclaimableClaim=entry?.reclaimable_bytes||0;
+    try{
+      const result=await api<{freed_bytes:number;removed:number;skipped_active:number;targets?:string[]}>("/system/resources/cache/cleanup",{method:"POST",body:JSON.stringify({targets:["preview_cache"]})});
+      const freed=result.freed_bytes||0;
+      const unsupported=Array.isArray(result.targets)&&!result.targets.includes("preview_cache");
+      if(freed>0)setStorageNotice({kind:"ok",text:`预览缓存已释放 ${formatSize(freed)}，移除 ${result.removed} 个文件，跳过 ${result.skipped_active} 个活动项`});
+      else if(unsupported)setStorageNotice({kind:"warn",text:`服务端不接受 preview_cache 这个清理目标，所以一个字节也没有释放；但磁盘统计仍显示预览缓存 ${formatSize(claimed)}。这是后端契约缺口，需要它把预览缓存纳入可清理目标。`});
+      else setStorageNotice({kind:"warn",text:`清理没有释放任何空间（reclaimable_bytes=${formatSize(reclaimableClaim)}），而磁盘统计显示预览缓存 ${formatSize(claimed)}。要么这部分不是可回收垃圾，要么 /v1/storage/usage 的 reclaimable_bytes 统计错了 —— 两者不可能同时成立。`});
+      await Promise.all([loadStorage(true),loadCapacities(true)]);
+    }catch(reason){setStorageNotice({kind:"warn",text:`清理失败：${(reason as Error).message}`})}
+    finally{setCacheBusy(false)}
+  }
   async function saveWebdav(){if(!webdav)return;setWebdavBusy(true);setWebdavError("");try{setWebdav(await api<WebDavServerConfig>("/webdav/config",{method:"PATCH",body:JSON.stringify({enabled:webdav.enabled,source_id:webdav.source_id,relative_path:webdav.relative_path})}));toast(webdav.enabled?"WebDAV 上传入口已启用":"WebDAV 上传入口已关闭")}catch(reason){setWebdavError((reason as Error).message)}finally{setWebdavBusy(false)}}
   async function createWebdavToken(){setWebdavBusy(true);setWebdavError("");try{const value=await api<{token:string}>("/tokens",{method:"POST",body:JSON.stringify({name:`WebDAV 专用 Token ${tokens.filter(token=>String(token.name).startsWith("WebDAV 专用 Token")).length+1}`,scopes:["webdav"]})});setWebdavToken(value.token);await loadTokens();toast("WebDAV 专用 Token 已创建，请立即保存")}catch(reason){setWebdavError((reason as Error).message)}finally{setWebdavBusy(false)}}
   const copy=(value:string)=>{void navigator.clipboard?.writeText(value);setModelMessage("下载地址已复制")};
@@ -1346,22 +2113,77 @@ function SettingsPage({ preferences, sources, onPreferences }: {preferences:Pref
     ["画面语义模型",models.sources?.visual_image],
     ["多语言文本模型",models.sources?.visual_text],
     ["RapidOCR 权重",models.sources?.ocr],
-    ["Whisper small 音频模型",models.sources?.audio],
-    ["Whisper medium 音频模型",models.sources?.audio_variants?.medium],
     ["人脸检测 XML",models.sources?.faces?.detector_xml],
     ["人脸检测 BIN",models.sources?.faces?.detector_bin],
     ["人物重识别 XML",models.sources?.faces?.reidentification_xml],
     ["人物重识别 BIN",models.sources?.faces?.reidentification_bin],
   ].filter((item):item is [string,string]=>Boolean(item[1]));
   const installing=modelBusy||Boolean(modelJob)||activeInstallation;
-  const componentRows:Array<[ModelComponent,string,boolean]>=[["visual","画面语义",Boolean(models.visual_ready)],["ocr","OCR 文字",Boolean(models.ocr_ready)],["faces","人物识别",Boolean(models.faces_ready)],["audio","音频识别",Boolean(models.audio_ready)]];
+  const componentRows:Array<[ModelComponent,string,boolean]>=[["visual","画面语义",Boolean(models.visual_ready)],["ocr","OCR 文字",Boolean(models.ocr_ready)],["faces","人物识别",Boolean(models.faces_ready)]];
   const accelerator=models.accelerator||{};const acceleratorComponents=accelerator.components||{};
-  const acceleratorLabels:Record<string,string>={visual:"画面语义",ocr:"OCR 文字",faces:"人物识别",audio:"音频识别"};
+  const acceleratorLabels:Record<string,string>={visual:"画面语义",ocr:"OCR 文字",faces:"人物识别"};
   const acceleratorStageLabels:Record<string,string>={image_encoder_compile:"图像编码器编译",text_encoder_compile:"文本编码器编译",encoder_compile:"编码器编译",inference:"推理",empty_result:"空结果复核",low_quality_result:"低质量结果复核",inference_stall:"GPU 推理停滞",job_fallback:"当前视频 CPU 兜底"};
   const gpuId=(accelerator.devices||[]).find((device:string)=>device.startsWith("GPU"));
   const gpuName=gpuId?accelerator.device_names?.[gpuId]||gpuId:"未检测到 Intel GPU";
   const componentDevice=(component:any)=>{const actual=component?.actual_device||component?.device;const devices=component?.execution_devices||[];const usedGpu=devices.some((device:string)=>device.startsWith("GPU"))||actual?.startsWith("GPU");if(component?.state==="not_loaded")return component?.last_verified_at&&actual?`上次：${usedGpu?"Intel GPU":actual}`:"首次任务时加载";if(component?.state==="verifying_cpu"||component?.state==="job_fallback")return "当前视频 CPU 复核";if(component?.state==="probing_gpu")return "GPU 恢复探测";if(component?.state==="fallback")return component?.circuit_state==="open"?"CPU 暂时回退":"CPU 回退";if(component?.state==="unavailable")return "不可用";if(usedGpu)return "Intel GPU";return actual||"不可用"};
-  const settingsSections:Array<[typeof section,string]>=[["ai","AI 与网络"],["storage","存储"],["backup","备份恢复"],["account","账户与 API"],["tasks","任务与偏好"]];
+  const settingsSections:Array<[typeof section,string]>=SETTINGS_SECTIONS;
+  // 设置分区使用 Hash 子路由（#/settings/<key>）：刷新、浏览器前进后退和直接分享链接
+  // 都能回到同一个分区。Hash 由本组件独占维护，不影响 App 的 history.state 路由。
+  const settingsKeys=useMemo(()=>SETTINGS_SECTIONS.map(([key])=>key),[]);
+  // `#/settings` 本身是「分类列表」，`#/settings/<key>` 才是某个分区的配置页。
+  // 两者都合法：桌面宽度直接落在第一个分区，手机宽度先看分类列表。
+  const readSettingsSection=useCallback((fallback:boolean):typeof section|""=>{
+    const raw=window.location.hash.replace(/^#\/?/,"").split("/");
+    if(raw[0]!=="settings")return fallback?settingsKeys[0]:"";
+    const candidate=decodeURIComponent(raw[1]||"");
+    if((settingsKeys as string[]).includes(candidate))return candidate as typeof section;
+    return fallback?settingsKeys[0]:"";
+  },[settingsKeys]);
+  const applySettingsSection=useCallback((key:typeof section,replace=false)=>{
+    const next=`#/settings/${key}`;
+    if(window.location.hash===next)return;
+    if(replace)window.history.replaceState(window.history.state,"",next);
+    else window.history.pushState(window.history.state,"",next);
+  },[]);
+  // 手机宽度下 `#/settings` 是分类列表（不选中任何分区）；桌面宽度必须有分区，
+  // 因此解析时按窗口宽度决定回退行为。
+  const isMobileForSettings=useIsMobile();
+  useEffect(()=>{
+    if(!isMobileForSettings&&!window.location.hash.replace(/^#\/?/,"").split("/")[1]){
+      // 桌面直接落到第一个分区，避免出现空页面。
+      applySettingsSection(settingsKeys[0],true);
+    }
+  },[applySettingsSection,isMobileForSettings,settingsKeys]);
+  useEffect(()=>{
+    // 挂载时对齐一次 hash：手机进入设置应先看到分类列表（`#/settings`），
+    // 桌面必须落到一个具体分区。若 hash 里残留着上一次的分区，这里会被纠正。
+    const raw=window.location.hash.replace(/^#\/?/,"").split("/");
+    const candidate=raw[0]==="settings"?decodeURIComponent(raw[1]||""):"";
+    const valid=(settingsKeys as string[]).includes(candidate);
+    if(!valid)window.history.replaceState(window.history.state,"",isMobileForSettings?"#/settings":`#/settings/${settingsKeys[0]}`);
+    setSection(readSettingsSection(!isMobileForSettings)||settingsKeys[0]);
+  },[isMobileForSettings,readSettingsSection,settingsKeys]);
+  useEffect(()=>{
+    const sync=()=>setSection(current=>{const next=readSettingsSection(!isMobileForSettings);return next===""||next===current?current:next});
+    sync();
+    window.addEventListener("hashchange",sync);
+    window.addEventListener("popstate",sync);
+    return()=>{window.removeEventListener("hashchange",sync);window.removeEventListener("popstate",sync)};
+  },[isMobileForSettings,readSettingsSection]);
+  // 把当前分区写回 hash。手机宽度下若 hash 仍是「分类列表」（`#/settings`），
+  // 就不能用可能过期的 `section` 状态把它改写成某个分区 —— 那会让分类列表一闪而过。
+  useEffect(()=>{
+    const raw=window.location.hash.replace(/^#\/?/,"").split("/");
+    const candidate=raw[0]==="settings"?decodeURIComponent(raw[1]||""):"";
+    if(!(settingsKeys as string[]).includes(candidate)){
+      window.history.replaceState(window.history.state,"",isMobileForSettings?"#/settings":`#/settings/${section}`);
+      return;
+    }
+    applySettingsSection(section,true);
+  },[applySettingsSection,isMobileForSettings,section,settingsKeys]);
+  const selectSettingsSection=useCallback((key:typeof section)=>{setSection(key);applySettingsSection(key)},[applySettingsSection]);
+  // 手机分类列表：`#/settings` 且没有任何分区子路径。
+  const settingsIndex=isMobileForSettings&&readSettingsSection(false)==="";
   const renderModelComponent=([key,label,ready]:[ModelComponent,string,boolean])=>{
     const state=models.installations?.[key] as ModelInstallation|undefined;
     const runtime=models.runtime_dependencies?.[key];
@@ -1375,50 +2197,71 @@ function SettingsPage({ preferences, sources, onPreferences }: {preferences:Pref
     const detail=state?.status==="queued"?"等待处理，前面的 AI 任务完成后自动开始":state?.status==="running"?(state.message||"正在准备模型与运行环境"):failed?(state?.error||"模型或运行环境修复失败").split("\n")[0]:health?.state&&health.state!=="ready"?(health.error||"模型文件需要修复"):ready?`${models.component_versions?.[key]||models.manifest?.version||"已安装"} · ${formatSize(models.component_sizes?.[key]||0)}${runtimeDetail}`:`未安装，新影片会跳过此项分析${runtimeDetail}`;
     return <article className={`model-component ${active?"running":operational?"ready":failed?"failed":"idle"}`} key={key}><span className={active?"installing":operational?"ready":"missing"}>{active?<RefreshCw className={state?.status==="running"?"spin":""}/>:operational?<CheckCircle2/>:<AlertCircle/>}</span><div><strong>{label}</strong><small>{detail}</small></div>{active?<div className="model-install-progress" aria-label={`${label}${state?.status==="queued"?"等待处理":`安装进度 ${progress}%`}`}><b>{state?.status==="queued"?"等待":`${progress}%`}</b><i><span style={{width:`${state?.status==="queued"?4:progress}%`}}/></i></div>:ready&&!operational?<button className="secondary model-retry" disabled={modelBusy||Boolean(modelJob)} onClick={()=>installOnline(key)}><RefreshCw/>修复</button>:failed?<button className="secondary model-retry" disabled={modelBusy||Boolean(modelJob)} onClick={()=>installOnline(key)}><RefreshCw/>重试</button>:ready?<button className="danger-text" disabled={installing} onClick={()=>removeModel(key)}><Trash2/>删除</button>:<button className="secondary model-download" disabled={modelBusy||Boolean(modelJob)} onClick={()=>installOnline(key)}><Download/>下载</button>}</article>;
   };
-  return <div className="page settings-page"><header className="page-heading"><button className="icon-button page-back" aria-label="返回" onClick={()=>window.history.back()}><ArrowLeft/></button><div><h1>设置</h1><p>系统能力按任务分区，不需要一次理解所有选项。</p></div></header><div className="settings-workspace"><nav className="segment-nav settings-segments" aria-label="设置分区">{settingsSections.map(([key,label])=><button className={section===key?"active":""} key={key} onClick={()=>setSection(key)}><strong>{label}</strong><ChevronRight/></button>)}</nav><div className="settings-grid">
-    <section className={`panel model-panel settings-section ${section!=="ai"?"hidden":""}`}><h2><Boxes/>AI 模型</h2>{modelsLoad.phase!=="ready"?modelsLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>模型状态加载失败</h3><p>{modelsLoad.error}</p><button className="secondary" onClick={()=>void loadModels()}><RefreshCw/>重新加载</button></div>:<AsyncNotice label="正在读取模型、运行环境与推理设备…"/>:<>{(modelsLoad.refreshing||modelsLoad.error)&&<div className={`async-update inline ${modelsLoad.error?"failed":""}`}>{modelsLoad.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{modelsLoad.error||"正在更新 AI 状态…"}</span>{modelsLoad.error&&<button onClick={()=>void loadModels()}>重试</button>}</div>}<div className="model-components">{componentRows.map(renderModelComponent)}</div><div className="shared-runtime"><span><Activity/></span><div><strong>共享 AI 运行环境</strong><small>{models.runtime_environment?.source==="bundled"?`已内置于安装包 · ${(models.runtime_environment.components||[]).length} 个组件`:models.runtime_environment?.state==="ready"?`${formatSize(models.runtime_environment.size_bytes||0)} · ${(models.runtime_environment.components||[]).length} 个组件已就绪`:models.runtime_environment?.state==="installing"?"正在按组件下载并校验依赖":models.runtime_environment?.state==="external"?"使用系统提供的运行环境":"首次安装模型时按需准备"}</small></div><b>{models.runtime_environment?.source==="bundled"?"已内置":models.runtime_environment?.state==="ready"?"已就绪":models.runtime_environment?.state==="installing"?"安装中":models.runtime_environment?.state==="external"?"系统提供":"未安装"}</b></div><section className={`accelerator-card ${gpuId?"gpu-ready":"cpu-only"}`}><header><span><Activity/></span><div><strong>推理加速</strong><small>{gpuName}</small></div><b>{gpuId?"GPU 优先":"CPU 回退"}</b></header><div className="accelerator-components">{Object.keys(acceleratorLabels).map(key=>{const component=acceleratorComponents[key]||{state:"not_loaded"};const stage=acceleratorStageLabels[component.failure_stage]||component.failure_stage;const failure=[stage,component.fallback_reason].filter(Boolean).join(" · ");return <article className={component.state} key={key}><span>{acceleratorLabels[key]}</span><strong>{componentDevice(component)}</strong>{failure&&<small>{failure}</small>}</article>})}</div>{accelerator.unavailable_reason&&<p><AlertCircle/>{accelerator.unavailable_reason}</p>}<footer>CPU 回退最多使用 {accelerator.cpu_threads||2} 个推理线程</footer></section><div className="metric-list"><div><span>待补齐影片</span><b>{models.pending_videos||0} 部</b></div><div><span>推理设备</span><b>{accelerator.selected||"自动"}</b></div></div><p className="muted">删除权重不会删除既有 AI 索引；重新安装后可以补齐新影片或更新索引。</p>
-      <section className="speech-policy">
-        <header><div><h3>语音识别策略</h3><p>先定位有声区间，再按所选语言与质量档位解码；不会把错误片段带入下一段。</p></div><Volume2/></header>
-        {speechLoad.phase==="loading"||speechLoad.phase==="idle"?<AsyncNotice compact label="正在读取语音识别策略…"/>:speechLoad.phase==="error"&&!speechConfig?<div className="error"><AlertCircle/>{speechLoad.error}<button onClick={()=>void loadSpeech()}>重试</button></div>:speechConfig&&<>
-          <fieldset><legend>识别模型</legend><div className="audio-model-variants">{(["small","medium"] as const).map(variant=>{const info=models.audio_variants?.[variant]||{};const state=models.installations?.[`audio:${variant}`] as ModelInstallation|undefined;const active=state?.status==="queued"||state?.status==="running";const progress=Math.round(Math.max(0,Math.min(1,state?.progress||0))*100);const selected=speechConfig.model_variant===variant;return <article className={`${selected?"selected":""} ${info.installed?"installed":"missing"}`} key={variant}><button type="button" className="audio-model-choice" disabled={!info.installed||active||(variant==="medium"&&!gpuId)} aria-pressed={selected} onClick={()=>setSpeechConfig({...speechConfig,model_variant:variant})}><span>{selected?<CheckCircle2/>:<Boxes/>}</span><div><strong>Whisper {variant==="medium"?"Medium INT8":"Small"}</strong><small>{variant==="medium"?"高质量 · 仅 Intel GPU · 约 0.78 GB":"标准模型 · 约 0.49 GB · 纯 CPU 设备可用"}</small></div></button>{active?<div className="audio-model-progress" role="status"><span>{state?.message||"正在下载安装"}</span><b>{state?.status==="queued"?"等待":`${progress}%`}</b><i><span style={{width:`${state?.status==="queued"?4:progress}%`}}/></i></div>:info.needs_update?<button className="secondary audio-model-install" disabled={modelBusy||Boolean(modelJob)||(variant==="medium"&&!gpuId)} onClick={()=>void installOnline("audio",variant)}><RefreshCw/>更新为 INT8 · {formatSize(info.size_bytes||0)}</button>:info.installed?<div className="audio-model-actions"><span>{selected?"当前选择":formatSize(info.size_bytes||0)}</span>{!selected&&<button className="danger-text" disabled={modelBusy} onClick={()=>void removeAudioVariant(variant)}><Trash2/>删除</button>}</div>:<button className="secondary audio-model-install" disabled={modelBusy||Boolean(modelJob)||(variant==="medium"&&!gpuId)} onClick={()=>void installOnline("audio",variant)}><Download/>{variant==="medium"&&!gpuId?"需要 Intel GPU":"下载安装"}</button>}</article>})}</div></fieldset>
-          <fieldset><legend>语言检测</legend><div className="speech-policy-options">{([['zh_priority','中文优先','音轨标签只作提示；弱检测或冲突时回到中文'],['auto','智能检测','由多个有声片段多数决，音轨标签仅用于平票'],['zh','固定中文','所有任务均明确按中文解码']] as const).map(([key,label,description])=><button type="button" className={speechConfig.language_policy===key?"active":""} aria-pressed={speechConfig.language_policy===key} key={key} onClick={()=>setSpeechConfig({...speechConfig,language_policy:key})}><strong>{label}</strong><small>{description}</small>{speechConfig.language_policy===key&&<CheckCircle2/>}</button>)}</div></fieldset>
-          <fieldset><legend>质量档位</legend><div className="speech-policy-options quality">{([['speed','速度优先','单 beam 解码，适合快速建立索引'],['balanced','均衡','CPU 会增加候选；Intel GPU 仍为单 beam'],['accuracy','准确率优先','CPU 使用 5 beam；Intel GPU 受限为单 beam']] as const).map(([key,label,description])=><button type="button" className={speechConfig.quality_profile===key?"active":""} aria-pressed={speechConfig.quality_profile===key} key={key} onClick={()=>setSpeechConfig({...speechConfig,quality_profile:key})}><strong>{label}</strong><small>{description}</small>{speechConfig.quality_profile===key&&<CheckCircle2/>}</button>)}</div></fieldset>
-          <p className="speech-resource-note"><ShieldCheck/>Medium 在 GPU、内存或推理验证失败时会停止任务，不会回退 CPU；旧转写会保留到新结果成功写入。</p>
-          {speechLoad.error&&<div className="error"><AlertCircle/>{speechLoad.error}<button onClick={()=>void loadSpeech()}>重新读取</button></div>}
-          <div className="speech-policy-actions"><button className="primary" disabled={speechBusy} onClick={()=>void saveSpeechConfig()}>{speechBusy?<RefreshCw className="spin"/>:<CheckCircle2/>}保存识别策略</button><button className="secondary" disabled={speechBusy} onClick={()=>void reconcileSpeech()}><ShieldCheck/>重建旧版音频索引</button></div>{speechMessage&&<p className="status-line"><Activity/>{speechMessage}</p>}
-        </>}
-      </section>
+  // 手机：`#/settings` 是分类列表，进入某个分类才渲染配置。
+  if(settingsIndex)return <div className="page settings-page settings-index-page"><PageHead title={PAGE_HEAD.settings.title} subtitle={PAGE_HEAD.settings.subtitle} back/>
+    <nav className="mobile-settings-list" aria-label="设置分类">
+      {settingsSections.filter(([key])=>key!=="resources").map(([key,label])=><button type="button" key={key} onClick={()=>selectSettingsSection(key)}><span className="mobile-settings-icon">{SETTINGS_SECTION_ICONS[key]}</span><span className="mobile-settings-label">{label}</span><ChevronRight/></button>)}<button type="button" onClick={onAccount}><span className="mobile-settings-icon"><UserCircle2/></span><span className="mobile-settings-label">账户</span><ChevronRight/></button><details className="settings-advanced"><summary>高级设置</summary><button type="button" onClick={()=>selectSettingsSection("resources")}><span className="mobile-settings-icon"><Activity/></span><span className="mobile-settings-label">资源</span><ChevronRight/></button></details>
+    </nav>
+  </div>;
+  return <div className="page settings-page"><PageHead title={PAGE_HEAD.settings.title} subtitle={PAGE_HEAD.settings.subtitle} back/><div className="settings-workspace"><nav className="segment-nav settings-segments" aria-label="设置分区">{settingsSections.filter(([key])=>key!=="resources").map(([key,label])=><button className={section===key?"active":""} key={key} onClick={()=>selectSettingsSection(key)}><span className="settings-section-icon">{SETTINGS_SECTION_ICONS[key]}</span><strong>{label}</strong></button>)}<button onClick={onAccount}><span className="settings-section-icon"><UserCircle2/></span><strong>账户</strong></button><details className="settings-advanced" open={section==="resources"}><summary>高级设置</summary><button className={section==="resources"?"active":""} onClick={()=>selectSettingsSection("resources")}><span className="settings-section-icon"><Activity/></span><strong>资源</strong></button></details></nav><div className="settings-grid">
+    {/* 外观：原型 app.js L118 的「外观」tab。标题与说明照搬原型。
+        主题、舒适浏览、自动播放、遮罩封面走服务端偏好；「减少动态效果」是纯前端表现，
+        与原型一样记在本地（localStorage）并只切 html.reduce-motion，不需要新接口。 */}
+    <section className={`panel settings-section appearance-section ${section!=="appearance"?"hidden":""}`}>
+      <h2><Sun/>{SETTINGS_ROWS.appearance.heading}</h2>
+      <p className="muted">{SETTINGS_ROWS.appearance.hint}</p>
+      <div className="preference-list">
+        <ThemeSelector value={preferences.theme} onChange={value=>onPreferences({theme:value})}/>
+        <PreferenceSwitch title={SETTINGS_ROWS.comfortable.title} description={SETTINGS_ROWS.comfortable.desc} checked={preferences.home_video_columns===2} onChange={value=>onPreferences({home_video_columns:value?2:1})}/>
+        <PreferenceSwitch title={SETTINGS_ROWS.reduceMotion.title} description={SETTINGS_ROWS.reduceMotion.desc} checked={reduceMotion} onChange={onReduceMotion}/>
+        <details className="page-advanced appearance-advanced"><summary><Settings/>播放与隐私</summary><PreferenceSwitch title="自动播放下一部" description="当前影片结束后播放推荐列表第一项" checked={preferences.autoplay} onChange={value=>onPreferences({autoplay:value})}/>
+        <PreferenceSwitch title="默认遮罩封面" description="登录后在所有设备使用同一隐私偏好" checked={preferences.mask_covers} onChange={value=>onPreferences({mask_covers:value})}/></details>
+      </div>
+    </section>
+    {/* 「AI 识别」分区：标题与说明按原型（app.js L118）的 AI 识别页；下面承载的是正式版
+        真实的模型与运行环境，三个识别开关使用持久化配置，高级操作进入模型管理。 */}
+    <section className={`panel model-panel settings-section ${section!=="ai"?"hidden":""}`}><h2><Boxes/>{SETTINGS_ROWS.ai.heading}</h2><p className="muted">{SETTINGS_ROWS.ai.hint}</p><div className="recognition-preferences">{([["visual","画面语义识别","为视频片段生成可搜索的场景信息。"],["ocr","字幕与画面文字","提取字幕并识别画面文字。"],["faces","人物识别","将相似面孔整理到人物页面，由你确认。"]] as const).map(([key,title,description])=><PreferenceSwitch key={key} title={title} description={modelsLoad.phase!=="ready"?"正在读取识别配置…":description+(!models.operational_components?.[key]?" 模型未就绪，可在查看模型中安装或修复。":"")} checked={models.recognition_enabled?.[key]!==false} disabled={modelsLoad.phase!=="ready"||recognitionBusy} onChange={value=>void saveRecognition(key,value)}/>)}</div>{recognitionError&&<p className="error" role="alert">{recognitionError}</p>}<div className="preference-item"><span><strong>本地模型</strong><small>{modelsLoad.phase!=="ready"?"正在读取模型状态…":Object.values(models.operational_components||{}).some(Boolean)?"已就绪的模型仅在启用识别时运行":"模型尚未就绪"}</small></span><button className="secondary model-overview-entry" onClick={()=>setModelOverview(true)}>查看模型</button></div><button className="text-button" onClick={onTasks}>查看 AI 识别任务<ChevronRight/></button>{modelOverview&&<Sheet title="本地 AI 模型" className="form-sheet model-overview-sheet" onClose={()=>setModelOverview(false)}>{modelsLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>模型状态加载失败</h3><p>{modelsLoad.error}</p><button className="secondary" onClick={()=>void loadModels()}><RefreshCw/>重新加载</button></div>:modelsLoad.phase!=="ready"?<><div className="model-components">{componentRows.map(([key,label])=><article className="model-component idle" key={key}><span className="missing"><RefreshCw className="spin"/></span><div><strong>{label}</strong><small>正在读取模型、运行环境与推理设备…</small></div></article>)}</div><SkeletonRows count={2} label="正在读取模型与运行环境…"/></>:<>{(modelsLoad.refreshing||modelsLoad.error)&&<div className={`async-update inline ${modelsLoad.error?"failed":""}`}>{modelsLoad.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{modelsLoad.error||"正在更新 AI 状态…"}</span>{modelsLoad.error&&<button onClick={()=>void loadModels()}>重试</button>}</div>}<div className="model-components">{componentRows.map(renderModelComponent)}</div><button className="secondary" onClick={()=>setModelAdvanced(true)}><Settings/>下载与高级配置</button>{modelAdvanced&&<Sheet title="AI 高级配置" className="form-sheet ai-advanced-sheet" onClose={()=>setModelAdvanced(false)}><div className="shared-runtime"><span><Activity/></span><div><strong>共享 AI 运行环境</strong><small>{models.runtime_environment?.source==="bundled"?`已内置于安装包 · ${(models.runtime_environment.components||[]).length} 个组件`:models.runtime_environment?.state==="ready"?`${formatSize(models.runtime_environment.size_bytes||0)} · ${(models.runtime_environment.components||[]).length} 个组件已就绪`:models.runtime_environment?.state==="installing"?"正在按组件下载并校验依赖":models.runtime_environment?.state==="external"?"使用系统提供的运行环境":"首次安装模型时按需准备"}</small></div><b>{models.runtime_environment?.source==="bundled"?"已内置":models.runtime_environment?.state==="ready"?"已就绪":models.runtime_environment?.state==="installing"?"安装中":models.runtime_environment?.state==="external"?"系统提供":"未安装"}</b></div><section className={`accelerator-card ${gpuId?"gpu-ready":"cpu-only"}`}><header><span><Activity/></span><div><strong>推理加速</strong><small>{gpuName}</small></div><b>{gpuId?"GPU 优先":"CPU 回退"}</b></header><div className="accelerator-components">{Object.keys(acceleratorLabels).map(key=>{const component=acceleratorComponents[key]||{state:"not_loaded"};const stage=acceleratorStageLabels[component.failure_stage]||component.failure_stage;const failure=[stage,component.fallback_reason].filter(Boolean).join(" · ");return <article className={component.state} key={key}><span>{acceleratorLabels[key]}</span><strong>{componentDevice(component)}</strong>{failure&&<small>{failure}</small>}</article>})}</div>{accelerator.unavailable_reason&&<p><AlertCircle/>{accelerator.unavailable_reason}</p>}<footer>CPU 回退最多使用 {accelerator.cpu_threads||2} 个推理线程</footer></section><div className="metric-list"><div><span>待补齐影片</span><b>{models.pending_videos||0} 部</b></div><div><span>推理设备</span><b>{accelerator.selected||"自动"}</b></div></div><p className="muted">删除权重不会删除既有 AI 索引；重新安装后可以补齐新影片或更新索引。</p>
       <div className="download-source-config"><h3>AI 下载源</h3><p>模型默认直连国内 Hugging Face 镜像，PyPI 使用清华镜像；下载模型不会占用已配置的海外代理流量。</p><div><label>Hugging Face 国内镜像<input type="url" value={hfEndpoint} onChange={event=>setHfEndpoint(event.target.value)} placeholder="https://hf-mirror.com"/></label><label>PyPI 主镜像<input type="url" value={pipSources.indexUrl} onChange={event=>setPipSources({...pipSources,indexUrl:event.target.value})} placeholder="https://pypi.tuna.tsinghua.edu.cn/simple"/></label><label>PyTorch CPU 轮子源（可留空）<input type="url" value={pipSources.pytorchIndexUrl} onChange={event=>setPipSources({...pipSources,pytorchIndexUrl:event.target.value})} placeholder="https://download.pytorch.org/whl/cpu"/></label></div><button className="secondary" disabled={installing} onClick={saveDownloadSources}>保存下载源</button></div>
       <div className="proxy-config"><header><div><h3>HTTP/HTTPS 下载代理</h3><small>{proxy.enabled?"已启用：用于 OpenVINO 等非国内镜像来源":"已关闭：AI 下载直接连接目标站点"}</small></div><PreferenceSwitch title="使用下载代理" description="国内 Hugging Face 镜像始终直连；关闭时保留凭据" checked={proxy.enabled} onChange={enabled=>setProxy({...proxy,enabled})}/></header><div className="form-row"><label>代理地址<input type="url" value={proxy.url} onChange={event=>setProxy({...proxy,url:event.target.value})} placeholder="http://proxy.example:8080"/></label><label>用户名（可选）<input value={proxy.username} onChange={event=>setProxy({...proxy,username:event.target.value})}/></label></div><label>密码（可选）<input type="password" value={proxy.password} onChange={event=>setProxy({...proxy,password:event.target.value})} placeholder={models.proxy?.has_password?"已加密保存；留空保持不变":"可留空"}/></label><div><button className="secondary" disabled={installing} onClick={saveProxy}>保存代理设置</button><button className="secondary" disabled={installing} onClick={testProxy}><Wifi/>测试当前连接</button></div>{proxyTest&&<div className="proxy-results">{Object.entries(proxyTest).map(([name,result])=><span className={result.ok?"ok":"failed"} key={name}>{result.ok?<CheckCircle2/>:<AlertCircle/>}{name==="huggingface"?"Hugging Face 国内镜像":"OpenVINO"} · {result.ok?`${result.latency_ms} ms`:result.error}</span>)}</div>}</div>
       <details className="model-sources"><summary>全部模型下载地址</summary>{sourceLinks.map(([label,url])=><div key={label}><span><strong>{label}</strong><a href={url} target="_blank" rel="noreferrer">{url}</a></span><button className="icon-button mini" title="复制地址" onClick={()=>copy(url)}><Copy/></button><a className="icon-button mini" title="打开地址" href={url} target="_blank" rel="noreferrer"><ExternalLink/></a></div>)}</details>
       <div className="model-actions"><button className="secondary install-missing" disabled={installing||componentRows.every(([key])=>Boolean(models.operational_components?.[key]))} onClick={()=>installOnline("all")}>{installing?<RefreshCw className="spin"/>:<Download/>}安装或修复缺失组件</button>{models.visual_cleanup?.available&&<button className="secondary" disabled={installing} onClick={cleanupVisual}><Trash2/>清理重复权重 · {formatSize(models.visual_cleanup.reclaimable_bytes)}</button>}<a className="secondary" href={appUrl("/api/v1/models/offline-helper")} download="prepare-imagefind-models.py"><Download/>下载离线准备脚本</a><button className="secondary" disabled={installing} onClick={()=>modelInput.current?.click()}><Upload/>上传完整模型包</button><button className="secondary" disabled={installing} onClick={reconcile}><RefreshCw/>补齐 AI 索引</button><input ref={modelInput} hidden type="file" accept=".tar.gz,.tgz,application/gzip" onChange={event=>uploadModels(event.target.files?.[0])}/></div>
-      {uploadInfo&&<div className="model-upload-details"><span><b>文件</b>{uploadInfo.filename}</span><span><b>大小</b>{formatSize(uploadInfo.size_bytes)}</span><span><b>SHA-256</b><code>{uploadInfo.sha256}</code></span><span><b>阶段</b>{modelJob?"校验 / 解压 / 启用":"已完成"}</span></div>}{modelMessage&&<p className="status-line"><Activity/>{modelMessage}</p>}{modelError&&<><div className="error"><AlertCircle/>{modelError}</div><div className="model-error-actions"><a href={models.sources?.visual_image||"https://huggingface.co/sentence-transformers/clip-ViT-B-32"} target="_blank" rel="noreferrer">查看下载地址</a><a href={appUrl("/api/v1/models/offline-helper")} download>下载离线脚本</a><button onClick={()=>modelInput.current?.click()}>上传模型包</button></div></>}</>}</section>
-    <section className={`panel storage-panel settings-section ${section!=="storage"?"hidden":""}`}><h2><HardDrive/>磁盘占用</h2>{storageLoad.phase==="error"&&!storage?<div className="empty compact async-error"><AlertCircle/><h3>磁盘统计加载失败</h3><p>{storageLoad.error}</p><button className="secondary" onClick={()=>void loadStorage()}><RefreshCw/>重试</button></div>:!storage?<AsyncNotice label="正在统计磁盘占用…"/>:<>{(storageLoad.refreshing||storageLoad.error)&&<div className={`async-update inline ${storageLoad.error?"failed":""}`}>{storageLoad.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{storageLoad.error||"正在重新统计…"}</span></div>}<div className="disk-summary"><strong>{formatSize(storage.disk.used_bytes)} / {formatSize(storage.disk.total_bytes)}</strong><span>可用 {formatSize(storage.disk.available_bytes)} · ImageFind {formatSize(storage.app_bytes)}</span><i><b style={{width:`${Math.min(100,storage.disk.used_bytes/storage.disk.total_bytes*100)}%`}}/></i></div><div className="storage-categories">{Object.entries(storage.categories).map(([key,value])=><div key={key}><span>{({database:"数据库",ai_index:"AI 索引",models:"模型",thumbnails:"缩略图",preview_cache:"预览与缓存",remote_cache:"远程媒体缓存",upload_staging:"上传临时文件",other:"其他数据"} as Record<string,string>)[key]||key}<small>{key==="ai_index"&&value.mode==="external"?"外部 Qdrant 无法统计":""}</small></span><b>{value.available?formatSize(value.bytes||0):"无法统计"}</b></div>)}</div><button className="secondary" disabled={storageLoad.refreshing} onClick={()=>void loadStorage(true)}><RefreshCw className={storageLoad.refreshing?"spin":""}/>重新统计</button></>}</section>
-    <section className={`panel storage-panel-v2 settings-section ${section!=="storage"?"hidden":""}`}><header className="storage-heading"><div><h2><HardDrive/>存储空间</h2><p className="muted">NAS 暂存空间与媒体来源容量分开统计，不会再用本地磁盘容量代替云盘配额。</p></div><button className="icon-button" disabled={storageLoad.refreshing||capacityLoading} aria-label="重新统计存储空间" onClick={()=>void Promise.all([loadStorage(true),loadCapacities(true)])}><RefreshCw className={storageLoad.refreshing||capacityLoading?"spin":""}/></button></header>{storageLoad.phase==="error"&&!storage?<div className="empty compact async-error"><AlertCircle/><h3>磁盘统计加载失败</h3><p>{storageLoad.error}</p><button className="secondary" onClick={()=>void loadStorage()}><RefreshCw/>重试</button></div>:!storage?<AsyncNotice label="正在统计存储空间…"/>:<>{(storageLoad.refreshing||storageLoad.error)&&<div className={`async-update inline ${storageLoad.error?"failed":""}`}>{storageLoad.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{storageLoad.error||"正在重新统计…"}</span></div>}<div className="disk-summary"><strong>NAS 本地暂存 / 缓存</strong><span>可用 {formatSize(storage.disk.available_bytes)} · 已用 {formatSize(storage.disk.used_bytes)} / {formatSize(storage.disk.total_bytes)} · ImageFind {formatSize(storage.app_bytes)}</span><i><b style={{width:`${Math.min(100,storage.disk.total_bytes?storage.disk.used_bytes/storage.disk.total_bytes*100:0)}%`}}/></i></div><section className="source-capacities" aria-label="媒体来源容量"><header><strong>媒体来源容量</strong><small>{capacityLoading?"正在刷新远端配额…":"容量查询不会扫描媒体文件"}</small></header>{sources.map(source=>{const value=capacities[source.id];const editing=capacityEdit?.sourceId===source.id;return <article className={editing?"editing":""} key={source.id}><span className="source-capacity-icon">{source.kind==="local"?<HardDrive/>:<Cloud/>}</span><div className="source-capacity-copy"><strong>{source.name}</strong><small>{!value?"等待容量数据":value.status==="available"?(value.provider==="manual"?"手工设置 · 不会自动同步云盘":`${value.scope==="remote"?"云盘":"本地来源"} · ${value.provider}`):value.reason||"此来源未提供配额"}</small>{value?.status==="available"&&<i><b style={{transform:`scaleX(${value.total_bytes?value.used_bytes/value.total_bytes:0})`}}/></i>}</div><div className="source-capacity-actions"><b>{!value||capacityLoading?"读取中":value.status==="available"?`可用 ${formatSize(value.available_bytes)}`:value.status==="unsupported"?"未提供配额":"暂时不可达"}</b>{source.kind!=="local"&&<button className="secondary" type="button" aria-expanded={editing} onClick={()=>editing?setCapacityEdit(null):beginCapacityEdit(source)}>{editing?"收起":value?.provider==="manual"?"修改":"设置容量"}</button>}</div>{editing&&capacityEdit&&<form className="capacity-override-form" onSubmit={saveCapacityOverride}><p>OpenList 没有提供可靠配额时，可手工填写云盘页面显示的数值。这里只影响容量展示，不会限制上传。</p><div className="form-row"><label>总容量（TiB）<input required inputMode="decimal" type="number" min="0.01" max="10240" step="0.01" value={capacityEdit.totalTib} onChange={event=>setCapacityEdit({...capacityEdit,totalTib:event.target.value,error:undefined})}/></label><label>可用容量（TiB）<input required inputMode="decimal" type="number" min="0" max="10240" step="0.01" value={capacityEdit.availableTib} onChange={event=>setCapacityEdit({...capacityEdit,availableTib:event.target.value,error:undefined})}/></label></div>{capacityEdit.error&&<div className="error" role="alert"><AlertCircle/>{capacityEdit.error}</div>}<footer>{value?.provider==="manual"&&<button type="button" className="danger-text" disabled={capacityEdit.busy} onClick={()=>void clearCapacityOverride()}>恢复自动读取</button>}<span/><button type="button" className="secondary" disabled={capacityEdit.busy} onClick={()=>setCapacityEdit(null)}>取消</button><button className="primary" disabled={capacityEdit.busy}>{capacityEdit.busy?<RefreshCw className="spin"/>:<CheckCircle2/>}保存容量</button></footer></form>}</article>})}</section><div className="storage-categories">{Object.entries(storage.categories).map(([key,value])=><article className="storage-category" key={key}><div className="storage-category-main"><span><strong>{storageLabel(key)}</strong>{storageEntryNote(value)&&<small>{storageEntryNote(value)}</small>}{key==="ai_index"&&value.mode==="external"&&<small>外部 Qdrant 无法统计</small>}</span><b>{value.available?formatSize(value.bytes||0):"无法统计"}</b></div>{value.children&&<StorageBreakdown>{value.children}</StorageBreakdown>}{key==="remote_cache"&&<div className="storage-category-actions"><button className="secondary" disabled={resourceBusy||!(value.children?.remote_media_cache?.reclaimable_bytes)} onClick={()=>void cleanupStorageTarget("remote_media")}><Trash2/>清理 AI 远程媒体</button><button className="secondary" disabled={resourceBusy||!(value.children?.rclone_vfs_cache?.reclaimable_bytes)} onClick={()=>void cleanupStorageTarget("rclone_vfs")}><Trash2/>清理旧 rclone 缓存</button></div>}</article>)}</div></>}</section>
-    <div className={`settings-section backup-section ${section!=="backup"?"hidden":""}`}><BackupPanel/></div>
-    <section className={`panel settings-section ${section!=="account"?"hidden":""}`}><h2><KeyRound/>REST API Token</h2><p className="muted">Token 仅在创建时显示一次；普通 REST Token 拥有管理员权限，WebDAV 专用 Token 只能访问 WebDAV。</p>{tokensLoad.phase==="loading"||tokensLoad.phase==="idle"?<AsyncNotice compact label="正在加载 Token…"/>:tokensLoad.phase==="error"?<div className="error"><AlertCircle/><span>{tokensLoad.error}</span><button onClick={()=>void loadTokens()}>重试</button></div>:<><button className="secondary" onClick={async()=>{const value=await api<{token:string}>("/tokens",{method:"POST",body:JSON.stringify({name:`Token ${tokens.length+1}`,scopes:["admin"]})});setCreated(value.token);void loadTokens();}}><Plus/>创建管理员 Token</button>{created&&<code className="token-value">{created}</code>}<div className="token-list">{tokens.map(token=><div key={token.id}><span>{token.name}</span><small>{token.revoked_at?"已撤销":`${token.last_used_at?"最近使用":"未使用"} · ${(token.scopes||["admin"]).map((scope:string)=>({admin:"管理员",webdav:"WebDAV",'media:read':"媒体只读"} as Record<string,string>)[scope]||scope).join("、")}`}</small>{!token.revoked_at&&<button onClick={()=>api(`/tokens/${token.id}`,{method:"DELETE"}).then(()=>loadTokens())}><Trash2/></button>}</div>)}</div></>}</section>
-
-    <section className={`panel webdav-server-panel settings-section ${section!=="account"?"hidden":""}`}>
+      {uploadInfo&&<div className="model-upload-details"><span><b>文件</b>{uploadInfo.filename}</span><span><b>大小</b>{formatSize(uploadInfo.size_bytes)}</span><span><b>SHA-256</b><code>{uploadInfo.sha256}</code></span><span><b>阶段</b>{modelJob?"校验 / 解压 / 启用":"已完成"}</span></div>}{modelMessage&&<p className="status-line"><Activity/>{modelMessage}</p>}{modelError&&<><div className="error"><AlertCircle/>{modelError}</div><div className="model-error-actions"><a href={models.sources?.visual_image||"https://huggingface.co/sentence-transformers/clip-ViT-B-32"} target="_blank" rel="noreferrer">查看下载地址</a><a href={appUrl("/api/v1/models/offline-helper")} download>下载离线脚本</a><button onClick={()=>modelInput.current?.click()}>上传模型包</button></div></>}</Sheet>}</>}</Sheet>}</section>
+    {/* 「网络」分区的分区标题按原型（app.js L118 的「网络与来源」）。
+        原型此分区放媒体来源与连接设置；正式版把存储、备份、Token、WebDAV
+        也归到这里，因为原型没有承载它们的位置。 */}
+    <section className={`panel settings-section ${section!=="network"?"hidden":""}`}>
+      <h2><Wifi/>{SETTINGS_ROWS.network.heading}</h2>
+      <p className="muted">{SETTINGS_ROWS.network.hint}</p>
+    <div className="preference-item"><span><strong>媒体来源</strong><small>{sources.length} 个来源 · 本地目录、WebDAV 与 AList</small></span><button className="secondary" onClick={onSources}>管理来源</button></div><div className="preference-item"><span><strong>WebDAV 上传</strong><small>{webdavLoad.phase!=="ready"?"正在读取配置…":webdav?.enabled?"已开启": "未开启"}</small></span><button className="secondary" onClick={()=>setNetworkDialog('webdav')}>配置 WebDAV</button></div><div className="preference-item"><span><strong>访问凭据</strong><small>管理 REST API 与 WebDAV 专用 Token</small></span><button className="secondary" onClick={()=>setNetworkDialog('tokens')}>管理 Token</button></div>{networkDialog&&<Sheet title={networkDialog==='tokens'?'访问凭据':'WebDAV 上传配置'} className="form-sheet network-config-sheet" onClose={()=>setNetworkDialog(null)}>{networkDialog==='tokens'?<><h2><KeyRound/>REST API Token</h2><p className="muted">Token 仅在创建时显示一次；普通 REST Token 拥有管理员权限，WebDAV 专用 Token 只能访问 WebDAV。</p>{tokensLoad.phase==="loading"||tokensLoad.phase==="idle"?<AsyncNotice compact label="正在加载 Token…"/>:tokensLoad.phase==="error"?<div className="error"><AlertCircle/><span>{tokensLoad.error}</span><button onClick={()=>void loadTokens()}>重试</button></div>:<><button className="secondary" onClick={async()=>{const value=await api<{token:string}>("/tokens",{method:"POST",body:JSON.stringify({name:`Token ${tokens.length+1}`,scopes:["admin"]})});setCreated(value.token);void loadTokens();}}><Plus/>创建管理员 Token</button>{created&&<code className="token-value">{created}</code>}<div className="token-list">{tokens.map(token=><div key={token.id}><span>{token.name}</span><small>{token.revoked_at?"已撤销":`${token.last_used_at?"最近使用":"未使用"} · ${(token.scopes||["admin"]).map((scope:string)=>({admin:"管理员",webdav:"WebDAV",'media:read':"媒体只读"} as Record<string,string>)[scope]||scope).join("、")}`}</small>{!token.revoked_at&&<button onClick={()=>api(`/tokens/${token.id}`,{method:"DELETE"}).then(()=>loadTokens())}><Trash2/></button>}</div>)}</div></>}</>:<>
       <h2><Cloud/>WebDAV 后台上传</h2>
       <p className="muted">让支持 WebDAV 的手机或电脑软件把文件直接上传到 ImageFind；第一层目录作为合集，后续目录自动映射为章节或小节。</p>
       {(webdavLoad.phase!=="ready"||!webdav)&&(webdavLoad.phase==="error"?<div className="error"><AlertCircle/>{webdavLoad.error}<button onClick={()=>void loadWebdav()}>重试</button></div>:<AsyncNotice compact label="正在读取 WebDAV 配置…"/>)}
       {webdavLoad.phase==="ready"&&webdav&&<>
         {!webdav.direct_access&&<div className="warning-callout"><AlertCircle/><span><strong>直接 Web/API 访问未开启</strong>WebDAV 不经过飞牛 5666 网关。请先在飞牛“应用中心 → ImageFind → 配置”中开启直接访问，然后使用下方直连端口。</span></div>}
         <PreferenceSwitch title="启用 WebDAV 入口" description={webdav.direct_access?"关闭时保留目标媒体库和目录设置":"请先在飞牛应用配置中开启直接 Web/API 访问"} checked={webdav.enabled} disabled={!webdav.direct_access} onChange={enabled=>setWebdav({...webdav,enabled})}/>
-        <div className="form-row webdav-fields"><label>默认可写媒体库<select value={webdav.source_id||""} onChange={event=>setWebdav({...webdav,source_id:event.target.value||null})}><option value="">请选择</option>{sources.filter(source=>source.config.writable||source.config.driver==="alist"||source.config.storage_backend==="openlist_native").map(source=><option key={source.id} value={source.id}>{source.name} · {sourceLabel(source)}</option>)}</select></label><label>目标基础目录（可选）<input value={webdav.relative_path} onChange={event=>setWebdav({...webdav,relative_path:event.target.value})} placeholder="例如：WebDAV 上传"/></label></div>
+        <div className="form-row webdav-fields"><label>默认可写媒体库<Select value={webdav.source_id||""} onChange={event=>setWebdav({...webdav,source_id:event.target.value||null})}><option value="">请选择</option>{sources.filter(source=>source.config.writable||source.config.driver==="alist"||source.config.storage_backend==="openlist_native").map(source=><option key={source.id} value={source.id}>{source.name} · {sourceLabel(source)}</option>)}</Select></label><label>目标基础目录（可选）<input value={webdav.relative_path} onChange={event=>setWebdav({...webdav,relative_path:event.target.value})} placeholder="例如：WebDAV 上传"/></label></div>
         <div className="webdav-connection"><span><strong>服务器地址（直连）</strong><code>{publicWebdavUrl}</code></span><button className="secondary" onClick={()=>{void navigator.clipboard?.writeText(publicWebdavUrl);toast("WebDAV 地址已复制")}}><Copy/>复制</button><span><strong>用户名</strong><code>{webdav.username}</code></span><span><strong>密码</strong><code>使用专用 REST API Token</code></span><button className="secondary webdav-token-create" disabled={webdavBusy} onClick={()=>void createWebdavToken()}><KeyRound/>创建专用 WebDAV Token</button>{webdavToken&&<div className="webdav-token-once" role="status"><strong>仅显示一次，请立即复制</strong><code>{webdavToken}</code><button className="secondary" onClick={()=>{void navigator.clipboard?.writeText(webdavToken);toast("WebDAV Token 已复制")}}><Copy/>复制 Token</button></div>}<p>飞牛 5666 只用于网页统一网关，不支持标准 WebDAV。客户端请填写上面的 <b>{webdav.direct_port}</b> 端口；用户名固定为 <b>imagefind</b>，密码使用未撤销的专用 Token。支持浏览、读取和上传，但不能删除已入库视频。</p></div>
         <button className="primary" disabled={webdavBusy||!webdav.direct_access||Boolean(webdav.enabled&&!webdav.source_id)} onClick={saveWebdav}>{webdavBusy?<RefreshCw className="spin"/>:<CheckCircle2/>}保存 WebDAV 设置</button>
         {webdavError&&<div className="error"><AlertCircle/>{webdavError}</div>}
       </>}
-    </section>
-    <section className={`panel settings-section ${section!=="tasks"?"hidden":""}`}><h2><Play/>播放与隐私</h2><div className="preference-list"><PreferenceSwitch title="自动播放下一部" description="当前影片结束后播放推荐列表第一项" checked={preferences.autoplay} onChange={value=>onPreferences({autoplay:value})}/><PreferenceSwitch title="默认遮罩封面" description="登录后在所有设备使用同一隐私偏好" checked={preferences.mask_covers} onChange={value=>onPreferences({mask_covers:value})}/><ThemeSelector value={preferences.theme} onChange={value=>onPreferences({theme:value})}/></div></section>
-    <section className={`panel jobs-panel settings-section ${section!=="tasks"?"hidden":""}`}><nav className="job-lane-filters" aria-label="后台任务通道">{([["all","全部"],...Object.entries(jobLaneLabels)] as Array<["all"|JobLane,string]>).map(([key,label])=><button className={jobLane===key?"active":""} key={key} onClick={()=>{setJobLane(key);setJobData(current=>({...current,page:1}))}}>{label}</button>)}</nav><header><div><h2><Activity/>后台任务</h2><p>{jobsLoad.phase==="ready"?`共 ${jobData.total} 条`:"正在读取…"}</p></div><span className="jobs-header-actions">{jobData.retryable_failed_count>0&&<button className="secondary job-retry-all" disabled={retryingFailedJobs} onClick={()=>void retryFailedJobs()}>{retryingFailedJobs?<RefreshCw className="spin"/>:<RefreshCw/>}{retryingFailedJobs?"正在重试":`重试全部失败 (${jobData.retryable_failed_count})`}</button>}<button className="icon-button" disabled={jobsLoad.refreshing} aria-label="刷新后台任务" onClick={()=>void loadJobs()}><RefreshCw className={jobsLoad.refreshing?"spin":""}/></button></span></header>{jobsLoad.phase==="loading"||jobsLoad.phase==="idle"?<AsyncNotice compact label="正在加载后台任务…"/>:jobsLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>后台任务加载失败</h3><p>{jobsLoad.error}</p><button className="secondary" onClick={()=>void loadJobs()}><RefreshCw/>重试</button></div>:<><div className="job-list">{jobsLoad.error&&<div className="async-update inline failed"><AlertCircle/><span>{jobsLoad.error}</span><button onClick={()=>void loadJobs()}>重试</button></div>}{jobData.items.map(job=><article className={`mini-job lane-${job.lane||jobLaneForKind(job.kind)}`} key={job.id}><span className={job.status}/><div><header><strong><span className="job-lane-badge">{jobLaneLabels[job.lane||jobLaneForKind(job.kind)]}</span>{jobLabel(job.kind)}</strong><b className={job.status}>{({queued:"等待",running:"进行中",completed:"已完成",failed:"失败",cancelled:"已取消"} as Record<string,string>)[job.status]||job.status}</b></header><p>{job.error||job.pause_reason||job.message||"等待任务更新"}</p>{jobInferenceSummary(job)&&<small className="job-inference-device">{jobInferenceSummary(job)}</small>}<footer><small>{new Date(job.finished_at||job.heartbeat_at||job.started_at||job.created_at).toLocaleString()} · 尝试 {job.attempts||0} 次</small><span className="job-row-actions"><strong>{Math.round(job.progress*100)}%</strong>{(job.status==="queued"||job.status==="running")&&<button className="secondary job-cancel" disabled={cancellingJob===job.id||Boolean(job.cancel_requested)} aria-label={`取消${jobLabel(job.kind)}`} onClick={()=>cancelJob(job)}>{cancellingJob===job.id||job.cancel_requested?<RefreshCw className="spin"/>:<X/>}{job.cancel_requested?"停止中":"取消"}</button>}{job.status==="failed"&&<button className="secondary job-retry" disabled={retryingJob===job.id} aria-label={`重试${jobLabel(job.kind)}`} onClick={()=>retryJob(job)}>{retryingJob===job.id?<RefreshCw className="spin"/>:<RefreshCw/>}重试</button>}</span></footer><i><span style={{width:`${Math.round(job.progress*100)}%`}}/></i></div></article>)}{!jobData.items.length&&<div className="empty compact"><Activity/><h3>暂无后台任务</h3></div>}</div><nav className="job-pagination" aria-label="后台任务分页"><button className="secondary" disabled={jobData.page<=1} onClick={()=>void loadJobs(jobData.page-1)}>上一页</button><span>第 {jobData.page} / {jobData.pages} 页</span><button className="secondary" disabled={jobData.page>=jobData.pages} onClick={()=>void loadJobs(jobData.page+1)}>下一页</button></nav></>}</section>
-    <section className={`panel resource-panel settings-section ${section!=="tasks"?"hidden":""}`}>
+    </>}</Sheet>}</section>
+    <section className={`panel storage-panel settings-section ${section!=="storage"?"hidden":""}`}><h2><HardDrive/>磁盘占用</h2>{storageLoad.phase==="error"&&!storage?<div className="empty compact async-error"><AlertCircle/><h3>磁盘统计加载失败</h3><p>{storageLoad.error}</p><button className="secondary" onClick={()=>void loadStorage()}><RefreshCw/>重试</button></div>:!storage?<><div className="disk-summary"><strong>正在统计…</strong><span>磁盘与分类占用</span><i><b style={{width:"100%"}}/></i></div><SkeletonRows count={7} label="正在统计磁盘占用…"/></>:<>{(storageLoad.refreshing||storageLoad.error)&&<div className={`async-update inline ${storageLoad.error?"failed":""}`}>{storageLoad.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{storageLoad.error||"正在重新统计…"}</span></div>}<div className="disk-summary"><strong>{formatSize(storage.disk.used_bytes)} / {formatSize(storage.disk.total_bytes)}</strong><span>可用 {formatSize(storage.disk.available_bytes)} · ImageFind {formatSize(storage.app_bytes)}</span><i><b style={{width:`${Math.min(100,storage.disk.used_bytes/storage.disk.total_bytes*100)}%`}}/></i></div><div className="storage-categories">{Object.entries(storage.categories).map(([key,value])=><div key={key}><span>{storageLabel(key)}<small>{key==="ai_index"&&value.mode==="external"?"外部 Qdrant 无法统计":""}</small></span><b>{value.available?formatSize(value.bytes||0):"无法统计"}</b></div>)}</div><button className="secondary" disabled={storageLoad.refreshing} onClick={()=>void loadStorage(true)}><RefreshCw className={storageLoad.refreshing?"spin":""}/>重新统计</button></>}</section>
+    <section className={`panel storage-panel-v2 settings-section ${section!=="storage"?"hidden":""}`}>{section==="storage"&&<StorageLocationsPanel/>}<header className="storage-heading"><div><h2><HardDrive/>存储空间</h2><p className="muted">NAS 暂存空间与媒体来源容量分开统计，不会再用本地磁盘容量代替云盘配额。</p></div><button className="icon-button" disabled={storageLoad.refreshing||capacityLoading} aria-label="重新统计存储空间" onClick={()=>void Promise.all([loadStorage(true),loadCapacities(true)])}><RefreshCw className={storageLoad.refreshing||capacityLoading?"spin":""}/></button></header>{storageLoad.phase==="error"&&!storage?<div className="empty compact async-error"><AlertCircle/><h3>磁盘统计加载失败</h3><p>{storageLoad.error}</p><button className="secondary" onClick={()=>void loadStorage()}><RefreshCw/>重试</button></div>:!storage?<><div className="disk-summary"><strong>NAS 本地暂存 / 缓存</strong><span>NAS 暂存 · 正在读取磁盘与 ImageFind 占用</span><i><b style={{width:"100%"}}/></i></div><section className="source-capacities" aria-label="媒体来源容量"><header><strong>媒体来源容量</strong><small>正在刷新远端配额…</small></header></section><SkeletonRows count={7} label="正在统计存储空间…"/></>:<>{(storageLoad.refreshing||storageLoad.error)&&<div className={`async-update inline ${storageLoad.error?"failed":""}`}>{storageLoad.error?<AlertCircle/>:<RefreshCw className="spin"/>}<span>{storageLoad.error||"正在重新统计…"}</span></div>}<div className="disk-summary"><strong>NAS 本地暂存 / 缓存</strong><span>可用 {formatSize(storage.disk.available_bytes)} · 已用 {formatSize(storage.disk.used_bytes)} / {formatSize(storage.disk.total_bytes)} · ImageFind {formatSize(storage.app_bytes)}</span><i><b style={{width:`${Math.min(100,storage.disk.total_bytes?storage.disk.used_bytes/storage.disk.total_bytes*100:0)}%`}}/></i></div><section className="source-capacities" aria-label="媒体来源容量"><header><strong>媒体来源容量</strong><small>{capacityLoading?"正在刷新远端配额…":"容量查询不会扫描媒体文件"}</small></header>{sources.map(source=>{const value=capacities[source.id];const editing=capacityEdit?.sourceId===source.id;return <article className={editing?"editing":""} key={source.id}><span className="source-capacity-icon">{source.kind==="local"?<HardDrive/>:<Cloud/>}</span><div className="source-capacity-copy"><strong>{source.name}</strong><small>{!value?"等待容量数据":value.status==="available"?(value.provider==="manual"?"手工设置 · 不会自动同步云盘":`${value.scope==="remote"?"云盘":"本地来源"} · ${value.provider}`):value.reason||"此来源未提供配额"}</small>{value?.status==="available"&&<i><b style={{transform:`scaleX(${value.total_bytes?value.used_bytes/value.total_bytes:0})`}}/></i>}</div><div className="source-capacity-actions"><b>{!value||capacityLoading?"读取中":value.status==="available"?`可用 ${formatSize(value.available_bytes)}`:value.status==="unsupported"?"未提供配额":"暂时不可达"}</b>{source.kind!=="local"&&<button className="secondary" type="button" aria-expanded={editing} onClick={()=>editing?setCapacityEdit(null):beginCapacityEdit(source)}>{editing?"收起":value?.provider==="manual"?"修改":"设置容量"}</button>}</div>{editing&&capacityEdit&&<form className="capacity-override-form" onSubmit={saveCapacityOverride}><p>OpenList 没有提供可靠配额时，可手工填写云盘页面显示的数值。这里只影响容量展示，不会限制上传。</p><div className="form-row"><label>总容量（TiB）<input required inputMode="decimal" type="number" min="0.01" max="10240" step="0.01" value={capacityEdit.totalTib} onChange={event=>setCapacityEdit({...capacityEdit,totalTib:event.target.value,error:undefined})}/></label><label>可用容量（TiB）<input required inputMode="decimal" type="number" min="0" max="10240" step="0.01" value={capacityEdit.availableTib} onChange={event=>setCapacityEdit({...capacityEdit,availableTib:event.target.value,error:undefined})}/></label></div>{capacityEdit.error&&<div className="error" role="alert"><AlertCircle/>{capacityEdit.error}</div>}<footer>{value?.provider==="manual"&&<button type="button" className="danger-text" disabled={capacityEdit.busy} onClick={()=>void clearCapacityOverride()}>恢复自动读取</button>}<span/><button type="button" className="secondary" disabled={capacityEdit.busy} onClick={()=>setCapacityEdit(null)}>取消</button><button className="primary" disabled={capacityEdit.busy}>{capacityEdit.busy?<RefreshCw className="spin"/>:<CheckCircle2/>}保存容量</button></footer></form>}</article>})}</section><div className="storage-categories">{Object.entries(storage.categories).map(([key,value])=><article className="storage-category" key={key}><div className="storage-category-main"><span><strong>{storageLabel(key)}</strong>{storageEntryNote(value)&&<small>{storageEntryNote(value)}</small>}{key==="ai_index"&&value.mode==="external"&&<small>外部 Qdrant 无法统计</small>}</span><b>{value.available?formatSize(value.bytes||0):"无法统计"}</b></div>{value.children&&<StorageBreakdown>{value.children}</StorageBreakdown>}{key==="remote_cache"&&<div className="storage-category-actions"><button className="secondary" disabled={resourceBusy||!(value.children?.remote_media_cache?.reclaimable_bytes)} onClick={()=>void cleanupStorageTarget("remote_media")}><Trash2/>清理 AI 远程媒体</button><button className="secondary" disabled={resourceBusy||!(value.children?.rclone_vfs_cache?.reclaimable_bytes)} onClick={()=>void cleanupStorageTarget("rclone_vfs")}><Trash2/>清理旧 rclone 缓存</button></div>}{key==="preview_cache"&&<div className="storage-category-actions"><button className="secondary preview-cache-cleanup" disabled={cacheBusy} onClick={()=>void cleanupPreviewCache()}>{cacheBusy?<RefreshCw className="spin"/>:<Trash2/>}清理预览缓存{value.reclaimable_bytes?` · ${formatSize(value.reclaimable_bytes)}`:""}</button></div>}{key==="upload_recovery"&&<div className="storage-category-actions"><button className="secondary recovery-purge" disabled={recoveryBusy} onClick={()=>recoveryPreview?void confirmRecoveryPurge():void previewRecoveryPurge()}>{recoveryBusy?<RefreshCw className="spin"/>:<Trash2/>}{recoveryPreview?`删除 ${recoveryPreview.matched} 条恢复副本`:"清理过期恢复副本"}</button>{recoveryPreview&&!recoveryBusy&&<button className="secondary" onClick={()=>setRecoveryPreview(null)}>取消</button>}</div>}</article>)}</div>
+      <div className={`storage-reconcile${Math.abs((storage.app_bytes||0)-storageCategorySum(storage.categories))>1024*1024?" unreconciled":""}`} role="status"><span>分类合计</span><b>{formatSize(storageCategorySum(storage.categories))} / {formatSize(storage.app_bytes||0)}</b><small>{Math.abs((storage.app_bytes||0)-storageCategorySum(storage.categories))>1024*1024?`相差 ${formatSize(Math.abs((storage.app_bytes||0)-storageCategorySum(storage.categories)))}（未归入任何分类）`:"每一类相加正好等于 ImageFind 总量"}</small></div>
+      {storageNotice&&<div className={`storage-notice ${storageNotice.kind}`} role="status">{storageNotice.kind==="ok"?<CheckCircle2/>:<AlertCircle/>}<span>{storageNotice.text}</span></div>}
+      {recoveryNotice&&<div className={`storage-notice ${recoveryNotice.kind}`} role="status">{recoveryNotice.kind==="ok"?<CheckCircle2/>:<AlertCircle/>}<span>{recoveryNotice.text}</span></div>}
+      {recoveryPreview&&<div className="storage-notice ok" role="status"><Trash2/><span>试算：将删除 {recoveryPreview.matched} 条 · 约 {formatSize(recoveryPreview.will_free_bytes??recoveryPreview.freed_bytes??0)} · 跳过 {recoveryPreview.skipped_active} 条进行中（保留最近 {RECOVERY_RETENTION_DAYS} 天）</span></div>}
+      </>}</section>
+    <div className={`settings-section backup-section ${section!=="backup"?"hidden":""}`}><BackupPanel/></div>
+    
+
+    
+    <section className={`panel resource-panel settings-section ${section!=="resources"?"hidden":""}`}>
       <header><div><h2><Activity/>资源保护</h2><p>前台访问优先，后台任务按磁盘压力自动让行</p></div><button className={resources?.manual_pause?"primary":"secondary"} disabled={!resources||resourceBusy} onClick={toggleBackgroundTasks}>{resources?.manual_pause?<Play/>:<Pause/>}{resources?.manual_pause?"继续后台任务":"暂停后台任务"}</button></header>
       {resourcesLoad.phase==="error"&&!resources?<div className="error"><AlertCircle/>{resourcesLoad.error}</div>:resources?<>
         {resourcesLoad.error&&<div className="async-update inline failed"><AlertCircle/><span>{resourcesLoad.error}</span></div>}
         <div className="resource-profile" role="group" aria-label="后台性能档位">{(["quiet","balanced","turbo"] as ResourceProfile[]).map(profile=><button className={resources.profile===profile?"active":""} disabled={resourceBusy} key={profile} onClick={()=>void setResourceProfile(profile)}><strong>{({quiet:"安静",balanced:"平衡",turbo:"极速"} as const)[profile]}</strong><small>{({quiet:"机械盘或多人使用",balanced:"推荐，兼顾速度与响应",turbo:"设备空闲时加速"} as const)[profile]}</small></button>)}</div>
-        <section className="gpu-mode-panel" aria-labelledby="gpu-mode-title"><header><div><h3 id="gpu-mode-title">AI GPU 推理模式</h3><p>画面模型按档位调整 streams 与批量；Whisper 为避免解码器卡死始终单窗口 greedy。</p></div><Activity/></header><div className="resource-profile gpu-mode-options" role="group" aria-label="AI GPU 推理模式">{(["low","balanced","throughput"] as AiGpuMode[]).map(mode=><button className={(resources.ai_gpu_mode||"balanced")===mode?"active":""} disabled={resourceBusy} key={mode} onClick={()=>void setAiGpuMode(mode)}><strong>{({low:"低占用",balanced:"平衡",throughput:"吞吐"} as const)[mode]}</strong><small>{({low:"1 stream · batch 1",balanced:"2 streams · batch 2 · 推荐",throughput:"3 streams · batch 4"} as const)[mode]}</small></button>)}</div><p className="muted">当前有效配置：{resources.ai_gpu_profile?.streams||2} streams · batch {resources.ai_gpu_profile?.batch_size||2}{resources.ai_gpu_profile?.degraded?"（主机资源持续受压，已自动降档）":""}。</p>{resources.gpu&&<div className={`gpu-hardware ${resources.gpu.supported?"available":"unsupported"}`}><span><Activity/></span><div><strong>{resources.gpu.supported?`Intel GPU 硬件占用 ${resources.gpu.utilization_percent==null?"采样中":`${resources.gpu.utilization_percent}%`}`:"GPU 硬件占用不可采集"}</strong><small>{resources.gpu.memory_supported?`独立显存 ${formatSize(resources.gpu.memory_used_bytes||0)} / ${formatSize(resources.gpu.memory_total_bytes||0)}`:"共享系统内存，无独立显存指标"}{resources.gpu.reason?` · ${resources.gpu.reason}`:""}</small></div><b>{resources.gpu.collector||"unsupported"}</b></div>}</section>
+        <section className="gpu-mode-panel" aria-labelledby="gpu-mode-title"><header><div><h3 id="gpu-mode-title">AI GPU 推理模式</h3><p>画面模型按档位调整 streams 与批量。</p></div><Activity/></header><div className="resource-profile gpu-mode-options" role="group" aria-label="AI GPU 推理模式">{(["low","balanced","throughput"] as AiGpuMode[]).map(mode=><button className={(resources.ai_gpu_mode||"balanced")===mode?"active":""} disabled={resourceBusy} key={mode} onClick={()=>void setAiGpuMode(mode)}><strong>{({low:"低占用",balanced:"平衡",throughput:"吞吐"} as const)[mode]}</strong><small>{({low:"1 stream · batch 1",balanced:"2 streams · batch 2 · 推荐",throughput:"3 streams · batch 4"} as const)[mode]}</small></button>)}</div><p className="muted">当前有效配置：{resources.ai_gpu_profile?.streams||2} streams · batch {resources.ai_gpu_profile?.batch_size||2}{resources.ai_gpu_profile?.degraded?"（主机资源持续受压，已自动降档）":""}。</p>{resources.gpu&&<div className={`gpu-hardware ${resources.gpu.supported?"available":"unsupported"}`}><span><Activity/></span><div><strong>{resources.gpu.supported?`Intel GPU 硬件占用 ${resources.gpu.utilization_percent==null?"采样中":`${resources.gpu.utilization_percent}%`}`:"GPU 硬件占用不可采集"}</strong><small>{resources.gpu.memory_supported?`独立显存 ${formatSize(resources.gpu.memory_used_bytes||0)} / ${formatSize(resources.gpu.memory_total_bytes||0)}`:"共享系统内存，无独立显存指标"}{resources.gpu.reason?` · ${resources.gpu.reason}`:""}</small></div><b>{resources.gpu.collector||"unsupported"}</b></div>}</section>
         <div className={`io-overview ${resources.io?.state||"normal"}`}><span><HardDrive/></span><div><strong>{resources.io?.state==="emergency"?"应用数据卷压力紧急":resources.io?.state==="paused"?"应用数据卷繁忙，后台让行":"应用数据卷 I/O 正常"}</strong><small>{resourceIoSummary(resources.io)}</small></div><b>{resources.io?.state==="emergency"?"紧急":resources.io?.state==="paused"?"受压":"正常"}</b></div>
         <div className="resource-lanes">{(["ai","transfer","download","scan"] as JobLane[]).map(lane=>{const value=resources.lanes?.[lane]||{limit:1,running:0,queued:0,paused:0};const state=value.paused>0?"paused":value.running?"running":value.queued?"queued":"idle";return <article className={state} key={lane}><header><strong>{jobLaneLabels[lane]}</strong><b>{value.paused>0?"让行":value.running?"运行中":value.queued&&value.pressure_reason?"等待资源":value.queued?"等待":"空闲"}</b></header><p>运行 {value.running} · 排队 {value.queued} · 并发 {value.limit}</p>{value.pressure_reason&&<small>{value.pressure_reason}</small>}</article>})}</div>
         {resources.remote_cache?<div className="resource-cache"><header><div><strong>远程媒体缓存</strong><small>{resources.remote_cache.entries} 个完整文件 · {resources.remote_cache.downloading?"正在顺序缓存":"当前无下载"}</small></div><button className="secondary" disabled={resourceBusy||!resources.remote_cache.evictable_bytes} onClick={()=>void cleanupRemoteCache()}><Trash2/>清理空闲缓存</button></header><i><b style={{width:`${Math.min(100,resources.remote_cache.limit_bytes?resources.remote_cache.used_bytes/resources.remote_cache.limit_bytes*100:0)}%`}}/></i><footer><span>{formatSize(resources.remote_cache.used_bytes)} / {formatSize(resources.remote_cache.limit_bytes)}</span><span>活动 {formatSize(resources.remote_cache.active_bytes)} · 可清理 {formatSize(resources.remote_cache.evictable_bytes)}</span></footer></div>:<AsyncNotice compact label="正在读取远程缓存状态…"/>}
@@ -1430,27 +2273,410 @@ function SettingsPage({ preferences, sources, onPreferences }: {preferences:Pref
   </div></div></div>;
 }
 
+// ---------------------------------------------------------------------------
+// 任务中心（独立页面）：只拥有**非传输类后台任务** —— AI 识别（ai）与来源扫描（scan）。
+// 边界：上传中心拥有 transfer / download；本页取数一律带 lanes=ai,scan（外加状态集合），
+// 所以计数、分页与"重试全部失败"都只覆盖这两条通道，页面上不会出现传输类任务。
+// 列表是列式表格（复用系统既有的文件表范式）：表头行 + 固定列 + 细线分隔 + 缺失值渲染 —
+// 状态只出现在状态列（胶囊 + 状态格内的进度条），行背景与前导占位块不随状态着色。
+// 状态分段与服务端同源：每个分段的角标就是那个查询自己的 total（不在前端数数）。
+// ---------------------------------------------------------------------------
+const OWNED_JOB_LANES:Array<[JobLane,string]>=[["ai","AI 识别"],["scan","来源扫描"]];
+const EXTERNAL_JOB_LANES:JobLane[]=["transfer","download"];
+const JOB_GROUP_PRIORITY:Record<string,number>={failed:0,active:1,waiting:2,ended:3};
+const JOB_STATUS_TEXT:Record<string,string>={queued:"等待",paused:"让行",running:"进行中",completed:"已完成",cancelled:"已取消",failed:"失败"};
+const JOB_STATUS_SEGMENTS:Array<{key:string;label:string;query:string}>=([
+  ["moving","活动","statuses=queued,running,failed"],
+  ["all","全部",""],
+  ["running","进行中","status=running"],
+  ["waiting","等待中","status=queued"],
+  ["failed","失败","status=failed"],
+  ["ended","已完成","statuses=completed,cancelled"]
+] as Array<[string,string,string]>).map(([key,label,query])=>({key,label,query}));
+function jobSegment(key:string){return JOB_STATUS_SEGMENTS.find(item=>item.key===key)||JOB_STATUS_SEGMENTS[0]}
+
+function jobGroupOf(job:Job){if(job.status==="failed")return "failed";if(job.status==="queued"||job.status==="paused")return "waiting";if(job.status==="completed"||job.status==="cancelled")return "ended";return "active"}
+function jobResourceWait(job:Job){return job.status==="queued"&&Boolean((job.pause_reason||job.message||"").includes("可用内存不足"))}
+function jobStatusText(job:Job,stale=false){if(stale)return "状态待回收";return jobResourceWait(job)?"资源等待":JOB_STATUS_TEXT[job.status]||job.status}
+function jobChipTone(job:Job){const group=jobGroupOf(job);return group==="ended"?(job.status==="completed"?"ended":"cancelled"):group}
+function relativeTime(iso?:string){
+  if(!iso)return "—";
+  const then=new Date(iso).getTime();
+  if(!Number.isFinite(then))return "—";
+  const minutes=Math.round((Date.now()-then)/60000);
+  if(minutes<1)return "刚刚";
+  if(minutes<60)return `${minutes} 分钟前`;
+  const hours=Math.round(minutes/60);
+  if(hours<24)return `${hours} 小时前`;
+  const days=Math.round(hours/24);
+  return days<30?`${days} 天前`:new Date(iso).toLocaleDateString("zh-CN");
+}
+function jobTerminal(job:Job){return job.status==="completed"||job.status==="cancelled"}
+function jobLaneGlyph(lane:JobLane){return lane==="scan"?<Folder/>:<Activity/>}
+// 原型（app.js L111）的任务表有一列「来源 / 目标」（如「本地媒体库」「WebDAV」）。
+// 后端的 JobOut 没有来源字段，也不允许改接口 —— 这里用通道推出它实际读写的位置：
+// AI 识别读写的都是本地媒体库索引，来源扫描读的是各媒体来源，传输通道落在上传中心。
+function jobTarget(job:Job){
+  const lane=job.lane||jobLaneForKind(job.kind);
+  if(lane==="ai")return "本地媒体库";
+  if(lane==="scan")return "媒体来源";
+  if(lane==="transfer")return "上传中心";
+  return "本地媒体库";
+}
+// 行必须能自证"这是哪一份工作"：主行是视频标题（后端新增 video_title），没有就退回类型名；
+// 次行永远带类型 + 短 id 序号，所以哪怕 139 条 payload 完全一样，两行也不会无法区分。
+const JOB_SHORT_ID_LENGTH=6;
+// "job-alpha" ⇒ "alpha"，"9c2f8b1e-…-4a7f" ⇒ "…4a7f"：去掉分隔符再取末段，序号读起来才像序号。
+// 只剥"job-/upload-/task-"这类通用前缀；带含义的 id 原样保留（"alpha" 不该变成 "balpha"）。
+function jobShortId(id:string){
+  const trimmed=id.trim();
+  const stripped=trimmed.replace(/^(?:job|upload|task)[-_]/i,"");
+  const compact=stripped.replace(/[^0-9a-zA-Z]+/g,"");
+  if(compact.length<=JOB_SHORT_ID_LENGTH)return compact||trimmed;
+  return compact.slice(-JOB_SHORT_ID_LENGTH);
+}
+function jobPrimary(job:Job){return job.video_title?.trim()||job.video_id||jobLabel(job.kind)}
+function jobSecondary(job:Job){
+  const head=[`${jobLabel(job.kind)} #${jobShortId(job.id)}`,job.attempts>1?`尝试 ${job.attempts} 次`:""].filter(Boolean).join(" · ");
+  const tail=job.error||job.pause_reason||job.message||"";
+  return tail?`${head} · ${tail}`:head;
+}
+function jobSummaryLine(job:Job){
+  return [job.video_title||jobLabel(job.kind),jobLabel(job.kind),jobLaneLabels[job.lane||jobLaneForKind(job.kind)],jobStatusText(job),relativeTime(job.created_at),`尝试 ${job.attempts} 次`,job.error||job.pause_reason||job.message||""].filter(Boolean).join(" · ");
+}
+// 同一 kind + 同一 error 的失败行折叠成一行摘要：live 上 10 条 refresh_path
+// 「OpenList 最终对象不存在或长度不一致」本质是同一个问题，不该占 10 行。
+function groupFailedJobs(rows:Job[]){
+  const buckets=new Map<string,{key:string;kind:string;error:string;jobs:Job[]}>();
+  rows.forEach(job=>{
+    if(job.status!=="failed")return;
+    const key=`${job.kind}::${job.error||""}`;
+    const existing=buckets.get(key);
+    if(existing){existing.jobs.push(job);return}
+    buckets.set(key,{key,kind:job.kind,error:job.error||"",jobs:[job]});
+  });
+  // 只有真正重复的失败才折叠；单条失败仍然是普通行（重试/取消按钮的既有语义不变）。
+  const collapsed=new Set<string>();
+  buckets.forEach(bucket=>{if(bucket.jobs.length>1)bucket.jobs.forEach(job=>collapsed.add(job.id))});
+  const items:Array<{kind:"job";job:Job}|{kind:"group";bucket:{key:string;kind:string;error:string;jobs:Job[]}}>=[];
+  const emitted=new Set<string>();
+  rows.forEach(job=>{
+    if(collapsed.has(job.id)){const key=`${job.kind}::${job.error||""}`;if(emitted.has(key))return;emitted.add(key);items.push({kind:"group",bucket:buckets.get(key)!});return}
+    items.push({kind:"job",job});
+  });
+  return items;
+}
+
+function TaskRow({job,retrying,cancelling,onRetry,onCancel,onCopy,selectable=false,selected=false,onSelect,stale=false,blockingReason}:{job:Job;retrying:boolean;cancelling:boolean;onRetry:()=>void;onCancel:()=>void;onCopy:()=>void;selectable?:boolean;selected?:boolean;onSelect?:(checked:boolean)=>void;stale?:boolean;blockingReason?:string}){
+  const [detailsOpen,setDetailsOpen]=useState(false);
+  const lane=job.lane||jobLaneForKind(job.kind);
+  const group=jobGroupOf(job);
+  const running=group==="active"&&!stale;
+  const percent=running?Math.round((job.progress||0)*100):null;
+  const primary=jobPrimary(job);const secondary=jobSecondary(job);const label=jobLabel(job.kind);
+  return <><article className={`task-row ${group} lane-${lane}${selected?" selected":""}${stale?" stale":""}`} data-job-id={job.id} data-stale={stale||undefined}>
+    <span className={`cell-thumb kind kind-${lane}`} aria-label={jobLaneLabels[lane]} title={jobLaneLabels[lane]}>
+      {jobLaneGlyph(lane)}
+      {selectable&&<label className="row-select"><input type="checkbox" aria-label={`选择 ${primary}`} checked={selected} onChange={()=>onSelect?.(!selected)}/></label>}
+    </span>
+    <span className="cell-name task-detail-trigger" role="button" tabIndex={0} aria-label={`查看 ${primary} 的任务详情`} onClick={()=>setDetailsOpen(true)} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();setDetailsOpen(true)}}}>
+      <strong title={primary}>{primary}</strong>
+      <span title={secondary}>{secondary}</span>
+    </span>
+    <span className={`cell-status ${group}`}>
+      <span className={`chip ${stale?"waiting":jobChipTone(job)}`}>{group==="failed"?<AlertCircle/>:stale||group==="waiting"?<Clock3/>:group==="ended"?<CheckCircle2/>:<Activity/>}{jobStatusText(job,stale)}</span>
+      {!stale&&!jobTerminal(job)&&(percent===null
+        ?<i className="cell-bar indeterminate" role="progressbar" aria-label={`${primary}，百分比未知`}><b/></i>
+        :<i className="cell-bar" role="progressbar" aria-label={`${primary} 进度`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><b style={{width:`${percent}%`}}/></i>)}
+      {percent!==null&&<em className="cell-percent">{percent}%</em>}
+      {stale&&<em className="cell-percent stale-note">系统报告没有运行中的任务</em>}
+      {blockingReason&&<button type="button" className="task-resource-note link-button" onClick={()=>setDetailsOpen(true)} title={blockingReason}>等待资源 · 查看原因</button>}
+    </span>
+    <span className="cell-target"><Folder/><span>{jobTarget(job)}</span></span>
+    <span className="cell-time">{relativeTime(job.created_at)}</span>
+    <span className="cell-actions">
+      {group==="failed"&&<button type="button" className="primary" disabled={retrying} onClick={onRetry} aria-label={`重试${label}`}>{retrying?<RefreshCw className="spin"/>:<RefreshCw/>}重试</button>}
+      {!jobTerminal(job)&&group!=="failed"&&<button type="button" className="secondary job-cancel" disabled={cancelling} onClick={onCancel} aria-label={`取消${label}`}>{cancelling?<RefreshCw className="spin"/>:<X/>}取消</button>}
+      <button type="button" className="icon-button" onClick={onCopy} aria-label={`复制${label}的任务信息`}><MoreVertical/></button>
+    </span>
+  </article>{detailsOpen&&<Sheet title="任务详情" className="form-sheet task-detail-sheet" onClose={()=>setDetailsOpen(false)}><h3>{primary}</h3><p className="sheet-intro">{secondary}</p><dl className="detail-fields"><div><dt>状态</dt><dd>{jobStatusText(job,stale)}</dd></div><div><dt>来源</dt><dd>{jobTarget(job)}</dd></div><div><dt>创建时间</dt><dd>{job.created_at?new Date(job.created_at).toLocaleString():"未知"}</dd></div><div><dt>任务编号</dt><dd>{job.id}</dd></div>{blockingReason&&<div><dt>等待原因</dt><dd>{blockingReason}</dd></div>}</dl>{job.error&&<p className="error">{job.error}</p>}{!stale&&percent!==null&&<div className="detail-progress"><progress max={100} value={percent}/><span>{percent}%</span></div>}<footer className="sheet-actions"><button className="secondary" onClick={onCopy}><Copy/>复制任务信息</button>{group==="failed"?<button className="primary" disabled={retrying} onClick={onRetry}><RefreshCw/>重试任务</button>:!jobTerminal(job)?<button className="secondary" disabled={cancelling} onClick={onCancel}><X/>取消任务</button>:<button className="primary" onClick={()=>setDetailsOpen(false)}>完成</button>}</footer></Sheet>}</>;
+}
+
+// 折叠行：一行摘要（N 条 · 类型 · 错误）+ 展开后的逐条明细，摘要自己带重试与清理。
+function TaskGroupRow({kind,error,jobs,open,onToggle,retrying,cancelling,onRetry,onCancel,onCopy,onRetryGroup,onCleanupGroup,busy}:{kind:string;error:string;jobs:Job[];open:boolean;onToggle:(open:boolean)=>void;retrying:boolean;cancelling:boolean;onRetry:(job:Job)=>void;onCancel:(job:Job)=>void;onCopy:(job:Job)=>void;onRetryGroup:()=>void;onCleanupGroup:()=>void;busy:boolean}){
+  const label=jobLabel(kind);
+  const lastError=error||jobs[0]?.error||"未知错误";
+  return <details className="task-group" data-group-kind={kind} open={open} onToggle={event=>onToggle((event.currentTarget as HTMLDetailsElement).open)}>
+    <summary className="task-group-summary failed">
+      <span className="cell-thumb kind kind-scan" aria-hidden="true"><AlertCircle/></span>
+      <span className="cell-name">
+        <strong>{`${jobs.length} 条 · ${label}`}</strong>
+        <span title={lastError}>{lastError}</span>
+      </span>
+      <span className="cell-status failed"><span className="chip failed"><AlertCircle/>失败</span><em className="cell-percent">{open?"收起":"展开"}</em></span>
+      <span className="cell-time">{relativeTime(jobs.reduce((oldest,job)=>job.created_at<oldest?job.created_at:oldest,jobs[0].created_at))}</span>
+      <span className="cell-size">—</span>
+      <span className="cell-actions">
+        <button type="button" className="primary" disabled={busy} onClick={event=>{event.preventDefault();onRetryGroup()}} aria-label={`重试这 ${jobs.length} 条${label}`}><RefreshCw/>重试</button>
+        <button type="button" className="secondary" disabled={busy} onClick={event=>{event.preventDefault();onCleanupGroup()}} aria-label={`清理这 ${jobs.length} 条${label}`}><Trash2/>清理</button>
+      </span>
+    </summary>
+    <div className="task-group-rows">
+      {jobs.map(job=><TaskRow key={job.id} job={job} retrying={retrying} cancelling={cancelling} onRetry={()=>onRetry(job)} onCancel={()=>onCancel(job)} onCopy={()=>onCopy(job)}/>)}
+    </div>
+  </details>;
+}
+
+function TaskCentrePage({onUploads}:{onUploads:()=>void}){
+  const isMobile=useIsMobile();const [mobilePanel,setMobilePanel]=useMobilePanel();
+  const [moreFilters,setMoreFilters]=useState(false);
+  const [jobData,setJobData]=useState<JobPage>({items:[],page:1,page_size:10,total:0,pages:1,retryable_failed_count:0});
+  const [jobLane,setJobLane]=useState<"all"|JobLane>("all");
+  const [jobStatus,setJobStatus]=useState("moving");
+  const [jobCounts,setJobCounts]=useState<Record<string,number>>({});
+  const [jobsLoad,setJobsLoad]=useState<LoadStatus>(idleLoad());
+  const [retryingJob,setRetryingJob]=useState("");
+  const [retryingFailedJobs,setRetryingFailedJobs]=useState(false);
+  const [cancellingJob,setCancellingJob]=useState("");
+  const [status,setStatus]=useState("");const [error,setError]=useState("");
+  const [resources,setResources]=useState<ResourceStatus|null>(null);
+  // 208 条 / 21 页的页面必须能在服务端收窄：q 与 sort 都进查询串，改动一律回到第 1 页。
+  const [query,setQuery]=useState("");const [queryDraft,setQueryDraft]=useState("");
+  const [sort,setSort]=useState<JobSort>("recent");
+  const [selected,setSelected]=useState<Set<string>>(new Set());
+  const [batchBusy,setBatchBusy]=useState(false);
+  const [openGroups,setOpenGroups]=useState<Set<string>>(new Set());
+  const [groupBusy,setGroupBusy]=useState("");
+  const [cleanupOpen,setCleanupOpen]=useState(false);
+  const [lastCleanup,setLastCleanup]=useState<number|null>(null);
+  const [externalFailed,setExternalFailed]=useState(0);
+  const laneQuery=jobLane==="all"?"lanes=ai,scan":`lane=${jobLane}`;
+  const statusQuery=jobSegment(jobStatus).query;
+  // 列表与角标同源：两者都用同一个 lane+status+q+sort 过滤器集合。
+  const loadJobs=useCallback(async(page=1)=>{
+    setJobsLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));
+    try{
+      const params=new URLSearchParams({page:String(page),page_size:"10",sort});
+      if(query)params.set("q",query);
+      setJobData(await api<JobPage>(`/jobs?${params}&${laneQuery}&${statusQuery}`));
+      setJobsLoad({phase:"ready",refreshing:false});
+    }catch(reason){const message=(reason as Error).message;setJobsLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}
+  },[laneQuery,query,sort,statusQuery]);
+  // 每个状态分段的角标 = 那个分段自己查询的 total（只取 1 条正文，不搬数据）。
+  const loadCounts=useCallback(async()=>{
+    const rows=await Promise.all(JOB_STATUS_SEGMENTS.map(async segment=>{
+      try{const data=await api<JobPage>(`/jobs?page=1&page_size=1&${laneQuery}&${segment.query}`);return [segment.key,data.total] as [string,number]}
+      catch{return [segment.key,-1] as [string,number]}
+    }));
+    setJobCounts(Object.fromEntries(rows));
+  },[laneQuery]);
+  // 非自有通道（transfer / download）的失败数：本页只给一行指路提示，不复制它们的任务。
+  useEffect(()=>{
+    const read=async()=>{if(document.hidden)return;try{const value=await api<JobPage>("/jobs?page=1&page_size=1&lanes=transfer,download&status=failed");setExternalFailed(value.total)}catch{/* 指路提示失败不影响本页 */}};
+    void read();const timer=window.setInterval(()=>void read(),10000);document.addEventListener("visibilitychange",read);
+    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",read)};
+  },[]);
+  useEffect(()=>{void loadJobs(1)},[loadJobs]);
+  useEffect(()=>{void loadCounts()},[loadCounts]);
+  // 列表每 2.5 秒刷新（跟当前页）；角标每 10 秒复核一次，避免把服务端当计数服务狂打。
+  useEffect(()=>{const timer=window.setInterval(()=>void loadJobs(jobData.page),2500);return()=>window.clearInterval(timer)},[loadJobs,jobData.page]);
+  useEffect(()=>{const timer=window.setInterval(()=>void loadCounts(),10000);return()=>window.clearInterval(timer)},[loadCounts]);
+  // 通道资源（/system/resources）只用来画两条自有通道的并发卡，以及判断
+  // transfer / download 是否正在占用资源 —— 后者只给一行提示，不复制它们的任务。
+  useEffect(()=>{
+    const refresh=async()=>{if(document.hidden)return;try{setResources(await api<ResourceStatus>("/system/resources"))}catch{/* 资源条失败不阻塞任务列表 */}};
+    void refresh();const timer=window.setInterval(()=>void refresh(),3000);return()=>window.clearInterval(timer);
+  },[]);
+  async function refreshAll(where=jobData.page){setSelected(new Set());await Promise.all([loadJobs(where),loadCounts()])}
+  async function retryJob(job:Job){setRetryingJob(job.id);setError("");try{await api(`/jobs/${job.id}/retry`,{method:"POST",body:"{}"});setStatus(`${jobPrimary(job)}已重新排队`);await refreshAll()}catch(reason){setError((reason as Error).message)}finally{setRetryingJob("")}}
+  async function retryFailedJobs(){
+    const count=jobData.retryable_failed_count;
+    if(!count)return;
+    const scope=jobLane==="all"?"AI 识别与来源扫描":jobLaneLabels[jobLane];
+    if(!await appConfirm(`重试 ${count} 个失败任务`,`范围：${scope}。只会重新排队尚未被后续任务取代的失败记录；正在运行、已经完成或已被新任务接管的记录不会重复创建。`))return;
+    setRetryingFailedJobs(true);setError("");
+    try{
+      const value=await api<{lane:string;retried:number;skipped:number;job_ids:string[]}>(`/jobs/retry-failed?${laneQuery}`,{method:"POST",body:"{}"});
+      const message=value.retried?`已重新排队 ${value.retried} 个失败任务${value.skipped?`，跳过 ${value.skipped} 个`:""}`:"没有仍需重试的失败任务";
+      setStatus(message);toast(message);await refreshAll(1);
+    }catch(reason){setError((reason as Error).message)}finally{setRetryingFailedJobs(false)}
+  }
+  async function cancelJob(job:Job){setCancellingJob(job.id);setError("");try{await api(`/jobs/${job.id}/cancel`,{method:"POST",body:"{}"});setStatus(`${jobPrimary(job)}正在安全停止`);await refreshAll()}catch(reason){setError((reason as Error).message)}finally{setCancellingJob("")}}
+  // 批量取消走 POST /v1/jobs/bulk-actions（上传中心批量语言的同一套交互，只是换了接口）。
+  async function bulkCancel(){
+    const ids=[...selected].filter(id=>{const job=jobData.items.find(item=>item.id===id);return job&&!jobTerminal(job)&&["queued","paused"].includes(job.status)});
+    if(!ids.length)return;
+    if(!await appConfirm(`取消 ${ids.length} 个等待中的任务`,"任务会停止并被标记为已取消；正在运行的任务请单独取消，避免中途打断。",true))return;
+    setBatchBusy(true);setError("");
+    try{
+      const value=await api<{results:Array<{id:string;ok:boolean;error?:string}>}>("/jobs/bulk-actions",{method:"POST",body:JSON.stringify({job_ids:ids,action:"cancel"})});
+      const failures=value.results.filter(item=>!item.ok);
+      const message=failures.length?`${value.results.length-failures.length} 条已取消，${failures.length} 条失败：${failures[0].error||"状态不允许"}`:`已取消 ${value.results.length} 个等待中的任务`;
+      setStatus(message);toast(message,failures.length?"error":"success");await refreshAll();
+    }catch(reason){setError((reason as Error).message)}finally{setBatchBusy(false)}
+  }
+  // 折叠组的两个动作：重试整组 = 逐个 /jobs/{id}/retry；清理 = 契约里的 DELETE /v1/jobs/{job_id}。
+  async function retryGroup(jobIds:string[]){
+    if(!jobIds.length)return;
+    setGroupBusy(jobIds.join(","));setError("");
+    try{
+      const results=await Promise.all(jobIds.map(async id=>{try{await api(`/jobs/${id}/retry`,{method:"POST",body:"{}"});return true}catch{return false}}));
+      const done=results.filter(Boolean).length;const message=`已重新排队 ${done} / ${jobIds.length} 条`;
+      setStatus(message);toast(message,done?"success":"error");await refreshAll();
+    }finally{setGroupBusy("")}
+  }
+  async function cleanupGroup(jobs:Job[]){
+    const ids=jobs.map(job=>job.id);
+    if(!await appConfirm(`清理 ${ids.length} 条失败记录`,"这些记录会被永久删除，队列里不会再有它们；已经写入媒体库的结果不受影响。",true))return;
+    setGroupBusy(ids.join(","));setError("");
+    try{
+      const results=await Promise.all(ids.map(async id=>{try{await api(`/jobs/${id}`,{method:"DELETE"});return true}catch{return false}}));
+      const done=results.filter(Boolean).length;const message=`已删除 ${done} / ${ids.length} 条失败记录`;
+      setStatus(message);toast(message,done?"success":"error");await refreshAll();
+    }finally{setGroupBusy("")}
+  }
+  // 溢出动作：复制这一条任务的摘要（LAN 上走 http 时 Clipboard API 不可用，
+  // 退回 execCommand；两条路都失败就把摘要显示出来，让用户手动复制）。
+  async function copyJob(job:Job){
+    const text=jobSummaryLine(job);
+    try{
+      if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text)}
+      else{const area=document.createElement("textarea");area.value=text;area.setAttribute("readonly","");area.style.position="fixed";area.style.opacity="0";document.body.append(area);area.select();document.execCommand("copy");area.remove()}
+      toast("任务信息已复制");
+    }catch{toast(text,"error")}
+  }
+  // 队列被暂停时最误导人的一件事：lane 卡还写着"运行 1 · 排队 139"。
+  // 这里以 /v1/system/resources 为准，把暂停状态顶到页面最上方并提供对称的恢复动作。
+  const queuedOwned=OWNED_JOB_LANES.reduce((total,[lane])=>total+(resources?.lanes?.[lane]?.queued||0),0);
+  const pausedReason=[resources?.pressure_reason,resources?.io?.state==="paused"?"I/O 受限":""].filter(Boolean).join("；");
+  const queuePaused=Boolean(resources?.manual_pause||resources?.pressure_reason?.includes("暂停"));
+  // 残留的 running 行：/v1/system/resources 才是运行事实的来源。当它报告 0 个运行中任务时，
+  // 列表里那些 running 行只是上一次异常退出留下的记录（后端的 recover_lost_heartbeats 会
+  // 在 5 分钟后回收它们），页面不能再宣称"进行中"。
+  const runningDenied=resources?.running_jobs===0&&!queuePaused;
+  const staleRunning=(job:Job)=>runningDenied&&jobGroupOf(job)==="active";
+  async function resumeQueue(){
+    setError("");
+    try{
+      // 契约指定：横幅按钮用对称的别名 POST /v1/system/resources/resume（PATCH manual_pause:false 等价）。
+      const value=await api<{manual_pause:boolean;pressure_reason:string|null}>("/system/resources/resume",{method:"POST",body:"{}"});
+      setResources(current=>current?{...current,manual_pause:value.manual_pause,pressure_reason:value.pressure_reason||undefined}:current);
+      toast("后台任务已恢复");
+      await Promise.all([loadJobs(jobData.page),loadCounts()]);
+    }catch(reason){setError((reason as Error).message)}
+  }
+  const blocking=EXTERNAL_JOB_LANES.filter(lane=>{const value=resources?.lanes?.[lane];return Boolean(value&&(value.running>0||value.paused>0||value.pressure_reason))});
+  const rows=jobData.items.slice().sort((a,b)=>JOB_GROUP_PRIORITY[jobGroupOf(a)]-JOB_GROUP_PRIORITY[jobGroupOf(b)]);
+  const grouped=useMemo(()=>groupFailedJobs(rows),[rows]);
+  // 主行必须唯一：一组相同主行的行数就是"区分度"证据，测试直接查这个数。
+  const primaryLines=rows.map(jobPrimary);
+  const distinguishable=new Set(primaryLines).size===primaryLines.length;
+  const movingCount=jobCounts.moving;
+  const emptyText=movingCount===0?"这里暂时没有任务":"当前状态下没有任务";
+  const selectableCount=rows.filter(job=>!jobTerminal(job)&&["queued","paused"].includes(job.status)).length;
+  // 原型（taskPage）的工具栏只有**一行**：左侧类型分段，右侧一个状态下拉。
+  // 正式版的搜索、排序、通道并发、可区分性自检收在「更多筛选」里，默认折叠。
+  const taskStatusSelect=(<label className="task-status-select"><span className="sr-only">任务状态</span><Select aria-label="任务状态" value={jobStatus} onChange={event=>{setJobStatus(event.target.value);setSelected(new Set())}}>{JOB_STATUS_SEGMENTS.map(segment=><option key={segment.key} value={segment.key}>{segment.label}</option>)}</Select></label>);
+  const taskSearchControls=(    <form className="task-search-bar" role="search" onSubmit={event=>{event.preventDefault();setSelected(new Set());setQuery(queryDraft.trim());void loadJobs(1)}}>
+      <label className="task-search"><span className="sr-only">搜索任务</span><Search/><input value={queryDraft} onChange={event=>setQueryDraft(event.target.value)} placeholder="搜索类型、消息、错误或视频标题"/><button className="secondary" type="submit" disabled={jobsLoad.refreshing} aria-label="搜索后台任务">搜索</button></label>
+      <label className="task-sort"><span>排序</span><Select aria-label="任务排序" value={sort} onChange={event=>{const next=event.target.value as JobSort;setSort(next);setSelected(new Set());void loadJobs(1)}}>{JOB_SORTS.map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></label>
+      {query&&<button type="button" className="secondary task-search-clear" onClick={()=>{setQuery("");setQueryDraft("");setSelected(new Set());void loadJobs(1)}}><X/>清除搜索「{query}」</button>}
+      <span className="task-search-total" role="status">{query?`「${query}」命中 ${jobData.total} 条`:`当前筛选共 ${jobData.total} 条`}{typeof jobData.terminal_count==="number"?` · 已完成/已取消 ${jobData.terminal_count} 条`:""}</span>
+    </form>);
+  return <div className="page task-center">
+    <PageHead title={PAGE_HEAD.tasks.title} subtitle={PAGE_HEAD.tasks.subtitle} back actions={<button className="secondary job-retry-all" disabled={retryingFailedJobs||!jobData.retryable_failed_count} onClick={()=>void retryFailedJobs()} title={jobData.retryable_failed_count?`${jobData.retryable_failed_count} 条可重试`:"没有可重试的失败任务"}>{retryingFailedJobs?<RefreshCw className="spin"/>:<RefreshCw/>}{retryingFailedJobs?"正在重试":PAGE_ACTIONS.retryFailed}</button>}/>
+    {cleanupOpen&&<JobCleanupDialog onClose={()=>setCleanupOpen(false)} onDone={async removed=>{setLastCleanup(removed);setSelected(new Set());toast(`已删除 ${removed} 条任务记录`);await refreshAll(1)}}/>}
+    {/* 统计行：原型（taskPage）在页头下方有「进行中 / 等待中 / 需处理」三格。
+        数字来自服务端计数，不遍历当前页项目。 */}
+    {!isMobile&&<div className="task-stats">
+      <div><b>{jobCounts.running||0}</b><span>进行中</span></div>
+      <div><b>{jobCounts.waiting||0}</b><span>等待中</span></div>
+      <div><b>{jobCounts.failed||0}</b><span>需处理</span></div>
+    </div>}
+    {lastCleanup!==null&&<p className="status-line purge-result" role="status" data-cleanup-result><CheckCircle2/>上次清理删除 {lastCleanup} 条任务记录（任务行不占磁盘）<button type="button" className="link-button" onClick={()=>setLastCleanup(null)}>知道了</button></p>}
+
+    {status&&<p className="status-line"><Activity/>{status}</p>}
+    {error&&<div className="error"><AlertCircle/>{error}</div>}
+    {/* 原型 taskPage 的工具栏：一行，左侧类型分段 + 右侧状态下拉。 */}
+    <div className="toolbar task-toolbar">
+      <nav className="tabs job-lane-filters" role="group" aria-label="任务通道">
+        {([["all","全部"],...OWNED_JOB_LANES] as Array<[string,string]>).map(([key,label])=><button key={key} type="button" aria-pressed={jobLane===key} className={`tab ${jobLane===key?"active":""}`} onClick={()=>{setJobLane(key as "all"|JobLane);setSelected(new Set())}}>{label}</button>)}
+      </nav>
+      <button type="button" className={`icon-button task-more-filters${moreFilters?" active":""}`} aria-expanded={moreFilters} aria-label="更多筛选与任务工具" onClick={()=>setMoreFilters(value=>!value)}><SlidersHorizontal/></button>
+      <button type="button" className="icon-button job-cleanup-open" aria-label="清理任务记录" title="清理任务记录" onClick={()=>setCleanupOpen(true)}><Trash2/></button>
+      <span className="push"/>
+      {taskStatusSelect}
+    </div>
+    {moreFilters&&<div className="task-more-panel">{queuePaused&&<div className="task-pause-banner" role="alert" data-queue-paused="true"><Pause/><div><strong>后台任务已暂停 · {queuedOwned} 条排队中</strong><small>{pausedReason?`原因：${pausedReason}。`:"队列处于手动暂停状态。"}暂停期间排队任务不会开始；列表里如果还有"进行中"的行，那只是上一次异常退出留下的记录，不是真的在工作。</small></div><button type="button" className="primary" onClick={()=>void resumeQueue()}><Play/>恢复</button></div>}{externalFailed>0&&<p className="task-context-note"><button className="link-button" onClick={onUploads}>在上传中心查看 {externalFailed} 条失败记录</button></p>}{taskSearchControls}<section className="lane-strip" aria-label="本页通道并发">
+      {OWNED_JOB_LANES.map(([lane,label])=>{const value=resources?.lanes?.[lane];const note=value?.pressure_reason;const running=queuePaused?0:value?.running||0;return <article className={queuePaused||note?"paused":running?"running":"idle"} key={lane} title={note||undefined}><strong>{label}</strong><span>{queuePaused?"已暂停":`运行 ${running}`} · 排队 {value?.queued||0}</span>{queuePaused?<b>已暂停</b>:note?<b>让行</b>:<b className="quiet">并发 {value?.limit||1}</b>}</article>})}
+    </section><p className="task-identity-note" data-distinguishable={distinguishable?"true":"false"}>{distinguishable?`当前 ${rows.length} 行都带视频标题或任务序号，两行不会无法区分。`:`当前 ${rows.length} 行里有重复主行，已用任务序号兜底区分。`}</p><button type="button" className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw className={jobsLoad.refreshing?"spin":""}/>刷新任务列表</button></div>}
+    {mobilePanel&&<Sheet title="筛选与管理" onClose={()=>setMobilePanel(false)}><div className="panel-controls">{taskStatusSelect}{taskSearchControls}{jobData.retryable_failed_count>0&&<button className="secondary job-retry-all" disabled={retryingFailedJobs} onClick={()=>void retryFailedJobs()}><RefreshCw/>重试失败任务 ({jobData.retryable_failed_count})</button>}<button className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw/>刷新任务</button><button className="secondary" onClick={()=>{setMobilePanel(false);setCleanupOpen(true)}}>清理任务记录</button></div></Sheet>}
+    {selected.size>0&&<div className="upload-selection-bar task-selection-bar" role="status"><strong>已选择 {selected.size} 条</strong><span/><button className="danger-text" disabled={batchBusy||!selectableCount} onClick={()=>void bulkCancel()}>{batchBusy?<RefreshCw className="spin"/>:<X/>}批量取消</button><button className="icon-button" aria-label="清除选择" onClick={()=>setSelected(new Set())}><X/></button></div>}
+    {jobsLoad.phase==="loading"||jobsLoad.phase==="idle"?<AsyncNotice label="正在加载任务…"/>
+      :jobsLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>任务加载失败</h3><p>{jobsLoad.error}</p><button className="secondary" onClick={()=>void loadJobs(jobData.page)}><RefreshCw/>重试</button></div>
+      :<>
+        <div className="data-table task-table">
+          <div className="row-head-line" aria-hidden="true">
+            <span className="cell-thumb-spacer"/><span className="cell-name">{TASK_TABLE.jobHeaders[0]}</span><span className="cell-status">{TASK_TABLE.jobHeaders[1]}</span><span className="cell-target">{TASK_TABLE.jobHeaders[2]}</span><span className="cell-time">{TASK_TABLE.jobHeaders[3]}</span><span className="cell-actions">{TASK_TABLE.jobHeaders[4]}</span>
+          </div>
+          <div className="task-list">{grouped.map(item=>item.kind==="group"
+            ?<TaskGroupRow key={`group-${item.bucket.key}`} kind={item.bucket.kind} error={item.bucket.error} jobs={item.bucket.jobs} open={openGroups.has(item.bucket.key)} onToggle={open=>setOpenGroups(current=>{const next=new Set(current);if(open)next.add(item.bucket.key);else next.delete(item.bucket.key);return next})} retrying={false} cancelling={false} onRetry={job=>void retryJob(job)} onCancel={job=>void cancelJob(job)} onCopy={job=>void copyJob(job)} onRetryGroup={()=>void retryGroup(item.bucket.jobs.map(job=>job.id))} onCleanupGroup={()=>void cleanupGroup(item.bucket.jobs)} busy={groupBusy===item.bucket.jobs.map(job=>job.id).join(",")}/>
+            :<TaskRow key={item.job.id} job={item.job} stale={staleRunning(item.job)} blockingReason={["queued","paused"].includes(item.job.status)?resources?.lanes?.[item.job.lane||jobLaneForKind(item.job.kind)]?.pressure_reason||resources?.pressure_reason||(queuePaused?"队列已手动暂停":blocking.length?`${blocking.map(lane=>jobLaneLabels[lane]).join("、")}正在占用系统资源，任务等待资源恢复`:undefined):undefined} retrying={retryingJob===item.job.id} cancelling={cancellingJob===item.job.id} selectable={!jobTerminal(item.job)&&["queued","paused"].includes(item.job.status)} selected={selected.has(item.job.id)} onSelect={checked=>setSelected(current=>{const next=new Set(current);if(checked)next.add(item.job.id);else next.delete(item.job.id);return next})} onRetry={()=>void retryJob(item.job)} onCancel={()=>void cancelJob(item.job)} onCopy={()=>void copyJob(item.job)}/>)}</div>
+          {/* 空态放在表内：原型（app.js L111）的表头常驻，列名属于设计而不依赖是否有数据。 */}
+          {!rows.length&&<div className="empty"><Activity/><h3>{emptyText}</h3><p>扫描媒体库或安装模型后，任务会出现在这里，并保留失败与让行记录；上传与下载的进度在上传中心。</p>{query&&<button className="secondary" onClick={()=>{setQuery("");setQueryDraft("");void loadJobs(1)}}><X/>清除搜索条件</button>}{!query&&jobStatus!=="moving"&&typeof movingCount==="number"&&movingCount>0&&<button className="secondary" onClick={()=>setJobStatus("moving")}><RefreshCw/>查看未结束任务</button>}{!query&&jobStatus==="moving"&&typeof movingCount==="number"&&movingCount===0&&<button className="secondary" onClick={onUploads}><Upload/>去上传中心</button>}</div>}
+          <div className="table-end"><span>共 {jobData.total} 条{query?` · 已按「${query}」筛选`:""}</span><span>列表每 2.5 秒自动刷新</span></div>
+        </div>
+        {jobData.pages>1&&<nav className="transfer-pagination" aria-label="任务分页"><button className="secondary" disabled={jobData.page<=1} onClick={()=>void loadJobs(jobData.page-1)}>上一页</button><span>第 {jobData.page} / {jobData.pages} 页<small>共 {jobData.total} 条</small></span><button className="secondary" disabled={jobData.page>=jobData.pages} onClick={()=>void loadJobs(jobData.page+1)}>下一页</button></nav>}
+      </>}
+    <p className="note"><Activity/><button type="button" className="link-button" onClick={onUploads}>上传与后台下载的进度在上传中心</button></p>
+  </div>;
+}
+
+
+function restoredNavigation(){const state=window.history.state?.imagefindNavigation as AppHistoryState|undefined;return state&&["home","search","library","series","uploads","tasks","tags","actors","profile","settings","player"].includes(state.page)?state:undefined}
+
 export default function App() {
   const [configured,setConfigured]=useState<boolean|null>(null); const [authenticated,setAuthenticated]=useState(false);
   const [liveEvents,setLiveEvents]=useState(false);
   const [accessMode,setAccessMode]=useState<AccessMode>(appBase==="/"?"direct":"gateway");const [gatewayError,setGatewayError]=useState("");
-  const [page,setPage]=useState<Page>("home"); const [sidebarMini,setSidebarMini]=useState(false);
-  const [sources,setSources]=useState<Source[]>([]); const [videos,setVideos]=useState<Video[]>([]); const [uploads,setUploads]=useState<UploadTask[]>([]);const [uploadPage,setUploadPage]=useState<UploadPage>({items:[],status_items:[],active_count:0,failed_count:0,page:1,page_size:10,total:0,pages:1});const [downloads,setDownloads]=useState<DownloadTask[]>([]);
+  const [page,setPage]=useState<Page>(()=>restoredNavigation()?.page||(location.hash.startsWith("#/settings")?"settings":"home"));
+  // 唯一断点判断：≤720px 使用顶部导航与频道（无固定底栏），>720px 使用分组侧栏。
+  const isMobile=useMediaQuery(MOBILE_QUERY);
+  const [sources,setSources]=useState<Source[]>([]); const [videos,setVideos]=useState<Video[]>([]); const [uploads,setUploads]=useState<UploadTask[]>([]);const [queueEntries,setQueueEntries]=useState<QueueEntry[]>([]);const [uploadPage,setUploadPage]=useState<UploadPage>({items:[],status_items:[],active_count:0,failed_count:0,page:1,page_size:10,total:0,pages:1});const [downloads,setDownloads]=useState<DownloadTask[]>([]);
   const [people,setPeople]=useState<Person[]>([]); const [actors,setActors]=useState<Actor[]>([]);const [groups,setGroups]=useState<TagGroup[]>([]);
   const [profile,setProfile]=useState<Profile|null>(null);const [collections,setCollections]=useState<CollectionItem[]>([]);
   const [loadStatus,setLoadStatus]=useState<Record<AppResource,LoadStatus>>({home:idleLoad(),sources:idleLoad(),videos:idleLoad(),uploads:idleLoad(),downloads:idleLoad(),people:idleLoad(),actors:idleLoad(),groups:idleLoad(),preferences:idleLoad(),activity:idleLoad(),profile:idleLoad(),collections:idleLoad()});
-  const [homeFeed,setHomeFeed]=useState<HomeFeed|null>(null);const [homeBrowseKey,setHomeBrowseKey]=useState<string|null>(null);const [homeBrowseItems,setHomeBrowseItems]=useState<Video[]>([]);const [homeBrowseBusy,setHomeBrowseBusy]=useState(false);const [homeBrowseDone,setHomeBrowseDone]=useState(false);const [collectionRoute,setCollectionRoute]=useState<CollectionRoute>({mode:"index"});
+  const [homeFeed,setHomeFeed]=useState<HomeFeed|null>(null);const [homeBrowseKey,setHomeBrowseKey]=useState<string|null>(()=>{const state=restoredNavigation();return state?.kind==="page"?state.homeSection||null:null});const [homeBrowseItems,setHomeBrowseItems]=useState<Video[]>([]);const [homeBrowseBusy,setHomeBrowseBusy]=useState(false);const [homeBrowseDone,setHomeBrowseDone]=useState(false);const [collectionRoute,setCollectionRoute]=useState<CollectionRoute>(()=>{const state=restoredNavigation();return state?.kind==="page"&&state.page==="series"?{mode:state.collectionMode||(state.collectionId?"detail":"index"),id:state.collectionId}:{mode:"index"}});
   const [preferences,setPreferences]=useState<Preferences>({autoplay:true,mask_covers:false,theme:storedTheme(),home_video_columns:2,upload_paths:{}});const [activity,setActivity]=useState<ActivityItem[]>([]);const [unread,setUnread]=useState(0);
-  const [query,setQuery]=useState(""); const [results,setResults]=useState<Result[]>([]); const [searchBusy,setSearchBusy]=useState(false); const [searchMoreBusy,setSearchMoreBusy]=useState(false);const [searchCursor,setSearchCursor]=useState<string|null>(null);const [searchTotal,setSearchTotal]=useState(0); const [error,setError]=useState("");const [searchNotice,setSearchNotice]=useState("");const [searchCoverage,setSearchCoverage]=useState<SearchCoverage|null>(null);const [coverageLoading,setCoverageLoading]=useState(false);
+  // 「减少动态效果」（原型 app.js L118 的开关）是纯前端表现，不需要后端字段：
+  // 与原型一致地记在本地，并只切 html.reduce-motion 类。SSR/隐私模式下读不到就退回 false。
+  const [reduceMotion,setReduceMotion]=useState(()=>{try{return localStorage.getItem("imagefind:reduce-motion")==="1"}catch{return false}});
+  useEffect(()=>{document.documentElement.classList.toggle("reduce-motion",reduceMotion);try{localStorage.setItem("imagefind:reduce-motion",reduceMotion?"1":"0")}catch{/* private mode */}},[reduceMotion]);
+  const [searchPanel,setSearchPanel]=useState(false);
+  // 桌面端的筛选展开态独立于手机端的面板：原型桌面工具栏只有一行
+  // （类型分段 + 结果数），筛选控件默认收起。
+  const [searchFiltersOpen,setSearchFiltersOpen]=useState(false);
+  const [query,setQuery]=useState(()=>{try{return sessionStorage.getItem("imagefind:query")||""}catch{return ""}}); const [results,setResults]=useState<Result[]>([]); const [searchBusy,setSearchBusy]=useState(false); const [searchMoreBusy,setSearchMoreBusy]=useState(false);const [searchCursor,setSearchCursor]=useState<string|null>(null);const [searchTotal,setSearchTotal]=useState(0); const [error,setError]=useState("");const [searchNotice,setSearchNotice]=useState("");
   const [activeVideo,setActiveVideo]=useState<Video|null>(null); const [startMs,setStartMs]=useState(0); const [previousPage,setPreviousPage]=useState<Page>("home");
-  const [uploadOpen,setUploadOpen]=useState(false); const [editVideo,setEditVideo]=useState<Video|null>(null); const [masked,setMasked]=useState(false);const [appearanceOpen,setAppearanceOpen]=useState(false);const [resolvedDark,setResolvedDark]=useState(()=>document.documentElement.dataset.theme==="dark");const [notificationsOpen,setNotificationsOpen]=useState(false);const [accountOpen,setAccountOpen]=useState(false);const [mobileMore,setMobileMore]=useState(false);const [mobileMoreMounted,setMobileMoreMounted]=useState(false);const [mobileMoreClosing,setMobileMoreClosing]=useState(false);
-  const [searchFilters,setSearchFilters]=useState<{source_ids:string[];recognition_types:RecognitionType[];min_width?:number;has_people?:boolean;min_duration_ms?:number;tag_ids:string[];sort:"relevance"|"newest"|"duration"}>({source_ids:[],recognition_types:[],tag_ids:[],sort:"relevance"});
+  const [uploadOpen,setUploadOpen]=useState(false); const [editVideo,setEditVideo]=useState<Video|null>(null); const [masked,setMasked]=useState(false);const [appearanceOpen,setAppearanceOpen]=useState(false);const [resolvedDark,setResolvedDark]=useState(()=>document.documentElement.dataset.theme==="dark");const [notificationsOpen,setNotificationsOpen]=useState(false);const [accountOpen,setAccountOpen]=useState(false);
+  useEffect(()=>{
+    if(!uploadOpen)return;
+    const prior=window.history.state;window.history.pushState({...prior,imagefindUploadDialog:true},"");
+    const back=()=>setUploadOpen(false);window.addEventListener("popstate",back);
+    return()=>{window.removeEventListener("popstate",back);if(window.history.state?.imagefindUploadDialog)window.history.back()};
+  },[uploadOpen]);
+  const [searchFilters,setSearchFilters]=useState<{source_ids:string[];recognition_types:RecognitionType[];min_width?:number;has_people?:boolean;min_duration_ms?:number;tag_ids:string[];sort:"relevance"|"newest"|"duration"}>(()=>{try{const saved=JSON.parse(sessionStorage.getItem("imagefind:search-filters")||"null");if(saved&&Array.isArray(saved.source_ids)&&Array.isArray(saved.recognition_types)&&Array.isArray(saved.tag_ids)&&["relevance","newest","duration"].includes(saved.sort))return saved}catch{/* private mode */}return {source_ids:[],recognition_types:[],tag_ids:[],sort:"relevance" as const}});
+  useEffect(()=>{try{sessionStorage.setItem("imagefind:query",query);sessionStorage.setItem("imagefind:search-filters",JSON.stringify(searchFilters))}catch{/* private mode */}},[query,searchFilters]);
   const [pullDistance,setPullDistance]=useState(0);const [pullPhase,setPullPhase]=useState<PullRefreshPhase>("idle");const pullGesture=useRef({active:false,x:0,y:0});const pullDistanceRef=useRef(0);const pullSettleTimer=useRef<number|undefined>(undefined);
   const imageInput=useRef<HTMLInputElement>(null);
-  const searchRequest=useRef<Record<string,unknown>|null>(null);
-  const moreSheet=useRef<HTMLDivElement>(null);const appearancePanel=useRef<HTMLSpanElement>(null);const touchStart=useRef(0);const mobileMoreNavigating=useRef(false);
+  const [imageSearchOpen,setImageSearchOpen]=useState(false);
+  const searchRequest=useRef<Record<string,unknown>|null>(null);const restoreSearch=useRef(["search","player"].includes(restoredNavigation()?.page||""));
+  const appearancePanel=useRef<HTMLSpanElement>(null);
   const pendingCollection=useRef<string|undefined>(undefined);
   const pageRef=useRef<Page>("home");const videosRef=useRef<Video[]>([]);const uploadPageNumber=useRef(1);const uploadRequestSequence=useRef(0);const pendingScroll=useRef<number|null>(null);
+  // 侧栏「任务中心」角标：与上传角标同一套轻轮询（page_size=1，15s），必须在任何提前 return 之前。
+  const jobCounts=useJobFailureCounts(authenticated);
+  const sidebarStorage=useSidebarStorage(authenticated&&!isMobile);
   useEffect(()=>()=>window.clearTimeout(pullSettleTimer.current),[]);
   useEffect(()=>{if(page!=="home"&&pullPhase!=="idle"){window.clearTimeout(pullSettleTimer.current);pullGesture.current.active=false;pullDistanceRef.current=0;setPullDistance(0);setPullPhase("idle")}},[page,pullPhase]);
 
@@ -1483,18 +2709,30 @@ export default function App() {
   const loadSources=useCallback((quiet=false)=>runResource("sources",()=>api<Source[]>("/sources"),setSources,quiet),[runResource]);
   const loadHome=useCallback((quiet=false)=>runResource("home",()=>api<HomeFeed>("/home?item_limit=10&tag_limit=3"),setHomeFeed,quiet),[runResource]);
   const loadVideos=useCallback((quiet=false)=>runResource("videos",()=>api<Video[]>("/videos?limit=200"),setVideos,quiet),[runResource]);
-  const uploadFiltersRef=useRef<UploadFilters>({status:"all",source_id:"",query:""});
+  const [uploadFilters,setUploadFilters]=useState<UploadFilters>({status:"all",source_id:"",query:""});
+  const uploadFiltersRef=useRef<UploadFilters>(uploadFilters);
   const loadUploads=useCallback((quiet=false,requestedPage?:number,nextFilters?:UploadFilters)=>{
     const target=requestedPage??uploadPageNumber.current;
-    if(nextFilters)uploadFiltersRef.current=nextFilters;const filters=uploadFiltersRef.current;
+    if(nextFilters){uploadFiltersRef.current=nextFilters;setUploadFilters(nextFilters)}const filters=uploadFiltersRef.current;
     const requestSequence=++uploadRequestSequence.current;
     if(requestedPage!==undefined)uploadPageNumber.current=target;
     const params=new URLSearchParams({page:String(target),page_size:"10",status:filters.status});if(filters.source_id)params.set("source_id",filters.source_id);if(filters.query)params.set("query",filters.query);
-    return runResource("uploads",()=>api<UploadPage|UploadTask[]>(`/uploads?${params}`),value=>{
+    return runResource("uploads",()=>api<UploadPage|UploadTask[]>(`/uploads?${params}`,{cache:"no-store"}),value=>{
       if(requestSequence!==uploadRequestSequence.current)return;
       const normalized=normalizeUploadPage(value,target);uploadPageNumber.current=normalized.page;setUploadPage(normalized);setUploads(normalized.status_items)
     },quiet);
   },[runResource]);
+  const updateUploadTasks=(ids:string[],action:"cancel"|"retry"|"discard")=>{
+    ++uploadRequestSequence.current;
+    const update=(items:UploadTask[])=>items.flatMap(item=>!ids.includes(item.id)?[item]:action==="discard"?[]:[{...item,status:action==="cancel"?"cancelled":"queued",can_retry:false,can_cancel:action==="retry",can_discard:action==="cancel"}]);
+    setUploadPage(current=>{
+      const active=(item:UploadTask)=>["receiving","queued","transferring","indexing"].includes(item.status);
+      const status=uploadFiltersRef.current.status;
+      const items=update(current.items).filter(item=>status==="all"||(status==="active"?active(item):item.status===status));
+      return {...current,items,status_items:update(current.status_items),total:Math.max(0,current.total-current.items.length+items.length),active_count:Math.max(0,current.active_count-current.items.filter(active).length+items.filter(active).length),failed_count:Math.max(0,current.failed_count-current.items.filter(item=>item.status==="failed").length+items.filter(item=>item.status==="failed").length)};
+    });
+    setUploads(update);
+  };
   const loadDownloads=useCallback((quiet=false)=>runResource("downloads",()=>api<DownloadTask[]>("/downloads"),setDownloads,quiet),[runResource]);
   const loadPeople=useCallback((quiet=false)=>runResource("people",()=>api<Person[]>("/people"),setPeople,quiet),[runResource]);
   const loadActors=useCallback((quiet=false)=>runResource("actors",()=>api<Actor[]>("/actors"),setActors,quiet),[runResource]);
@@ -1506,6 +2744,14 @@ export default function App() {
   const loadSecondary=useCallback(()=>Promise.all([loadPeople(),loadActors(),loadGroups(),loadPreferences(),loadActivity(),loadProfile(),loadCollections()]),[loadActivity,loadActors,loadCollections,loadGroups,loadPeople,loadPreferences,loadProfile]);
   const reloadAll=useCallback(()=>Promise.all([loadHome(),loadSources(),loadVideos(),loadUploads(),loadDownloads(),loadSecondary()]),[loadHome,loadSources,loadVideos,loadUploads,loadDownloads,loadSecondary]);
   useEffect(()=>{check()},[check]); useEffect(()=>{if(authenticated)reloadAll()},[authenticated,reloadAll]);
+  // 应用级上传队列：启动一次领导权选举，订阅队列状态；切换账号时按「服务地址 + 用户」
+  // 载入各自的队列，退出登录立即停止当前浏览器上传。
+  useEffect(()=>startUploadQueue(),[]);
+  useEffect(()=>uploadQueue.subscribe(setQueueEntries),[]);
+  useEffect(()=>{
+    if(!authenticated){uploadQueue.stop();return}
+    void uploadQueue.setAccount(`${appBase}|${profile?.nickname||"default"}`);
+  },[authenticated,profile?.nickname]);
   useEffect(()=>{
     if(!authenticated){setLiveEvents(false);return}
     let refreshTimer:number|undefined;const source=new EventSource(appUrl("/api/v1/events"),{withCredentials:true});
@@ -1522,7 +2768,7 @@ export default function App() {
   useEffect(()=>{
     if(!appearanceOpen)return;
     const closeOnPointer=(event:PointerEvent)=>{if(!appearancePanel.current?.contains(event.target as Node))setAppearanceOpen(false)};
-    const closeOnKey=(event:KeyboardEvent)=>{if(event.key==="Escape")setAppearanceOpen(false)};
+    const closeOnKey=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!document.querySelector("dialog[open]"))setAppearanceOpen(false)};
     document.addEventListener("pointerdown",closeOnPointer);window.addEventListener("keydown",closeOnKey);
     return()=>{document.removeEventListener("pointerdown",closeOnPointer);window.removeEventListener("keydown",closeOnKey)};
   },[appearanceOpen]);
@@ -1535,23 +2781,22 @@ export default function App() {
   useEffect(()=>{if(!authenticated)return;const refresh=()=>{if(!document.hidden)void Promise.all([loadUploads(true),loadDownloads(true)])};const timer=window.setInterval(refresh,liveEvents?30000:hasActiveTransfers?1500:7000);document.addEventListener("visibilitychange",refresh);window.addEventListener("focus",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);window.removeEventListener("focus",refresh)}},[authenticated,hasActiveTransfers,liveEvents,loadUploads,loadDownloads]);
   useEffect(()=>{if(!authenticated)return;const refresh=()=>{if(!document.hidden)void loadActivity(true)};const timer=window.setInterval(refresh,liveEvents?60000:15000);document.addEventListener("visibilitychange",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh)}},[authenticated,liveEvents,loadActivity]);
   useEffect(()=>{if(!authenticated||document.hidden)return;if(page==="actors")void Promise.all([loadPeople(),loadActors()]);else if(page==="tags")void loadGroups();else if(page==="series")void loadCollections();else if(page==="profile")void Promise.all([loadProfile(),loadPreferences()]);},[authenticated,page,loadActors,loadCollections,loadGroups,loadPeople,loadPreferences,loadProfile]);
-  useEffect(()=>{if(!authenticated||page!=="search")return;let active=true;setCoverageLoading(true);api<SearchCoverage>("/search/coverage").then(value=>{if(active)setSearchCoverage(value)}).catch(()=>{if(active)setSearchCoverage(null)}).finally(()=>{if(active)setCoverageLoading(false)});return()=>{active=false}},[authenticated,page]);
+  // 手机顶部频道由标签构成：只要在手机断点下就需要标签数据，不能等到进入分类标签页才加载。
+  useEffect(()=>{if(!authenticated||document.hidden||!isMobile)return;void loadGroups(true)},[authenticated,isMobile,loadGroups]);
   useEffect(()=>{pageRef.current=page},[page]);useEffect(()=>{videosRef.current=videos},[videos]);
   useEffect(()=>{
     const previousRestoration=window.history.scrollRestoration;window.history.scrollRestoration="manual";
     const initial=window.history.state?.imagefindNavigation as AppHistoryState|undefined;
+    if(initial){const clean={...window.history.state};delete clean.imagefindUploadDialog;delete clean.imagefindMobileSheet;window.history.replaceState(clean,"")}
     if(!initial)window.history.replaceState({...window.history.state,imagefindNavigation:{kind:"page",page:"home",scrollY:scrollPosition()}} as {imagefindNavigation:AppHistoryState},"");
     const restore=(event:PopStateEvent)=>{
       const state=event.state?.imagefindNavigation as AppHistoryState|undefined;
-      if(!state){setMobileMore(false);setHomeBrowseKey(null);setCollectionRoute({mode:"index"});setPage("home");scrollInstant();return}
-      if(state.kind==="more"){
-        setPage(state.page);setMobileMore(true);return;
-      }
-      setMobileMore(false);setPage(state.page);setPreviousPage(state.page==="player"?"home":pageRef.current);
+      if(!state){setHomeBrowseKey(null);setCollectionRoute({mode:"index"});setPage("home");scrollInstant();return}
+      setPage(state.page);setPreviousPage(state.page==="player"?"home":pageRef.current);
       setHomeBrowseKey(state.page==="home"?state.homeSection||null:null);
       setCollectionRoute(state.page==="series"?{mode:state.collectionMode||(state.collectionId?"detail":"index"),id:state.collectionId}:{mode:"index"});
-      if(state.page==="player"&&state.videoId){const video=videosRef.current.find(item=>item.id===state.videoId);if(video){setActiveVideo(video);setStartMs(state.position||video.progress_ms||0)}}
-      pendingScroll.current=state.scrollY||0;
+      if(state.page==="player"&&state.videoId){const video=videosRef.current.find(item=>item.id===state.videoId);setActiveVideo(video||null);setStartMs(state.position||video?.progress_ms||0)}
+      if(state.page===pageRef.current){pendingScroll.current=null;scrollInstant(state.scrollY||0)}else pendingScroll.current=state.scrollY||0;
     };
     window.addEventListener("popstate",restore);return()=>{window.removeEventListener("popstate",restore);window.history.scrollRestoration=previousRestoration};
   },[]);
@@ -1567,23 +2812,10 @@ export default function App() {
     if(page!=="player"||activeVideo)return;
     const state=window.history.state?.imagefindNavigation as AppHistoryState|undefined;
     if(state?.kind!=="page"||!state.videoId)return;
-    const video=videos.find(item=>item.id===state.videoId);if(video){setActiveVideo(video);setStartMs(state.position||video.progress_ms||0)}
-  },[activeVideo,page,videos]);
-  useEffect(()=>{
-    if(mobileMore){setMobileMoreMounted(true);setMobileMoreClosing(false);return}
-    if(!mobileMoreMounted)return;
-    setMobileMoreClosing(true);const timer=window.setTimeout(()=>{setMobileMoreMounted(false);setMobileMoreClosing(false)},220);
-    return()=>window.clearTimeout(timer);
-  },[mobileMore,mobileMoreMounted]);
-  useLayoutEffect(()=>{
-    if(!mobileMoreMounted)return;
-    const scrollY=scrollPosition();const content=mobileScrollContainer();
-    const previous=document.activeElement as HTMLElement|null;
-    const keydown=(event:KeyboardEvent)=>{if(event.key==="Escape"&&(window.history.state?.imagefindNavigation as AppHistoryState|undefined)?.kind==="more")window.history.back();if(event.key==="Tab"){const focusable=[...(moreSheet.current?.querySelectorAll<HTMLElement>("button,[href],input")||[])].filter(item=>!item.hasAttribute("disabled"));if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}}};
-    window.addEventListener("keydown",keydown);document.body.classList.add("sheet-open");content?.classList.add("sheet-locked");
-    requestAnimationFrame(()=>moreSheet.current?.querySelector<HTMLElement>(".sheet-close")?.focus());
-    return()=>{window.removeEventListener("keydown",keydown);document.body.classList.remove("sheet-open");content?.classList.remove("sheet-locked");scrollInstant(mobileMoreNavigating.current?0:scrollY);mobileMoreNavigating.current=false;previous?.focus({preventScroll:true})};
-  },[mobileMoreMounted]);
+    const video=videos.find(item=>item.id===state.videoId);if(video){setActiveVideo(video);setStartMs(state.position||video.progress_ms||0);return}
+    if(!authenticated)return;
+    let cancelled=false;api<Video>(`/videos/${encodeURIComponent(state.videoId)}`).then(value=>{if(!cancelled){setActiveVideo(value);setStartMs(state.position||value.progress_ms||0)}}).catch(reason=>{if(!cancelled)setError((reason as Error).message)});return()=>{cancelled=true};
+  },[activeVideo,page,videos,authenticated]);
 
   const commitPage=useCallback((target:Page,options:{replace?:boolean;video?:Video;position?:number;collection?:CollectionRoute}={})=>{
     const current=window.history.state?.imagefindNavigation as AppHistoryState|undefined;
@@ -1592,7 +2824,7 @@ export default function App() {
     const nextCollection=target==="series"?(options.collection||(pendingCollection.current?{mode:"detail",id:pendingCollection.current}:{mode:"index"})):undefined;
     pendingCollection.current=undefined;
     const state:AppHistoryState={kind:"page",page:target,scrollY:0,...(options.video?{videoId:options.video.id,position:options.position||0}:{}),...(nextCollection?{collectionMode:nextCollection.mode,collectionId:nextCollection.id}:{})};
-    window.history[options.replace?"replaceState":"pushState"]({...window.history.state,imagefindNavigation:state},"");
+    window.history[options.replace?"replaceState":"pushState"]({...window.history.state,imagefindPersonDetail:undefined,imagefindNavigation:state},"");
     if(target!=="home"){setHomeBrowseKey(null);setHomeBrowseItems([])}
     setCollectionRoute(nextCollection||{mode:"index"});
     if(pageRef.current!=="player")setPreviousPage(pageRef.current);setNotificationsOpen(false);setAccountOpen(false);setPage(target);scrollInstant();
@@ -1600,19 +2832,20 @@ export default function App() {
   const navigate=useCallback((target:Page)=>commitPage(target),[commitPage]);
   const openCollectionRoute=useCallback((next:CollectionRoute,replace=false)=>commitPage("series",{collection:next,replace}),[commitPage]);
   const setCollectionTarget=(id:string|undefined)=>{pendingCollection.current=id};
-  const logout=async()=>{await api("/auth/logout",{method:"POST",body:"{}"});setCsrf("");setGatewaySession("");setGatewayMediaToken("");setAuthenticated(false)};
-  const openMobileMore=()=>{mobileMoreNavigating.current=false;const scrollY=scrollPosition();const current=window.history.state?.imagefindNavigation as AppHistoryState|undefined;if(current)window.history.replaceState({...window.history.state,imagefindNavigation:{...current,scrollY}},"");window.history.pushState({...window.history.state,imagefindNavigation:{kind:"more",page:pageRef.current,scrollY} as AppHistoryState},"");setMobileMore(true)};
-  const closeMobileMore=()=>{const state=window.history.state?.imagefindNavigation as AppHistoryState|undefined;if(state?.kind==="more")window.history.back();else setMobileMore(false)};
-  const navigateFromMobileMore=(target:Page)=>{mobileMoreNavigating.current=true;setMobileMore(false);commitPage(target,{replace:true})};
+  const logout=async()=>{uploadQueue.stop();await api("/auth/logout",{method:"POST",body:"{}"});setCsrf("");setGatewaySession("");setGatewayMediaToken("");for(const key of ["imagefind:query","imagefind:search-filters","imagefind:profile-tab","imagefind:library-sort","imagefind:library-source"])sessionStorage.removeItem(key);setAuthenticated(false)};
   const play=(video:Video,position=0)=>{const start=position||video.progress_ms||0;setPreviousPage(pageRef.current==="player"?previousPage:pageRef.current);setActiveVideo(video);setStartMs(start);commitPage("player",{video,position:start})};
-  const search=useCallback(async(text:string,image?:File,overrides?:Partial<typeof searchFilters>)=>{if(!text&&!image)return;const filters={...searchFilters,...overrides};if(image){filters.recognition_types=["visual"];setSearchFilters(filters)}setSearchBusy(true);setError("");setSearchNotice("");setSearchCursor(null);setSearchTotal(0);navigate("search");try{const imageId=image?(await uploadImage(image)).id:null;const request={text:text||null,image_id:imageId,limit:24,...filters};searchRequest.current=request;const value=await api<{items:Result[];next_cursor:string|null;total_candidates:number;query_notice?:string}>("/search",{method:"POST",body:JSON.stringify(request)});setResults(value.items);setSearchCursor(value.next_cursor);setSearchTotal(value.total_candidates);setSearchNotice(value.query_notice||"")}catch(reason){setResults([]);setError((reason as Error).message)}finally{setSearchBusy(false)}},[navigate,searchFilters]);
+  const playResult=async(result:Result)=>{const known=videosRef.current.find(v=>v.id===result.video_id);if(known){play(known,result.segment_start_ms);return}try{const value=await api<Video>(`/videos/${encodeURIComponent(result.video_id)}`);play(value,result.segment_start_ms)}catch(reason){toast((reason as Error).message,"error")}};
+  const search=useCallback(async(text:string,image?:File,overrides?:Partial<typeof searchFilters>)=>{if(!text&&!image)return;setQuery(text);const filters={...searchFilters,...overrides};if(image){filters.recognition_types=["visual"];setSearchFilters(filters)}setSearchBusy(true);setError("");setSearchNotice("");setSearchCursor(null);setSearchTotal(0);navigate("search");try{const imageId=image?(await uploadImage(image)).id:null;const request={text:text||null,image_id:imageId,limit:24,...filters};searchRequest.current=request;const value=await api<{items:Result[];next_cursor:string|null;total_candidates:number;query_notice?:string}>("/search",{method:"POST",body:JSON.stringify(request)});setResults(value.items);setSearchCursor(value.next_cursor);setSearchTotal(value.total_candidates);setSearchNotice(value.query_notice||"")}catch(reason){setResults([]);setError((reason as Error).message)}finally{setSearchBusy(false)}},[navigate,searchFilters]);
   const loadMoreSearch=useCallback(async()=>{if(!searchCursor||!searchRequest.current||searchMoreBusy)return;setSearchMoreBusy(true);setError("");try{const value=await api<{items:Result[];next_cursor:string|null;total_candidates:number}>("/search",{method:"POST",body:JSON.stringify({...searchRequest.current,cursor:searchCursor})});setResults(current=>{const known=new Set(current.map(item=>item.frame_id));return [...current,...value.items.filter(item=>!known.has(item.frame_id))]});setSearchCursor(value.next_cursor);setSearchTotal(value.total_candidates)}catch(reason){setError((reason as Error).message)}finally{setSearchMoreBusy(false)}},[searchCursor,searchMoreBusy]);
   useEffect(()=>{const handler=(event:Event)=>{const text=(event as CustomEvent<string>).detail;setQuery(text);search(text)};window.addEventListener("imagefind-search",handler);return()=>window.removeEventListener("imagefind-search",handler)},[search]);
   const videoById=useMemo(()=>new Map(videos.map(video=>[video.id,video])),[videos]);
   const updateVideoState=useCallback((video:Video,state:Partial<Video>)=>{setVideos(current=>current.map(item=>item.id===video.id?{...item,...state}:item));setActiveVideo(current=>current?.id===video.id?{...current,...state}:current)},[]);
+  async function saveSearchResult(result:Result){try{const video=videoById.get(result.video_id)||await api<Video>(`/videos/${encodeURIComponent(result.video_id)}`);const favorited=!video.favorited;await api(`/videos/${encodeURIComponent(video.id)}/state`,{method:"PATCH",body:JSON.stringify({favorited})});updateVideoState(video,{favorited});if(!videoById.has(video.id))setVideos(current=>[...current,{...video,favorited}])}catch(reason){toast((reason as Error).message,"error")}}
   const updatePreferences=useCallback(async(value:Partial<Preferences>)=>{const next=await api<Preferences>("/preferences",{method:"PATCH",body:JSON.stringify(value)});setPreferences(next);if(value.mask_covers!==undefined)setMasked(value.mask_covers)},[]);
+  useEffect(()=>{if(!authenticated||page!=="search"||!restoreSearch.current)return;restoreSearch.current=false;if(query)void search(query)},[authenticated,page,query,search]);
   const applySearchFilter=(value:Partial<typeof searchFilters>)=>{const next={...searchFilters,...value};setSearchFilters(next);if(query)search(query,undefined,next)};
   const toggleRecognition=(value:RecognitionType)=>{const current=searchFilters.recognition_types;applySearchFilter({recognition_types:current.includes(value)?current.filter(item=>item!==value):[...current,value]})};
+
   const homeVideoSections=useMemo(()=>homeFeed?[homeFeed.recent,...homeFeed.categories,...(homeFeed.unorganized?[homeFeed.unorganized]:[])]:[],[homeFeed]);
   const homeBrowseSection=useMemo(()=>homeVideoSections.find(section=>section.id===homeBrowseKey),[homeBrowseKey,homeVideoSections]);
   useEffect(()=>{if(!homeBrowseKey){setHomeBrowseItems([]);setHomeBrowseDone(false);return}if(!homeBrowseSection)return;setHomeBrowseItems(homeBrowseSection.items);setHomeBrowseDone(homeBrowseSection.items.length>=homeBrowseSection.total)},[homeBrowseKey,homeBrowseSection]);
@@ -1627,7 +2860,7 @@ export default function App() {
     try{const params=new URLSearchParams({limit:"24",offset:String(homeBrowseItems.length)});if(homeBrowseSection.id==="recent")params.set("sort","added");else if(homeBrowseSection.id==="unorganized"){params.set("organized","false");params.set("sort","added")}else if(homeBrowseSection.tag_id)params.set("tag_ids",homeBrowseSection.tag_id);const next=await api<Video[]>(`/videos?${params}`);setHomeBrowseItems(current=>{const known=new Set(current.map(item=>item.id));return [...current,...next.filter(item=>!known.has(item.id))]});setHomeBrowseDone(next.length<24||homeBrowseItems.length+next.length>=homeBrowseSection.total)}catch(reason){toast((reason as Error).message,"error")}finally{setHomeBrowseBusy(false)}
   }
   function settlePull(){window.clearTimeout(pullSettleTimer.current);pullDistanceRef.current=0;setPullDistance(0);setPullPhase("settling");pullSettleTimer.current=window.setTimeout(()=>setPullPhase("idle"),220)}
-  function beginPull(event:ReactTouchEvent<HTMLElement>){if(page!=="home"||pullPhase!=="idle"||!window.matchMedia("(max-width: 720px)").matches||event.currentTarget.scrollTop>1)return;const touch=event.touches[0];window.clearTimeout(pullSettleTimer.current);pullGesture.current={active:true,x:touch.clientX,y:touch.clientY}}
+  function beginPull(event:ReactTouchEvent<HTMLElement>){if(page!=="home"||pullPhase!=="idle"||!isMobile||event.currentTarget.scrollTop>1)return;const touch=event.touches[0];window.clearTimeout(pullSettleTimer.current);pullGesture.current={active:true,x:touch.clientX,y:touch.clientY}}
   function movePull(event:ReactTouchEvent<HTMLElement>){if(!pullGesture.current.active)return;const touch=event.touches[0];const dx=touch.clientX-pullGesture.current.x;const dy=touch.clientY-pullGesture.current.y;if(dy<=0||Math.abs(dx)>Math.abs(dy)){pullGesture.current.active=false;settlePull();return}event.preventDefault();const distance=Math.min(112,dy*.48);pullDistanceRef.current=distance;setPullDistance(distance);setPullPhase(distance>=72?"ready":"pulling")}
   async function endPull(){if(!pullGesture.current.active)return;pullGesture.current.active=false;if(pullDistanceRef.current<72){settlePull();return}pullDistanceRef.current=54;setPullDistance(54);setPullPhase("refreshing");try{await Promise.all([loadHome(true),loadVideos(true),loadCollections(true),loadProfile(true),loadUploads(true)]);toast("首页已刷新")}catch(reason){toast((reason as Error).message,"error")}finally{settlePull()}}
 
@@ -1635,18 +2868,58 @@ export default function App() {
   if(accessMode==="gateway"&&(!configured||gatewayError))return <GatewayAccessScreen message={gatewayError||"请使用飞牛管理员账号重新打开 ImageFind。"}/>;
   if(!configured||!authenticated)return <AuthScreen configured={Boolean(configured)} onReady={()=>{setConfigured(true);setAuthenticated(true)}}/>;
 
-  const nav: Array<[Page,string,ReactNode]>=[["home","首页",<Library/>],["search","搜索",<Search/>],["library","资料库",<Folder/>],["series","合集",<Boxes/>],["uploads","上传中心",<Upload/>],["tags","分类与标签",<Tags/>],["actors","演员与人物",<Users/>],["settings","设置",<Settings/>]];
-  const mobileMorePages:Page[]=["library","series","uploads","tags","actors","settings"];
+  // 侧栏分组 = 页眉 eyebrow 的唯一来源：有分组的页面渲染组名，没有分组的（设置/播放器/个人中心）不渲染 eyebrow。
+  // 侧栏分组按原型（app.js L89）：前 4 项不挂标签，然后「我的内容」「管理」。
+  const navGroups:Array<{label:string;pages:Page[]}>=([
+    ["",["home","search","library","series"]],
+    [NAV_GROUPS.mine.label,["tags","actors"]],
+    [NAV_GROUPS.manage.label,["uploads","tasks","settings"]],
+  ] as Array<[string,Page[]]>).map(([label,pages])=>({label,pages}));
+  // 导航项文案逐字取自原型（app.js L76）：分类标签、人物。
+  const nav: Array<[Page,string,ReactNode]>=[["home","首页",<House/>],["search","搜索",<Search/>],["library","资料库",<Library/>],["series","合集",<GalleryVerticalEnd/>],["uploads","上传中心",<Upload/>],["tasks","任务中心",<ListChecks/>],["tags","分类标签",<Tags/>],["actors","人物",<Users/>],["settings","设置",<Settings/>]];
+  const mobileMorePages:Page[]=["library","series","uploads","tasks","tags","actors","settings"];
   const mobileSecondaryPages:Page[]=[...mobileMorePages,"player"];
   const mobileHeaderlessPages:Page[]=[...mobileSecondaryPages,"profile","search"];
+  const mobileActiveChannelKey=page==="home"?"home":page==="series"?"collections":page==="library"&&searchFilters.tag_ids.length===1?`tag:${searchFilters.tag_ids[0]}`:"";
+  const mobileCanGoBack=Boolean(window.history.state?.imagefindNavigation)&&page!=="home";
   const transfersLoading=loadStatus.uploads.phase!=="ready"||loadStatus.downloads.phase!=="ready";
   const profileLoading=loadStatus.profile.phase!=="ready";
-  const recognitionOptions:Array<[RecognitionType,string]>=[["visual","画面语义"],["ocr","OCR 文字"],["person","人物识别"],["audio","音频识别"],["subtitle","字幕"],["metadata","影片资料"]];
-  return <div className={`${sidebarMini?"app-shell mini":"app-shell"} mobile-page-${page} ${accessMode==="gateway"?"access-gateway":"access-direct"} ${masked?"covers-masked":""} ${mobileHeaderlessPages.includes(page)?"mobile-headerless":""} ${mobileSecondaryPages.includes(page)?"mobile-secondary":"mobile-primary"}`}>
-    <header className="topbar"><div className="top-brand"><button className="icon-button desktop-sidebar-toggle" aria-label="切换侧栏" onClick={()=>setSidebarMini(!sidebarMini)}><Menu/></button><button className="brand" aria-label="返回首页" onClick={()=>navigate("home")}><span className="brand-symbol"><Film/></span><strong>ImageFind</strong><i>LOCAL</i></button></div>
-      <form className="global-search" onSubmit={event=>{event.preventDefault();search(query)}}><Search/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索画面、文字、人物或声音"/><kbd>⌘ K</kbd><button aria-label="提交搜索"><Search/></button><button type="button" className="image-search" title="以图搜视频" aria-label="以图搜视频" onClick={()=>imageInput.current?.click()}><ImageIcon/></button><input ref={imageInput} hidden type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0];if(file)search("",file);e.currentTarget.value=""}}/></form>
+  // 分段文案按原型（app.js L106：全部／画面／字幕／人物）—— 只有这四项。
+  // 线上多出的 `OCR 文字`、`影片资料` 是真实识别类型，但不属于原型的分段设计，
+  // 因此移出分段、放进「筛选」面板（能力保留，位置服从原型）。
+  const recognitionOptions:Array<[RecognitionType,string]>=[["visual",TOOLBAR.searchTypes[1]],["subtitle",TOOLBAR.searchTypes[2]],["person",TOOLBAR.searchTypes[3]]];
+  const extraRecognitionOptions:Array<[RecognitionType,string]>=[["ocr","OCR 文字"],["metadata","影片资料"]];
+  const searchControls=(<><div className="recognition-filter recognition-extra" role="group" aria-label="更多识别类型"><span className="filter-label">更多识别类型</span>{extraRecognitionOptions.map(([key,label])=><button key={key} aria-pressed={searchFilters.recognition_types.includes(key)} className={searchFilters.recognition_types.includes(key)?"active":""} onClick={()=>toggleRecognition(key)}>{label}</button>)}</div><div className="filter-row"><Select value={searchFilters.sort} onChange={event=>applySearchFilter({sort:event.target.value as typeof searchFilters.sort})}><option value="relevance">相关度最高</option><option value="newest">最近更新</option><option value="duration">时长最长</option></Select><Select value={searchFilters.source_ids[0]||""} onChange={event=>applySearchFilter({source_ids:event.target.value?[event.target.value]:[]})}><option value="">全部来源</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select><Select value={searchFilters.tag_ids[0]||""} onChange={event=>applySearchFilter({tag_ids:event.target.value?[event.target.value]:[]})}><option value="">全部标签</option>{groups.map(group=><optgroup key={group.id} label={group.name}>{group.tags.map(tag=><option key={tag.id} value={tag.id}>{tag.name}</option>)}</optgroup>)}</Select><button className={searchFilters.min_width?"active":""} onClick={()=>applySearchFilter({min_width:searchFilters.min_width?undefined:3800})}>4K</button><button className={searchFilters.has_people?"active":""} onClick={()=>applySearchFilter({has_people:searchFilters.has_people?undefined:true})}>有人物</button><button className={searchFilters.min_duration_ms?"active":""} onClick={()=>applySearchFilter({min_duration_ms:searchFilters.min_duration_ms?undefined:1800000})}>30 分钟以上</button></div></>);
+  return <div className={`app-shell ${isMobile?"mobile-app":""} mobile-page-${page} ${accessMode==="gateway"?"access-gateway":"access-direct"} ${masked?"covers-masked":""} ${mobileHeaderlessPages.includes(page)?"mobile-headerless":""} ${mobileSecondaryPages.includes(page)?"mobile-secondary":"mobile-primary"}`}>
+    {isMobile&&<MobileShell
+      page={page}
+      groups={groups}
+      profile={profile}
+      profileLoading={profileLoading}
+      accessMode={accessMode}
+      activeChannelKey={mobileActiveChannelKey}
+      query={query}
+      searchBusy={searchBusy}
+      canGoBack={mobileCanGoBack}
+      onBack={()=>window.history.length>1?window.history.back():navigate("home")}
+      onNavigate={navigate}
+      onChannel={(channel:MobileChannel)=>{if(channel.tagId){setSearchFilters(current=>({...current,tag_ids:[channel.tagId as string]}));navigate("library");return}navigate(channel.page)}}
+      onSearch={text=>search(text)}
+      onImageSearch={file=>void search("",file)}
+      imageInputRef={imageInput}
+      onOpenImageSearch={()=>setImageSearchOpen(true)}
+      onToggleTheme={()=>updatePreferences({theme:resolvedDark?"light":"dark"}).catch(reason=>toast((reason as Error).message,"error"))}
+      resolvedDark={resolvedDark}
+      onLogout={()=>void logout()}
+      onUpload={()=>setUploadOpen(true)}
+      uploadStatus={<UploadStatusButton className="mobile-upload-status" uploads={uploads} uploadCounts={uploadPage} downloads={downloads} queue={queueEntries} loading={transfersLoading} onUpload={()=>setUploadOpen(true)} onCenter={()=>navigate("uploads")} label="上传中心" onOpenUploadsPage={page==="uploads"}/>}
+      onOpenPanel={page==="library"||page==="uploads"||page==="tasks"?()=>window.dispatchEvent(new CustomEvent(MOBILE_PANEL_EVENT)):undefined}
+    />}
+    {imageSearchOpen&&<ImageSearchDialog onClose={()=>setImageSearchOpen(false)} onSearch={file=>search("",file)}/>}
+    {!isMobile&&<header className="topbar">
+      <form className="global-search" onSubmit={event=>{event.preventDefault();search(query)}} aria-label={TOPBAR.searchLabel}><Search/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder={TOPBAR.searchPlaceholder} aria-label={TOPBAR.searchLabel}/><kbd>{TOPBAR.searchShortcut}</kbd><button aria-label="提交搜索"><Search/></button><button type="button" className="image-search" title={TOOLBAR.imageSearchLabel} aria-label={TOOLBAR.imageSearchLabel} onClick={()=>setImageSearchOpen(true)}><ImageIcon/></button><input ref={imageInput} hidden type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0];if(file)search("",file);e.currentTarget.value=""}}/></form>
       <div className="top-actions">
-        <span className="top-upload"><UploadStatusButton uploads={uploads} uploadCounts={uploadPage} downloads={downloads} loading={transfersLoading} onUpload={()=>setUploadOpen(true)} onCenter={()=>navigate("uploads")} label="上传"/></span>
+        
         <span className="top-menu-wrap appearance-toolbar" ref={appearancePanel}>
           <button className={`icon-button appearance-trigger ${masked?"masked":""}`} aria-haspopup="dialog" aria-expanded={appearanceOpen} title="外观与隐私" aria-label={`外观与隐私：当前${resolvedDark?"深色":"浅色"}，封面${masked?"已遮罩":"未遮罩"}`} onClick={()=>{const open=!appearanceOpen;setAppearanceOpen(open);if(open){setNotificationsOpen(false);setAccountOpen(false)}}}>
             {resolvedDark?<Moon/>:<Sun/>}<i aria-hidden="true">{masked?<EyeOff/>:<Eye/>}</i>
@@ -1658,27 +2931,88 @@ export default function App() {
             <footer><span className={`appearance-resolved ${resolvedDark?"dark":"light"}`}>{resolvedDark?<Moon/>:<Sun/>}当前显示为{resolvedDark?"深色":"浅色"}</span></footer>
           </span>}
         </span>
-        <span className="top-menu-wrap"><button className="icon-button notification-button" aria-label="通知与活动" onClick={async()=>{const open=!notificationsOpen;setNotificationsOpen(open);setAccountOpen(false);setAppearanceOpen(false);if(open){await api("/activity/read",{method:"POST",body:"{}"});setUnread(0)}}}><Bell/>{unread>0&&<b>{Math.min(99,unread)}</b>}</button>{notificationsOpen&&<span className="activity-popover"><header><strong>通知与活动</strong><button aria-label="关闭通知" onClick={()=>setNotificationsOpen(false)}><X/></button></header>{loadStatus.activity.phase==="idle"||loadStatus.activity.phase==="loading"?<AsyncNotice compact label="正在加载活动…"/>:loadStatus.activity.phase==="error"?<div className="popover-load-error"><AlertCircle/><span>{loadStatus.activity.error}</span><button onClick={()=>void loadActivity()}>重试</button></div>:activity.length?activity.slice(0,15).map(item=><article key={`${item.type}-${item.id}`}><span className={item.status}/><div><strong>{item.type==="upload"?"上传任务":item.type==="download"?"后台下载":item.type==="tag_suggestion"?"AI 标签建议":jobLabel(item.kind)}</strong><p>{item.error||item.message||item.status}</p><small>{new Date(item.timestamp).toLocaleString()}</small></div></article>):<p className="muted">暂无活动</p>}<button className="wide secondary" onClick={()=>{setNotificationsOpen(false);navigate("settings")}}>查看后台任务</button></span>}</span>
+        <span className="top-menu-wrap"><button className="icon-button notification-button" aria-label="通知与活动" onClick={async()=>{const open=!notificationsOpen;setNotificationsOpen(open);setAccountOpen(false);setAppearanceOpen(false);if(open){await api("/activity/read",{method:"POST",body:"{}"});setUnread(0)}}}><Bell/>{unread>0&&<b>{Math.min(99,unread)}</b>}</button>{notificationsOpen&&<Sheet title="消息与动态" className="form-sheet activity-sheet" onClose={()=>setNotificationsOpen(false)}><div className="activity-list">{loadStatus.activity.phase==="idle"||loadStatus.activity.phase==="loading"?<AsyncNotice compact label="正在加载活动…"/>:loadStatus.activity.phase==="error"?<div className="popover-load-error"><AlertCircle/><span>{loadStatus.activity.error}</span><button onClick={()=>void loadActivity()}>重试</button></div>:activity.length?activity.slice(0,15).map(item=><article key={`${item.type}-${item.id}`}><span className={item.status}/><div><strong>{item.type==="upload"?"上传任务":item.type==="download"?"后台下载":item.type==="tag_suggestion"?"AI 标签建议":jobLabel(item.kind)}</strong><p>{item.error||item.message||item.status}</p><small>{new Date(item.timestamp).toLocaleString()}</small></div></article>):<p className="muted">暂无活动</p>}<button className="wide secondary" onClick={()=>{setNotificationsOpen(false);navigate("tasks")}}>查看后台任务</button></div></Sheet>}</span>
+        {page!=="uploads"&&<span className="top-upload"><UploadStatusButton uploads={uploads} uploadCounts={uploadPage} downloads={downloads} queue={queueEntries} loading={transfersLoading} onUpload={()=>setUploadOpen(true)} onCenter={()=>navigate("uploads")} label="上传"/></span>}
         <span className="top-menu-wrap"><button className="avatar" aria-label="账户菜单" onClick={()=>{setAccountOpen(!accountOpen);setNotificationsOpen(false);setAppearanceOpen(false)}}><AvatarMark profile={profile} loading={profileLoading}/></button>{accountOpen&&<span className="account-popover"><button onClick={()=>{navigate("profile");setAccountOpen(false)}}><UserCircle2/>个人中心</button><button onClick={()=>{navigate("settings");setAccountOpen(false)}}><Settings/>设置</button>{accessMode==="direct"&&<button onClick={logout}><LogOut/>退出登录</button>}</span>}</span>
       </div>
-    </header>
-    <aside className="sidebar"><nav className="primary-nav"><p className="nav-section-label">发现</p>{nav.slice(0,2).map(([key,label,icon],index)=><button key={key} aria-label={label} aria-current={page===key?"page":undefined} className={`${page===key?"active":""} nav-item-${index+1}`} onClick={()=>navigate(key)}>{icon}<span>{label}</span></button>)}<p className="nav-section-label">媒体</p>{nav.slice(2,4).map(([key,label,icon],offset)=><button key={key} aria-label={label} aria-current={page===key?"page":undefined} className={`${page===key?"active":""} nav-item-${offset+3}`} onClick={()=>navigate(key)}>{icon}<span>{label}</span></button>)}<p className="nav-section-label">管理</p>{nav.slice(4,7).map(([key,label,icon],offset)=>key==="uploads"?<UploadStatusButton key={key} uploads={uploads} uploadCounts={uploadPage} downloads={downloads} loading={transfersLoading} onUpload={()=>window.matchMedia("(max-width: 720px)").matches?setUploadOpen(true):navigate("uploads")} onCenter={()=>navigate("uploads")} label="上传中心"/>:<button key={key} aria-label={label} aria-current={page===key?"page":undefined} className={`${page===key?"active":""} nav-item-${offset+5}`} onClick={()=>navigate(key)}>{icon}<span>{label}</span></button>)}<button aria-label="个人中心" aria-current={page==="profile"?"page":undefined} className={`mobile-profile-button ${page==="profile"?"active":""}`} onClick={()=>navigate("profile")}><AvatarMark profile={profile} loading={profileLoading} className="mobile-profile-avatar"/><span>个人中心</span></button><button aria-label="更多" aria-expanded={mobileMore} aria-haspopup="dialog" className={`mobile-more-button ${mobileMorePages.includes(page)?"active":""}`} onClick={()=>mobileMore?closeMobileMore():openMobileMore()}><MoreVertical/><span>更多</span></button></nav><div className="side-section"><p>媒体来源</p>{loadStatus.sources.phase==="ready"?sources.slice(0,4).map(source=><button key={source.id} onClick={()=>navigate("library")}>{source.config.mode==="encrypted"?<LockKeyhole/>:source.kind==="local"?<HardDrive/>:<Cloud/>}<span>{source.name}</span></button>):<AsyncNotice compact label="正在加载来源…"/>}</div><div className="side-footer"><button aria-label="设置" aria-current={page==="settings"?"page":undefined} className={`${page==="settings"?"active":""} nav-item-8`} onClick={()=>navigate("settings")}><Settings/><span>设置</span></button><span><i/>本地 AI 正常</span>{accessMode==="direct"&&<button onClick={logout}><LogOut/><span>退出</span></button>}</div></aside>
-    {mobileMoreMounted&&createPortal(<><button tabIndex={-1} className={`mobile-more-backdrop ${mobileMoreClosing?"closing":""}`} aria-label="关闭更多菜单" onClick={closeMobileMore}/><div ref={moreSheet} className={`mobile-more-menu ${mobileMoreClosing?"closing":""}`} role="dialog" aria-modal="true" aria-label="更多页面" onTouchStart={event=>{touchStart.current=event.touches[0].clientY}} onTouchEnd={event=>{const list=(event.target as HTMLElement).closest(".mobile-more-list") as HTMLElement|null;if(event.changedTouches[0].clientY-touchStart.current>70&&(!list||list.scrollTop===0))closeMobileMore()}}><i className="sheet-handle"/><header><strong>更多</strong><button className="icon-button sheet-close" aria-label="关闭" onClick={closeMobileMore}><X/></button></header><div className="mobile-more-list"><div className="mobile-more-grid">{nav.filter(([key])=>mobileMorePages.includes(key)).map(([key,label,icon])=>key==="uploads"?<UploadStatusButton key={key} uploads={uploads} uploadCounts={uploadPage} downloads={downloads} loading={transfersLoading} onUpload={()=>{closeMobileMore();setUploadOpen(true)}} onCenter={()=>navigateFromMobileMore("uploads")} label="上传中心" alwaysCenter className={`mobile-more-item ${page===key?"active":""}`}/>:<button key={key} aria-current={page===key?"page":undefined} className={`mobile-more-item ${page===key?"active":""}`} onClick={()=>navigateFromMobileMore(key)}><span className="mobile-more-icon">{icon}</span><span>{label}</span></button>)}</div>{accessMode==="direct"&&<footer className="mobile-more-footer"><button onClick={()=>{void logout();closeMobileMore()}}><LogOut/><span>退出登录</span></button></footer>}</div></div></>,document.body)}
+    </header>}
+    {!isMobile&&<aside className="sidebar" aria-label="主导航"><button className="brand" aria-label="返回首页" onClick={()=>navigate("home")}><BrandMark/><strong>ImageFind</strong></button><p className="brand-sub">私人媒体空间</p><nav className="primary-nav">{navGroups.map(group=><Fragment key={group.label||"primary"}>{group.label&&<p className="nav-section-label">{group.label}</p>}{group.pages.map(key=>{const entry=nav.find(([pageKey])=>pageKey===key);if(!entry)return null;const [,label,icon]=entry;const order=nav.findIndex(([pageKey])=>pageKey===key)+1;
+      if(key==="uploads")return <UploadStatusButton key={key} uploads={uploads} uploadCounts={uploadPage} downloads={downloads} queue={queueEntries} loading={transfersLoading} onUpload={()=>{if(isMobile||page==="uploads")setUploadOpen(true);else navigate("uploads")}} onCenter={()=>navigate("uploads")} label="上传中心" onOpenUploadsPage={!isMobile&&page==="uploads"}/>;
+      if(key==="tasks")return <button key={key} aria-label={`${label}${jobCounts.owned?`，后台任务失败 ${jobCounts.owned} 条`:""}`} aria-current={page===key?"page":undefined} className={`${page===key?"active":""} nav-item-${order} has-nav-count`} onClick={()=>navigate(key)}>{icon}<span>{label}</span><NavCountBadge count={jobCounts.owned} subject="后台任务失败"/></button>;
+      return <button key={key} aria-label={label} aria-current={page===key?"page":undefined} className={`${page===key?"active":""} nav-item-${order}`} onClick={()=>navigate(key)}>{icon}<span>{label}</span></button>;
+    })}</Fragment>)}</nav>
+      <div className="side-section"><p>媒体来源</p>{loadStatus.sources.phase==="ready"?sources.slice(0,4).map(source=><button key={source.id} onClick={()=>navigate("library")}>{source.config.mode==="encrypted"?<LockKeyhole/>:source.kind==="local"?<HardDrive/>:<Cloud/>}<span>{source.name}</span></button>):<AsyncNotice compact label="正在加载来源…"/>}</div>
+      {/* 侧栏底部按原型（app.js L89）：存储条 + 账户卡 + 品牌页脚。
+          存储条用真实磁盘用量，取不到就不渲染。 */}
+      <div className="sidebar-bottom">
+        {sidebarStorage&&<div className="storage">
+          <div><ShieldCheck/>{SIDEBAR.storageNotice}</div>
+          <div className="storage-track"><span style={{width:`${Math.min(100,sidebarStorage.disk.total_bytes?sidebarStorage.disk.used_bytes/sidebarStorage.disk.total_bytes*100:0)}%`}}/></div>
+          <span>{SIDEBAR.storageLabel(formatSize(sidebarStorage.disk.used_bytes||0),formatSize(sidebarStorage.disk.total_bytes||0))}</span>
+        </div>}
+        <div className="side-footer">
+          <span className="side-footer-brand"><ShieldCheck/><span>{FOOTER.brand}</span></span>
+          {accessMode==="direct"&&<button onClick={logout}><LogOut/><span>退出</span></button>}
+        </div>
+      </div>
+    </aside>}
     <main className={`content pull-${pullPhase}`} style={{"--pull-distance":`${pullDistance}px`,"--pull-rotation":`${pullDistance*2.2}deg`} as CSSProperties} onTouchStart={beginPull} onTouchMove={movePull} onTouchEnd={()=>void endPull()} onTouchCancel={()=>{pullGesture.current.active=false;settlePull()}}>
-      {page==="search"&&(coverageLoading?<div className="search-coverage-shell"><div className="search-coverage loading-state"><RefreshCw className="spin"/><span>正在读取音频搜索覆盖率…</span></div></div>:searchCoverage&&<div className="search-coverage-shell"><div className={`search-coverage ${searchCoverage.failed?"has-failures":""}`} role="status"><div><span><Volume2/><strong>音频可搜索覆盖率 {searchCoverage.percent}%</strong></span><small>{searchCoverage.searchable} / {searchCoverage.total} 部当前可搜索 · 其中 {searchCoverage.indexed} 部已用当前模型处理{searchCoverage.empty?` · ${searchCoverage.empty} 部未检测到语音`:""}</small></div><i><b style={{width:`${searchCoverage.percent}%`}}/></i>{(searchCoverage.queued>0||searchCoverage.running>0||searchCoverage.failed>0)&&<p>{searchCoverage.running?`${searchCoverage.running} 部正在识别`:""}{searchCoverage.queued?`${searchCoverage.running?" · ":""}${searchCoverage.queued} 部排队中`:""}{searchCoverage.failed?` · ${searchCoverage.failed} 部失败，可在视频详情重试`:""}</p>}</div></div>)}
+      {/* 这里原先有一条全局「上传失败 N 条 · 去上传中心处理」红横幅。
+          设计原型没有这个元素（app.js 里 grep 上传失败/去上传中心 均为 0），
+          失败可见性由侧栏「上传中心」项的角标承担 —— 那才是原型的位置。
+          因此整块移除，不再在每页顶部插一条自造横幅。 */}
       {page==="home"&&pullPhase!=="idle"&&<div className={`pull-refresh ${pullPhase}`} role="status"><RefreshCw className={pullPhase==="refreshing"?"spin":""}/><span>{pullPhase==="refreshing"?"正在刷新":pullPhase==="ready"?"松开刷新":pullPhase==="settling"?"刷新完成":"下拉刷新"}</span></div>}
-      {page==="home"&&<AsyncBoundary status={loadStatus.home} label="首页内容" onRetry={()=>void loadHome()}><div className="page home-page"><section className="home-search" aria-label="多模态搜索入口"><div><Sparkles/><span><strong>搜索视频里的任何内容</strong><small>画面、文字、人物、声音与字幕</small></span></div><button onClick={()=>navigate("search")}><Search/>试试"海边日落"<kbd>⌘ K</kbd></button></section>{homeFeed?.video_count?homeBrowseKey&&homeBrowseSection?<section className="home-focused-browser"><header><button className="icon-button" aria-label="返回首页分区" onClick={()=>window.history.back()}><ArrowLeft/></button><div><h1>{homeBrowseSection.title}</h1><p>{homeBrowseSection.group_name?`${homeBrowseSection.group_name} · `:""}共 {homeBrowseSection.total} 部影片</p></div><div className="home-layout-toggle" role="group" aria-label="首页视频布局"><button aria-label="单列显示" aria-pressed={preferences.home_video_columns===1} className={preferences.home_video_columns===1?"active":""} onClick={()=>updatePreferences({home_video_columns:1}).catch(reason=>toast((reason as Error).message,"error"))}><List/></button><button aria-label="双列显示" aria-pressed={preferences.home_video_columns===2} className={preferences.home_video_columns===2?"active":""} onClick={()=>updatePreferences({home_video_columns:2}).catch(reason=>toast((reason as Error).message,"error"))}><Grid2X2/></button></div></header><div className={`video-grid home-video-grid columns-${preferences.home_video_columns}`}>{homeBrowseItems.map(video=><VideoCard key={video.id} video={video} onPlay={play} hidden={masked}/>)}</div>{!homeBrowseDone&&<button className="secondary home-browse-more" disabled={homeBrowseBusy} onClick={()=>void loadMoreHomeSection()}>{homeBrowseBusy?<RefreshCw className="spin"/>:<ArrowDown/>}{homeBrowseBusy?"正在加载":"加载更多"}</button>}</section>:<div className="home-feed"><HomeVideoRail section={homeFeed.recent} columns={preferences.home_video_columns} hidden={masked} onPlay={play} onViewAll={()=>openHomeSection(homeFeed.recent)} showLayout onColumns={value=>updatePreferences({home_video_columns:value}).catch(reason=>toast((reason as Error).message,"error"))}/>{!!homeFeed.collections.items.length&&<HomeCollectionRail collections={homeFeed.collections.items} total={homeFeed.collections.total} onOpen={id=>{setCollectionTarget(id);navigate("series")}} onViewAll={()=>{setCollectionTarget(undefined);navigate("series")}}/>}{homeFeed.categories.map(section=><HomeVideoRail key={section.id} section={section} columns={preferences.home_video_columns} hidden={masked} onPlay={play} onViewAll={()=>openHomeSection(section)}/>) }{!!homeFeed.people.length&&<section className="home-content-rail home-people-rail" aria-labelledby="home-section-people"><header><div><h2 id="home-section-people">演员与人物</h2><p>按人物快速找到相关影片</p></div><button className="text-button" onClick={()=>navigate("actors")}>查看全部 <ChevronRight/></button></header><div className="people-row">{homeFeed.people.map(actor=><button className="home-person-card" aria-label={`查看 ${actor.name} 的影片`} key={actor.id} onClick={()=>{setQuery(actor.name);search(actor.name)}}><span>{actor.thumbnail_url?<img src={appUrl(actor.thumbnail_url)} alt=""/>:<UserCircle2/>}</span><strong>{actor.name}</strong><small>{actor.video_count} 部影片</small></button>)}</div></section>}{homeFeed.unorganized&&<HomeVideoRail section={homeFeed.unorganized} columns={preferences.home_video_columns} hidden={masked} onPlay={play} onViewAll={()=>openHomeSection(homeFeed.unorganized!)}/>}</div>:<div className="empty home-empty"><Film/><h3>媒体库还是空的</h3><p>添加本地目录或网盘媒体库，然后上传或扫描视频。</p><button className="primary" onClick={()=>navigate("library")}><Plus/>添加资料库</button></div>}</div></AsyncBoundary>}
-      {page==="search"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.sources,loadStatus.groups,loadStatus.videos)} label="搜索筛选项" onRetry={()=>void Promise.all([loadSources(),loadGroups(),loadVideos()])}><div className="page search-page"><form className="mobile-search-header" aria-label="移动端搜索" onSubmit={event=>{event.preventDefault();search(query)}}><Search/><input aria-label="搜索内容" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索影片、人物、文字或音频"/><button type="button" aria-label="以图搜索" onClick={()=>imageInput.current?.click()}><ImageIcon/></button><button className="mobile-search-submit">搜索</button></form><header className="search-heading"><div><p className="eyebrow">AI 搜索</p><h1>{query?`“${query}”的搜索结果`:"搜索你的媒体库"}</h1><p>匹配画面语义、OCR、人物、视频语音、字幕和影片资料</p></div><span>已显示 {results.length}{searchTotal?` / ${searchTotal}`:""} 个相关片段</span></header>{searchNotice&&<div className="warning-callout search-notice" role="status"><AlertCircle/><span>{searchNotice}</span></div>}<div className="recognition-filter" role="group" aria-label="识别类型"><button aria-pressed={!searchFilters.recognition_types.length} className={!searchFilters.recognition_types.length?"active":""} onClick={()=>applySearchFilter({recognition_types:[]})}>全部</button>{recognitionOptions.map(([key,label])=><button key={key} aria-pressed={searchFilters.recognition_types.includes(key)} className={searchFilters.recognition_types.includes(key)?"active":""} onClick={()=>toggleRecognition(key)}>{label}</button>)}</div><div className="filter-row"><select value={searchFilters.sort} onChange={event=>applySearchFilter({sort:event.target.value as typeof searchFilters.sort})}><option value="relevance">相关度最高</option><option value="newest">最近更新</option><option value="duration">时长最长</option></select><select value={searchFilters.source_ids[0]||""} onChange={event=>applySearchFilter({source_ids:event.target.value?[event.target.value]:[]})}><option value="">全部来源</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</select><select value={searchFilters.tag_ids[0]||""} onChange={event=>applySearchFilter({tag_ids:event.target.value?[event.target.value]:[]})}><option value="">全部标签</option>{groups.map(group=><optgroup key={group.id} label={group.name}>{group.tags.map(tag=><option key={tag.id} value={tag.id}>{tag.name}</option>)}</optgroup>)}</select><button className={searchFilters.min_width?"active":""} onClick={()=>applySearchFilter({min_width:searchFilters.min_width?undefined:3800})}>4K</button><button className={searchFilters.has_people?"active":""} onClick={()=>applySearchFilter({has_people:searchFilters.has_people?undefined:true})}>有人物</button><button className={searchFilters.min_duration_ms?"active":""} onClick={()=>applySearchFilter({min_duration_ms:searchFilters.min_duration_ms?undefined:1800000})}>30 分钟以上</button></div>{error&&<div className="error banner"><AlertCircle/>{error}</div>}{searchBusy?<div className="loading"><RefreshCw className="spin"/><p>正在检索本地 AI 索引…</p></div>:<div className="result-list">{results.map(result=>{const video=videoById.get(result.video_id);const detail=result.match_details?.[0];const title=video?mediaTitle(video):cleanMediaTitle(result.display_name);const activate=()=>video&&play(video,result.segment_start_ms);return <article className="search-result" key={result.frame_id} role="button" tabIndex={0} aria-label={`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`} onClick={activate} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();activate()}}}><div className="result-thumb"><Thumb src={result.thumbnail_url} title={title}/><span className="duration">{formatTime(result.timestamp_ms)}</span><i><Play fill="currentColor"/></i></div><div><h2>{title}</h2><p>{result.catalog_code||result.source_name} · 命中时间 {formatTime(result.segment_start_ms)}–{formatTime(result.segment_end_ms)}</p><div className="match-card"><span><Sparkles/>AI 匹配</span><div>{result.match_sources.map(source=><b key={source}>{({semantic:"画面语义",image:"相似画面",ocr:"OCR 文字",audio:"音频识别",subtitle:"字幕",person:"人物识别",metadata:"影片资料",filename:"文件名",path:"路径"} as Record<string,string>)[source]||source}</b>)}</div><strong>{result.score.toFixed(3)}</strong></div>{detail?.text&&<blockquote className="match-excerpt">{detail.text}</blockquote>}</div></article>})}{searchCursor&&<button className="secondary search-load-more" disabled={searchMoreBusy} onClick={()=>void loadMoreSearch()}>{searchMoreBusy?<RefreshCw className="spin"/>:<ArrowDown/>}{searchMoreBusy?"正在加载":"加载更多"}</button>}{!results.length&&<div className="empty"><Search/><h3>输入关键词或上传截图</h3><p>可以搜索视频中说过的话、画面文字、人物、字幕或场景。</p></div>}</div>}</div></AsyncBoundary>}
-      {page==="library"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.sources,loadStatus.videos)} label="媒体资料库" onRetry={()=>void Promise.all([loadSources(),loadVideos()])}><LibraryPage sources={sources} videos={videos} uploads={uploads} uploadCounts={uploadPage} downloads={downloads} transfersLoading={transfersLoading} reload={reloadAll} onUpload={()=>setUploadOpen(true)} onUploadCenter={()=>navigate("uploads")}/></AsyncBoundary>}
+      {page==="home"&&<AsyncBoundary status={loadStatus.home} label="首页内容" onRetry={()=>void loadHome()}><div className="page home-page">{<PageHead title={PAGE_HEAD.home.title} subtitle={PAGE_HEAD.home.subtitle} actions={!isMobile?<span className="date-chip"><CalendarDays/>{todayChip()}</span>:undefined}/>}{homeFeed?.video_count?isMobile?<MobileHomePage section={homeFeed.recent} hidden={masked} onPlay={play}/>:homeBrowseKey&&homeBrowseSection?<section className="home-focused-browser"><header><button className="icon-button" aria-label="返回首页分区" onClick={()=>window.history.back()}><ArrowLeft/></button><div><h1>{homeBrowseSection.title}</h1><p>{homeBrowseSection.group_name?`${homeBrowseSection.group_name} · `:""}共 {homeBrowseSection.total} 部影片</p></div><div className="home-layout-toggle" role="group" aria-label="首页视频布局"><button aria-label="单列显示" aria-pressed={preferences.home_video_columns===1} className={preferences.home_video_columns===1?"active":""} onClick={()=>updatePreferences({home_video_columns:1}).catch(reason=>toast((reason as Error).message,"error"))}><List/></button><button aria-label="双列显示" aria-pressed={preferences.home_video_columns===2} className={preferences.home_video_columns===2?"active":""} onClick={()=>updatePreferences({home_video_columns:2}).catch(reason=>toast((reason as Error).message,"error"))}><Grid2X2/></button></div></header><div className={`video-grid home-video-grid columns-${preferences.home_video_columns}`}>{homeBrowseItems.map(video=><VideoCard key={video.id} video={video} onPlay={play} hidden={masked}/>)}</div>{!homeBrowseDone&&<button className="secondary home-browse-more" disabled={homeBrowseBusy} onClick={()=>void loadMoreHomeSection()}>{homeBrowseBusy?<RefreshCw className="spin"/>:<ArrowDown/>}{homeBrowseBusy?"正在加载":"加载更多"}</button>}</section>:<div className="home-feed"><DesktopContinue refreshKey={homeFeed.updated_at} hidden={masked} onPlay={play} onHistory={()=>{sessionStorage.setItem("imagefind:profile-tab","history");window.history.replaceState({...window.history.state,profileTab:"history"},"");navigate("profile")}}/><HomeVideoRail section={homeFeed.recent} columns={preferences.home_video_columns} hidden={masked} onPlay={play} onViewAll={()=>openHomeSection(homeFeed.recent)} showLayout onColumns={value=>updatePreferences({home_video_columns:value}).catch(reason=>toast((reason as Error).message,"error"))}/>{!!homeFeed.collections.items.length&&<HomeCollectionRail collections={homeFeed.collections.items} total={homeFeed.collections.total} onOpen={id=>{setCollectionTarget(id);navigate("series")}} onViewAll={()=>{setCollectionTarget(undefined);navigate("series")}}/>}{homeFeed.categories.map(section=><HomeVideoRail key={section.id} section={section} columns={preferences.home_video_columns} hidden={masked} onPlay={play} onViewAll={()=>openHomeSection(section)}/>) }{!!homeFeed.people.length&&<section className="home-content-rail home-people-rail" aria-labelledby="home-section-people"><header><div><h2 id="home-section-people">演员与人物</h2><p>按人物快速找到相关影片</p></div><button className="text-button" onClick={()=>navigate("actors")}>查看全部 <ChevronRight/></button></header><div className="people-row">{homeFeed.people.map(actor=><button className="home-person-card" aria-label={`查看 ${actor.name} 的影片`} key={actor.id} onClick={()=>{setQuery(actor.name);search(actor.name)}}><span>{actor.thumbnail_url?<img src={appUrl(actor.thumbnail_url)} alt=""/>:<UserCircle2/>}</span><strong>{actor.name}</strong><small>{actor.video_count} 部影片</small></button>)}</div></section>}{homeFeed.unorganized&&<HomeVideoRail section={homeFeed.unorganized} columns={preferences.home_video_columns} hidden={masked} onPlay={play} onViewAll={()=>openHomeSection(homeFeed.unorganized!)}/>}</div>:<div className="empty home-empty"><Film/><h3>{EMPTY.libraryEmpty.title}</h3><p>{EMPTY.libraryEmpty.desc}</p><button className="primary" onClick={()=>navigate("library")}><Plus/>{EMPTY.libraryEmpty.action}</button></div>}</div></AsyncBoundary>}
+      {page==="search"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.sources,loadStatus.groups,loadStatus.videos)} label="搜索筛选项" onRetry={()=>void Promise.all([loadSources(),loadGroups(),loadVideos()])}><div className="page search-page"><form className="mobile-search-header" aria-label="移动端搜索" onSubmit={event=>{event.preventDefault();search(query)}}><Search/><input aria-label="搜索内容" value={query} onChange={event=>setQuery(event.target.value)} placeholder={TOOLBAR.searchPlaceholder}/><button type="button" aria-label="以图搜索" onClick={()=>setImageSearchOpen(true)}><ImageIcon/></button><button className="mobile-search-submit">搜索</button></form><header className="search-heading"><div><h1>{query?`“${query}”的搜索结果`:PAGE_HEAD.search.title}</h1><p>{PAGE_HEAD.search.subtitle}</p></div>{isMobile&&<span>已显示 {results.length}{searchTotal?` / ${searchTotal}`:""} 个相关片段</span>}</header>
+        {/* 桌面搜索框：原型（app.js L106）在页头下方有一个大搜索框
+            （放大镜 + 输入 + 以图搜索图标按钮 + 蓝色「搜索」按钮）。
+            此前只有手机用的 .mobile-search-header，桌面被 CSS 隐藏，导致桌面没有搜索框。 */}
+        {!isMobile&&<form className="search-box" aria-label="站内搜索" onSubmit={event=>{event.preventDefault();search(query)}}><Search/><input aria-label={TOOLBAR.searchInputLabel} value={query} onChange={event=>setQuery(event.target.value)} placeholder={TOOLBAR.searchPlaceholder}/><button type="button" className="icon-btn" aria-label={TOOLBAR.imageSearchLabel} onClick={()=>setImageSearchOpen(true)}><ImageIcon/></button><button className="btn primary" type="submit" disabled={searchBusy||!query.trim()}>{TOOLBAR.searchSubmit}</button></form>}
+        {searchNotice&&<div className="search-scope-note" role="status"><span>短关键词仅匹配标题、人物与标签</span><details><summary>了解搜索范围</summary><p>{searchNotice}</p></details></div>}
+        {isMobile?<>
+          {/* 原型 mobile.js 的搜索页顺序：顶栏搜索框 → 识别类型分段 →「试着搜」→ 结果。
+              此前手机上把分段和「试着搜」都藏了，只剩一行「已显示 N 个片段 + 筛选」。 */}
+          <div className="search-toolbar">
+            <div className="recognition-filter" role="group" aria-label="识别类型">
+              <button aria-pressed={!searchFilters.recognition_types.length} className={!searchFilters.recognition_types.length?"active":""} onClick={()=>applySearchFilter({recognition_types:[]})}>{TOOLBAR.searchTypes[0]}</button>
+              {recognitionOptions.map(([key,label])=><button key={key} aria-pressed={searchFilters.recognition_types.includes(key)} className={searchFilters.recognition_types.includes(key)?"active":""} onClick={()=>toggleRecognition(key)}>{label}</button>)}
+            </div>
+            <button type="button" className="secondary search-filter-toggle" onClick={()=>setSearchPanel(true)}><SlidersHorizontal/>筛选</button>
+          </div>
+          
+          {!query&&!searchBusy&&<div className="search-hints"><span>{TOOLBAR.searchHintLabel}</span>{["山间风景","森林","日落","城市"].map(t=><button key={t} type="button" onClick={()=>{setQuery(t);search(t)}}>{t}</button>)}</div>}
+          <p className="mobile-search-total" role="status">{searchBusy?"搜索中…":`已显示 ${results.length}${searchTotal?` / ${searchTotal}`:""} 个片段`}</p>
+          {searchPanel&&<Sheet title="搜索筛选" onClose={()=>setSearchPanel(false)}><div className="search-panel-controls">{searchControls}<button className="primary" onClick={()=>setSearchPanel(false)}>查看结果</button></div></Sheet>}
+        </>:<>
+          {/* 顺序按原型（app.js L106）：搜索框 →「试着搜」→ 工具栏（一行分段 + 结果数）→ 结果。
+              先前把「试着搜」放在工具栏下方，与原型相反。 */}
+          {!query&&!searchBusy&&<div className="search-hints"><span>{TOOLBAR.searchHintLabel}</span>{["山间风景","森林","日落","城市"].map(t=><button key={t} type="button" onClick={()=>{setQuery(t);search(t)}}>{t}</button>)}</div>}
+          <div className="search-toolbar">
+            <div className="recognition-filter" role="group" aria-label="识别类型">
+              <button aria-pressed={!searchFilters.recognition_types.length} className={!searchFilters.recognition_types.length?"active":""} onClick={()=>applySearchFilter({recognition_types:[]})}>{TOOLBAR.searchTypes[0]}</button>
+              {recognitionOptions.map(([key,label])=><button key={key} aria-pressed={searchFilters.recognition_types.includes(key)} className={searchFilters.recognition_types.includes(key)?"active":""} onClick={()=>toggleRecognition(key)}>{label}</button>)}
+            </div>
+            <span className="search-count">{searchBusy?"搜索中…":`已显示 ${results.length}${searchTotal?` / ${searchTotal}`:""} 个相关片段`}</span>
+            <button type="button" className="secondary search-filter-toggle" aria-expanded={searchFiltersOpen} onClick={()=>setSearchFiltersOpen(value=>!value)}><SlidersHorizontal/>筛选</button>
+          </div>
+          {searchFiltersOpen&&<div className="search-filter-panel">{searchControls}</div>}
+        </>}{error&&<div className="error banner"><AlertCircle/>{error}</div>}{searchBusy?<div className="loading"><RefreshCw className="spin"/><p>正在检索本地 AI 索引…</p></div>:<div className={isMobile?"result-list":"result-list"}>
+                {/* 手机：每项先呈现主要命中，其余片段在 details 里展开。桌面行保持原样，
+                    两者共用同一份 results 与同一批跳转回调，因此行为完全一致。 */}
+                {isMobile&&results.map(result=>{const video=videoById.get(result.video_id);const title=video?mediaTitle(video):cleanMediaTitle(result.display_name);return <MobileResultRow key={`m-${result.frame_id}`} result={result} title={title} onPlay={()=>void playResult(result)}/>})}
+                {!isMobile&&results.map(result=>{const video=videoById.get(result.video_id);const detail=result.match_details?.[0];const title=video?mediaTitle(video):cleanMediaTitle(result.display_name);const activate=()=>void playResult(result);return <article className="search-result" key={result.frame_id} role="button" tabIndex={0} aria-label={`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`} onClick={activate} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();activate()}}}><div className="result-thumb"><Thumb src={result.thumbnail_url} title={title}/><span className="duration">{formatTime(result.timestamp_ms)}</span><i><Play fill="currentColor"/></i></div><div><h2>{title}</h2><p>{result.catalog_code||result.source_name} · 命中时间 {formatTime(result.segment_start_ms)}–{formatTime(result.segment_end_ms)}</p><div className="match-card"><span><Sparkles/>AI 匹配</span><div>{result.match_sources.map(source=><b key={source}>{({semantic:"画面语义",image:"相似画面",ocr:"OCR 文字",subtitle:"字幕",person:"人物识别",metadata:"影片资料",filename:"文件名",path:"路径"} as Record<string,string>)[source]||source}</b>)}</div><strong>{result.score.toFixed(3)}</strong></div>{detail?.text&&<blockquote className="match-excerpt">{detail.text}</blockquote>}</div><button className="icon-button search-save" aria-label={`${video?.favorited?"取消收藏":"收藏"} ${title}`} aria-pressed={Boolean(video?.favorited)} onClick={event=>{event.stopPropagation();void saveSearchResult(result)}} onKeyDown={event=>event.stopPropagation()}><Bookmark/></button></article>})}{searchCursor&&<button className="secondary search-load-more" disabled={searchMoreBusy} onClick={()=>void loadMoreSearch()}>{searchMoreBusy?<RefreshCw className="spin"/>:<ArrowDown/>}{searchMoreBusy?"正在加载":"加载更多"}</button>}{!results.length&&<div className="empty"><Search/><h3>{query?"没有找到相关片段":"输入关键词或上传截图"}</h3><p>{query?"试试更短的关键词，或调整筛选条件。":"可以搜索视频中说过的话、画面文字、人物、字幕或场景。"}</p></div>}</div>}</div></AsyncBoundary>}
+      {page==="library"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.sources,loadStatus.videos)} label="媒体资料库" onRetry={()=>void Promise.all([loadSources(),loadVideos()])}><LibraryPage sources={sources} videos={videos} uploads={uploads} uploadCounts={uploadPage} downloads={downloads} queue={queueEntries} transfersLoading={transfersLoading} reload={reloadAll} onUpload={()=>setUploadOpen(true)} onUploadCenter={()=>navigate("uploads")} groups={groups} tagId={searchFilters.tag_ids[0]||""} onTag={id=>setSearchFilters(current=>({...current,tag_ids:id?[id]:[]}))} onPlay={play} masked={masked} onChanged={()=>void Promise.all([loadHome(true),loadVideos(true),loadProfile(true)])}/></AsyncBoundary>}
       {page==="series"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.collections,loadStatus.videos,loadStatus.groups)} label="合集" onRetry={()=>void Promise.all([loadCollections(),loadVideos(),loadGroups()])}><CollectionsPage collections={collections} allVideos={videos} groups={groups} route={collectionRoute} onRoute={openCollectionRoute} reload={async()=>{await Promise.all([loadHome(true),loadCollections(),loadVideos()])}} onPlay={play}/></AsyncBoundary>}
-      {page==="tags"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.groups,loadStatus.videos)} label="分类与标签" onRetry={()=>void Promise.all([loadGroups(),loadVideos()])}><TagsPage groups={groups} videos={videos} reload={loadSecondary} onVideosChanged={()=>void Promise.all([loadHome(true),loadVideos()])}/></AsyncBoundary>}
-      {page==="actors"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.actors,loadStatus.people)} label="演员与人物" onRetry={()=>void Promise.all([loadActors(),loadPeople()])}><ActorsPage actors={actors} people={people} reload={loadSecondary} onSearch={name=>{setQuery(name);search(name)}}/></AsyncBoundary>}
-      {page==="uploads"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.uploads,loadStatus.downloads,loadStatus.sources)} label="传输任务" onRetry={()=>void Promise.all([loadUploads(),loadDownloads(),loadSources()])}><UploadsPage uploads={uploadPage.items} uploadPage={uploadPage} downloads={downloads} onDownloads={setDownloads} sources={sources} reload={()=>void loadUploads()} onPage={next=>loadUploads(false,next)} onUpload={()=>setUploadOpen(true)}/></AsyncBoundary>} {page==="profile"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.profile,loadStatus.preferences)} label="个人中心" onRetry={()=>void Promise.all([loadProfile(),loadPreferences()])}><ProfilePage profile={profile} preferences={preferences} onPreferences={updatePreferences} onProfile={setProfile} onLogout={()=>{setAuthenticated(false);void check()}} onPlay={play} masked={masked} accessMode={accessMode}/></AsyncBoundary>} {page==="settings"&&<SettingsPage preferences={preferences} sources={sources} onPreferences={updatePreferences}/>}
+      {page==="tags"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.groups,loadStatus.videos)} label="分类与标签" onRetry={()=>void Promise.all([loadGroups(),loadVideos()])}><TagsPage groups={groups} videos={videos} reload={loadSecondary} onVideosChanged={()=>void Promise.all([loadHome(true),loadVideos()])} onBrowse={tagId=>{setSearchFilters(current=>({...current,tag_ids:tagId?[tagId]:[]}));navigate("library")}}/></AsyncBoundary>}
+      {page==="actors"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.actors,loadStatus.people)} label="演员与人物" onRetry={()=>void Promise.all([loadActors(),loadPeople()])}><ActorsPage actors={actors} people={people} reload={loadSecondary} onTasks={()=>navigate("tasks")} onPlay={play}/></AsyncBoundary>}
+      {page==="uploads"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.uploads,loadStatus.downloads,loadStatus.sources)} label="传输任务" onRetry={()=>void Promise.all([loadUploads(),loadDownloads(),loadSources()])}><UploadsPage uploads={uploadPage.items} uploadPage={uploadPage} downloads={downloads} onDownloads={setDownloads} sources={sources} filters={uploadFilters} reload={()=>loadUploads()} onPage={(next,filters)=>loadUploads(false,next,filters)} onUpdate={updateUploadTasks} onUpload={()=>setUploadOpen(true)} onTasks={()=>navigate("tasks")} queue={queueEntries} onQueuePause={id=>void uploadQueue.pause(id)} onQueueResume={id=>void uploadQueue.resume(id)} onQueueRetry={id=>void uploadQueue.retry(id)} onQueueCancel={id=>void uploadQueue.cancel(id)} onQueueAttach={(id,file)=>uploadQueue.attachFile(id,file)}/></AsyncBoundary>} {page==="profile"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.profile,loadStatus.preferences)} label="个人中心" onRetry={()=>void Promise.all([loadProfile(),loadPreferences()])}><ProfilePage profile={profile} preferences={preferences} onPreferences={updatePreferences} onProfile={setProfile} onLogout={()=>{uploadQueue.stop();setAuthenticated(false);void check()}} onPlay={play} onBrowse={()=>navigate("library")} masked={masked} accessMode={accessMode}/></AsyncBoundary>} {page==="tasks"&&<TaskCentrePage onUploads={()=>navigate("uploads")}/>} {page==="settings"&&<SettingsPage preferences={preferences} sources={sources} onPreferences={updatePreferences} reduceMotion={reduceMotion} onReduceMotion={setReduceMotion} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}} onTasks={()=>navigate("tasks")} onAccount={()=>{sessionStorage.setItem("imagefind:profile-tab","account");window.history.replaceState({...window.history.state,profileTab:"account"},"");navigate("profile")}}/>}
+      {page==="player"&&!activeVideo&&<div className="page"><div className={error?"empty async-error":"loading"} role="status">{error?<><AlertCircle/><h3>无法读取视频</h3><p>{error}</p><button className="secondary" onClick={()=>window.history.back()}>返回</button></>:<><RefreshCw className="spin"/><p>正在读取视频…</p></>}</div></div>}
       {page==="player"&&activeVideo&&<PlayerPage key={activeVideo.id} video={activeVideo} startMs={startMs} videos={videos} collections={collections} onBack={()=>window.history.back()} onPlay={play} onEdit={()=>setEditVideo(activeVideo)} onDeleted={async()=>{setActiveVideo(null);navigate(previousPage==="player"?"home":previousPage);await Promise.all([loadHome(true),loadCollections(),loadVideos(),api<Profile>("/profile").then(setProfile)])}} preferences={preferences} onPreferences={updatePreferences} onState={updateVideoState} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(),loadVideos()])}}/>}
-    </main>
-    <UploadDialog open={uploadOpen} sources={sources} uploads={uploads} groups={groups} collections={collections} preferences={preferences} onPreferences={updatePreferences} onClose={()=>setUploadOpen(false)} onChanged={()=>Promise.all([loadHome(true),loadUploads(true,1),loadVideos(true)])} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(true)])}}/>
+    {!isMobile&&page!=="player"&&<footer className="page-foot"><span><ShieldCheck/>{FOOTER.brand}</span></footer>}</main>
+    <UploadDialog open={uploadOpen} sources={sources} groups={groups} collections={collections} preferences={preferences} onPreferences={updatePreferences} onClose={()=>setUploadOpen(false)} onEnqueue={async(files,options)=>{const added=await uploadQueue.enqueue(files,options);void Promise.all([loadUploads(true,1),loadVideos(true)]);return added}} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(true)])}}/>
     {editVideo&&<MetadataDialog video={editVideo} groups={groups} seriesOptions={collections.map(item=>item.name)} onClose={()=>setEditVideo(null)} onSaved={async()=>{await Promise.all([loadHome(true),loadVideos(),loadCollections()]);const updated=(await api<Video[]>("/videos?limit=200")).find(item=>item.id===editVideo.id);if(updated)setActiveVideo(updated)}}/>}
     <AppDialogHost/>
-    <ToastHost/>
+    <DialogAccessibility/><ToastHost/>
   </div>;
 }
+

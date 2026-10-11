@@ -3,11 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 from imagefind.config import Settings
 from imagefind.resources import ResourceGovernor
 from imagefind.scanner import Scanner
-from imagefind.speech_quality import transcript_quality_state
 from imagefind.uploads import UploadService
 from imagefind.usage import StorageUsageService
 
@@ -67,20 +65,6 @@ def test_native_restore_refresh_preserves_the_physical_object_mapping():
         "content_sha256": "",
     }
     assert Scanner._native_refresh_record(None, {"physical_path": "", "physical_size_bytes": 1}) is None
-
-
-@pytest.mark.parametrize(
-    ("score", "accepted", "rejected", "flags", "expected"),
-    [
-        (None, 0, 0, [], "empty"),
-        (0.82, 8, 2, [], "ready"),
-        (0.60, 5, 3, [], "filtered"),
-        (0.90, 8, 0, ["language_script_conflict"], "low_quality"),
-        (0.40, 2, 8, [], "low_quality"),
-    ],
-)
-def test_transcript_quality_state_contract(score, accepted, rejected, flags, expected):
-    assert transcript_quality_state(score, accepted, rejected, flags) == expected
 
 
 def test_running_lane_clears_stale_io_pressure_reason(monkeypatch, tmp_path: Path):

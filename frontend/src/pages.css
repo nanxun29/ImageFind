@@ -1,0 +1,1149 @@
+/* Approved prototype presentation. Business-specific forms keep their existing layout. */
+[hidden]{display:none!important}
+.app-shell .page-heading h1,.browser-heading h1{font-size:28px;line-height:1.3;letter-spacing:-.5px;margin:0}
+.app-shell .page-heading p:not(.eyebrow),.browser-heading p{font-size:14px;line-height:1.6;color:var(--muted);margin-top:8px}
+.app-shell .page-heading{margin-bottom:28px}
+.app-shell .home-search{display:none}
+.app-shell .home-content-rail>header h2,.app-shell .section>header h2{font-size:19px}
+.app-shell .home-content-rail>header p{font-size:13px}
+.app-shell .video-info h3{font-size:14px;line-height:1.5;white-space:normal}
+.app-shell .video-info p{font-size:12px}
+.app-shell .video-thumb{border-radius:10px;aspect-ratio:16/10}.app-shell .home-collection-card>span{border-radius:12px;aspect-ratio:2.05}
+.app-shell .home-rail-track.columns-2{grid-auto-columns:calc((100% - 54px)/4);gap:18px}
+.app-shell .home-collection-track{grid-auto-columns:calc((100% - 36px)/3);gap:18px}
+.app-shell .home-collection-card>strong{font-size:17px}.app-shell .home-collection-card>small{font-size:13px}
+.desktop-continue{margin-bottom:32px}.desktop-continue>header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px}.desktop-continue h2{font-size:21px;margin:0}.desktop-continue-grid{display:grid;grid-template-columns:1.7fr 1fr;gap:18px}.desktop-continue-grid>.continue-card:first-child{grid-row:span 2;position:relative;background:var(--surface);border-radius:12px;overflow:hidden}.desktop-continue-grid>.continue-card:first-child .continue-card-thumb{height:100%;min-height:360px}.desktop-continue-grid>.continue-card:first-child h3{position:absolute;bottom:54px;left:28px;color:#fff;font-size:28px;z-index:2;text-shadow:0 1px 4px #0008}.desktop-continue-grid>.continue-card:first-child p{position:absolute;bottom:24px;left:28px;color:#fff;z-index:2;font-size:14px;text-shadow:0 1px 4px #0008}.desktop-continue-grid>.continue-card:first-child .continue-card-thumb:after{content:'';position:absolute;inset:40% 0 0;background:linear-gradient(transparent,#0009)}.desktop-continue-grid>.continue-card:not(:first-child){display:grid;grid-template-columns:44% 1fr;column-gap:14px;align-content:center}.desktop-continue-grid>.continue-card:not(:first-child) .continue-card-thumb{grid-row:span 2;aspect-ratio:16/9}.desktop-continue-grid>.continue-card:not(:first-child) h3{font-size:16px;align-self:end;margin:0}.desktop-continue-grid>.continue-card:not(:first-child) p{font-size:12px;margin:8px 0;align-self:start}
+.ui-select{display:inline-flex;min-width:140px;max-width:100%;position:relative;vertical-align:middle}.ui-select-native{position:absolute!important;width:1px!important;height:1px!important;clip-path:inset(50%);overflow:hidden;pointer-events:none;opacity:0}.ui-select-trigger{width:100%;min-height:44px;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 13px;background:var(--surface);color:var(--text);border:1px solid var(--line-strong);border-radius:9px;font-size:14px;font-weight:400;overflow:hidden;text-align:left}.ui-select-trigger>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ui-select-trigger>svg{width:16px;height:16px;color:var(--muted)}.ui-select-trigger:hover{border-color:var(--muted)}.ui-select-trigger.pointer-focus{outline:none}.ui-select-trigger:focus-visible{outline:2px solid var(--brand);outline-offset:3px}.ui-select-trigger:disabled{opacity:.45;cursor:not-allowed}.ui-select-menu{z-index:300;overflow-y:auto;overscroll-behavior:contain;padding:5px;background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 36px #07132424}.ui-select-menu [role=option]{position:relative;min-height:44px;display:flex;align-items:center;gap:10px;padding:10px 12px;font-size:14px;border-radius:6px;cursor:pointer;flex-wrap:wrap}.ui-select-menu [role=option]>span{flex:1}.ui-select-menu [role=option]>small{flex-basis:100%;font-size:11px;color:var(--muted);margin-top:2px}.ui-select-menu svg{width:16px;height:16px;color:var(--brand)}.ui-select-menu .highlighted,.ui-select-menu [aria-selected=true]{background:var(--brand-soft);color:var(--brand)}.ui-select-menu .disabled{opacity:.4;cursor:not-allowed}
+.ui-sheet{width:min(520px,calc(100% - 32px));max-height:85dvh;padding:28px;border:0;border-radius:16px;background:var(--surface);color:var(--text);overflow:auto;box-shadow:0 20px 70px #09132533}.ui-sheet::backdrop{background:#101b3077}.ui-sheet>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}.ui-sheet h2{font-size:20px;margin:0}.ui-sheet .icon-button{min-width:44px;min-height:44px}.ui-sheet .secondary,.ui-sheet .primary{min-height:44px;font-size:14px}.ui-sheet .panel-controls{display:grid;gap:16px}.ui-sheet .upload-task-filters,.ui-sheet .task-search-bar{display:flex;flex-direction:column;align-items:stretch;gap:14px}.ui-sheet label{display:grid;gap:8px;font-size:14px}.ui-sheet label>input{min-height:44px}.ui-sheet .ui-select{width:100%}.ui-sheet .task-sort{display:grid}.ui-sheet .job-status-filters{display:flex;flex-wrap:wrap;gap:6px}.ui-sheet .job-status-filters button{min-height:44px}.ui-sheet .task-search{display:flex}
+.browser-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}.browser-toolbar{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:28px}.browser-toolbar label{display:grid;gap:7px;font-size:12px;color:var(--muted)}.browser-toolbar button{min-height:44px}.browser-view{display:flex;background:var(--soft);border-radius:9px;padding:3px;gap:3px}.browser-view button{display:flex;align-items:center;gap:6px;background:transparent;border:0;border-radius:7px;font-size:14px;min-height:44px;padding:0 12px}.browser-view [aria-pressed=true]{background:var(--surface);color:var(--brand)}.browser-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:23px 18px}.browser-card{position:relative;min-width:0}.browser-cover{display:block;padding:0;width:100%;aspect-ratio:16/10;position:relative;overflow:hidden;border:0;border-radius:10px;background:var(--soft);color:var(--muted)}.browser-cover img{width:100%;height:100%;object-fit:cover;display:block}.browser-no-cover{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:9px;height:100%}.browser-no-cover svg{width:32px;height:32px}.browser-cover .duration{font-size:11px;padding:2px 5px;background:#0009;color:#fff}.browser-title{display:block;width:100%;padding:0;background:transparent;border:0;text-align:left;min-height:44px;color:var(--text)}.browser-title h3{font-size:14px;line-height:1.5;margin:10px 0 6px;overflow-wrap:anywhere}.browser-info{position:relative}.browser-info>p{font-size:12px;color:var(--muted);margin:0;padding-right:75px;line-height:1.6}.browser-actions{display:flex;align-items:center;gap:10px}.browser-grid:not(.browser-single) .browser-actions{position:absolute;right:0;bottom:0;gap:3px}.browser-grid:not(.browser-single) .browser-actions button{width:36px;min-height:44px;padding:0;justify-content:center;background:none}.browser-grid:not(.browser-single) .browser-actions svg{width:17px;height:17px}.browser-grid.browser-single{grid-template-columns:1fr;max-width:960px;margin:0 auto;gap:36px}.browser-single .browser-card{background:var(--surface);border-radius:14px;overflow:hidden}.browser-single .browser-info{padding:20px 26px 24px}.browser-single .browser-title h3{font-size:22px;margin:0 0 8px}.browser-single .browser-info>p{padding:0}.browser-single .browser-description{margin:12px 0 18px;font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.browser-single .browser-cover{border-radius:0}.browser-actions .primary,.browser-actions .secondary{min-height:44px;font-size:14px}.browser-select{position:absolute;top:8px;left:8px;z-index:2;display:grid;place-items:center;width:44px;height:44px;background:#fff9;border-radius:8px}.browser-select input{width:22px!important;height:22px!important}.browser-batch{display:flex;gap:12px;align-items:center;margin-bottom:20px;flex-wrap:wrap;font-size:14px}.browser-filters{display:grid;gap:16px}.browser-filters label{display:grid;gap:8px;font-size:14px}.browser-filters .ui-select{width:100%}.browser-more{display:flex;margin:28px auto;min-height:44px}.browser-loading{display:flex;align-items:center;justify-content:center;gap:9px;font-size:14px;padding:20px}.browser-grid.masked .browser-cover img{visibility:hidden}.browser-grid.masked .browser-cover:after{content:'封面已遮罩';position:absolute;inset:0;display:grid;place-items:center;background:var(--soft);font-size:13px}.source-management{margin-top:26px}.source-management>.secondary{margin-bottom:20px}
+.app-shell input[type=checkbox]{appearance:none;border:1.5px solid var(--line-strong);border-radius:5px;background:var(--surface);width:18px;height:18px;min-width:18px;position:relative;vertical-align:middle;cursor:pointer}.app-shell input[type=checkbox]:checked{background:var(--primary-bg);border-color:var(--primary-bg)}.app-shell input[type=checkbox]:checked:after{content:'';position:absolute;width:5px;height:9px;border:solid white;border-width:0 2px 2px 0;top:1px;left:5px;transform:rotate(45deg)}
+@media(min-width:721px) and (max-width:1000px){.browser-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.app-shell .home-rail-track.columns-2{grid-auto-columns:calc((100% - 18px)/2)}.desktop-continue-grid{grid-template-columns:1fr}.desktop-continue-grid>.continue-card:first-child{grid-row:auto}.desktop-continue-grid>.continue-card:not(:first-child){display:none}}
+@media(max-width:720px){
+ .app-shell .content{padding-bottom:0}.app-shell .content>.page{padding:12px}.app-shell.mobile-page-home .home-page{padding:12px}.mobile-home-grid{gap:52px 10px!important}.mobile-home-grid .video-cover-tags,.mobile-home-grid .video-info p{display:none!important}.mobile-home-grid .video-info h3{font-size:14px!important;font-weight:400;line-height:1.5!important;min-height:42px;margin:7px 0 0}.mobile-home-grid .video-thumb{border-radius:5px!important;aspect-ratio:16/9!important}.mobile-home-grid .video-thumb .duration{font-size:10px!important}.mobile-top .mobile-upload-status{display:none}.mobile-top:has(.mobile-upload-status) .mobile-upload-status{display:flex}.mobile-top:has(.mobile-upload-action) .mobile-upload-status{display:flex}.mobile-top-search{min-width:0;flex:1}.mobile-top-search input{min-width:0}.mobile-top:has(.mobile-top-search) .mobile-top-icon,.mobile-top:has(.mobile-top-search) .mobile-top-spacer{display:none}.mobile-top:has(.mobile-top-search){gap:4px;padding-inline:8px}
+ .browser-heading{display:none}.browser-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 10px}.browser-cover{border-radius:5px}.browser-title h3{font-size:14px;font-weight:400;line-height:1.5;min-height:42px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:7px 0 0}.browser-grid.browser-single{gap:24px}.browser-single .browser-info{padding:14px 0;background:var(--bg)}.browser-single .browser-title h3{font-size:18px;min-height:0;display:block;margin:0}.browser-single .browser-description,.browser-single .browser-info>p,.browser-single .browser-actions{display:none}.browser-single .browser-card{border-radius:5px}.app-shell .browser-batch .primary,.app-shell .browser-batch .secondary{min-height:44px;font-size:13px}
+ .ui-sheet{margin:auto 0 0;width:100%;max-width:none;max-height:85dvh;border-radius:20px 20px 0 0;padding:22px 18px calc(22px + env(safe-area-inset-bottom));border:0}.ui-sheet.mobile-account-sheet{display:block}.ui-sheet .mobile-account-identity{margin-bottom:18px}.ui-sheet .mobile-account-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}.ui-sheet .mobile-account-list button{display:flex;align-items:center;gap:8px;min-height:52px;background:none;border:0;color:var(--text);padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}.ui-sheet .mobile-account-list svg{width:18px;height:18px;color:var(--muted)}.ui-sheet .mobile-account-list svg:last-child{margin-left:auto;width:14px}.ui-sheet .mobile-account-extra{display:flex;gap:12px;margin-top:18px}.ui-sheet .mobile-account-extra button{min-height:44px;display:flex;align-items:center;gap:8px;border:0;background:none;color:var(--muted);font-size:13px}
+ .app-shell.mobile-page-uploads .transfer-summary,.app-shell.mobile-page-uploads .transfer-center>.page-heading,.app-shell.mobile-page-tasks .lane-strip,.app-shell.mobile-page-tasks .task-identity-note,.app-shell.mobile-page-tasks .task-center>.page-heading{display:none!important}.app-shell .transfer-tabs{margin-top:0;margin-bottom:14px}.app-shell .transfer-row,.app-shell .job-row{font-size:14px}.app-shell .transfer-row .cell-name>strong,.app-shell .job-row .cell-name>strong{font-size:14px;line-height:1.5}.app-shell .transfer-row .cell-name>small{display:none}.app-shell .job-row .cell-name>small{font-size:12px}.app-shell .profile-hero,.app-shell.mobile-page-profile .profile-page-heading{display:none!important}.app-shell .profile-page>.segment-nav{margin-top:0}.app-shell .profile-page .video-info p,.app-shell .profile-page .video-cover-tags{display:none}.app-shell .profile-page .video-info h3{font-size:14px!important;line-height:1.5;font-weight:400}.app-shell .profile-page .video-thumb{border-radius:5px;aspect-ratio:16/9}.app-shell .profile-videos>header h2,.app-shell .profile-videos>header p{display:none}.app-shell .profile-videos>header{justify-content:flex-end;min-height:44px;margin-bottom:12px}.app-shell .profile-videos .video-grid{gap:20px 10px}.app-shell .page-heading h1{font-size:18px}.app-shell .mobile-result-body>strong{font-size:15px}.app-shell .mobile-result-body>small{display:none}.app-shell .player-title h1{font-size:20px;line-height:1.4}.app-shell .player-intro-fold summary{min-height:44px;font-size:14px}.app-shell .settings-page .panel h2{font-size:18px}.app-shell .settings-page .panel p,.app-shell .settings-page .panel label{font-size:14px;line-height:1.6}.source-management .source-grid{display:grid!important}.source-management .page-heading-actions{display:flex!important;flex-wrap:wrap}.source-management .page-heading{display:flex!important}.source-management .page-heading p{display:none}.source-management .file-panel{overflow-x:auto}
+}
+
+@media(max-width:720px){.mobile-top-title-text{margin:0}.app-shell.mobile-page-profile .segment-nav button{min-height:44px}.ui-sheet.mobile-account-sheet{animation:imagefind-sheet-in .2s ease-out}.ui-sheet .mobile-account-list button span{flex:1}}
+
+.desktop-continue .text-button{display:flex;align-items:center;gap:6px;min-height:44px;border:0;background:none;color:var(--brand);font-size:14px}.desktop-continue .text-button svg{width:16px;height:16px}.desktop-continue-grid>.continue-card:first-child:has(.thumb-placeholder) h3,.desktop-continue-grid>.continue-card:first-child:has(.thumb-placeholder) p{color:var(--text);text-shadow:none}.desktop-continue-grid>.continue-card:first-child:has(.thumb-placeholder) .continue-card-thumb:after{background:none}
+
+.mobile-search-tools{display:none}
+.search-panel-controls{display:grid;gap:20px}.search-panel-controls .recognition-filter{display:flex;flex-wrap:wrap;gap:8px}.search-panel-controls .filter-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.search-panel-controls .filter-row>*{min-width:0;min-height:44px}.search-panel-controls .filter-row>button,.search-panel-controls .recognition-filter>button{min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;color:var(--text);background:var(--soft)}.search-panel-controls button.active{background:var(--brand-soft);color:var(--brand)}
+@media(max-width:720px){
+ .app-shell.mobile-page-search .search-heading,.app-shell.mobile-page-settings .settings-page>.page-heading{display:none!important}
+ .mobile-search-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}.mobile-search-tools>span{font-size:13px;color:var(--muted)}.mobile-search-tools>button{min-height:44px;font-size:14px}
+ .app-shell.mobile-page-player .player-actions{gap:8px;padding:0 0 8px}.app-shell.mobile-page-player .player-actions .owner{display:none}.app-shell.mobile-page-player .player-actions .action{display:flex;align-items:center;justify-content:center;gap:6px;min-width:72px;width:auto;height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px}.app-shell.mobile-page-player .player-actions .action svg{width:18px;height:18px}.app-shell.mobile-page-player .player-actions:after{display:none}
+ .app-shell.mobile-page-tasks .task-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:14px 12px}.app-shell.mobile-page-tasks .task-row>.cell-thumb,.app-shell.mobile-page-tasks .task-row>.cell-time{display:none!important}.app-shell.mobile-page-tasks .task-row>.cell-name{grid-column:1;grid-row:1;min-width:0}.app-shell.mobile-page-tasks .task-row>.cell-status{grid-column:1;grid-row:2}.app-shell.mobile-page-tasks .task-row>.cell-actions{grid-column:2;grid-row:1 / span 2;display:flex;align-self:center;flex-direction:column}.app-shell.mobile-page-tasks .task-row>.cell-name span{font-size:12px;line-height:1.5;overflow-wrap:anywhere}.app-shell.mobile-page-tasks .task-row .job-meta{display:none}
+ .ui-sheet .mobile-account-list svg:last-child{flex:none;margin-left:0}.ui-sheet .mobile-account-list svg:first-child{flex:none}
+}
+
+@media(max-width:720px){.ui-sheet .mobile-account-list button svg:last-child{position:static;right:auto}.ui-sheet .mobile-account-list button{padding-right:0}}
+
+@media(max-width:720px){.app-shell.mobile-page-tasks .task-row:has(.row-select){grid-template-columns:44px minmax(0,1fr) auto}.app-shell.mobile-page-tasks .task-row:has(.row-select)>.cell-thumb{display:flex!important;grid-column:1;grid-row:1 / span 2;width:44px;height:44px;background:none}.app-shell.mobile-page-tasks .task-row:has(.row-select)>.cell-thumb>svg{display:none}.app-shell.mobile-page-tasks .task-row:has(.row-select)>.cell-name,.app-shell.mobile-page-tasks .task-row:has(.row-select)>.cell-status{grid-column:2}.app-shell.mobile-page-tasks .task-row:has(.row-select)>.cell-actions{grid-column:3}.app-shell.mobile-page-tasks .row-select{position:static;display:grid;place-items:center;width:44px;height:44px}.app-shell.mobile-page-tasks .row-select input{width:18px;height:18px}}
+
+@media(prefers-reduced-motion:reduce){.ui-sheet.mobile-account-sheet{animation:none!important}.ui-sheet{scroll-behavior:auto}}
+
+@media(max-width:720px){.app-shell.mobile-page-player .player-actions .action>span{display:inline}}
+
+/* Grid titles own a full row; metadata and actions never share its paint area. */
+@media(min-width:721px){
+ .browser-grid:not(.browser-single) .browser-info{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px}
+ .browser-grid:not(.browser-single) .browser-title{grid-column:1 / -1}
+ .browser-grid:not(.browser-single) .browser-info>p{grid-column:1;padding-right:0;min-width:0;overflow-wrap:anywhere}
+ .browser-grid:not(.browser-single) .browser-actions{grid-column:2;position:static;align-self:start}
+}
+
+/* ---- 页头（原型 .page-head，app.js L84 / styles.css）----
+   原型：display:flex; justify-content:space-between; gap:20px; margin-bottom:25px；
+   副标题 13px 且与标题间距 7px；日期胶囊 12px 且与图标间距 7px。 */
+.app-shell .page-head {
+  margin-top:0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 25px;
+}
+
+.app-shell .page-head > div:first-of-type { min-width: 0 }
+.app-shell .page-head h1 { margin: 0 }
+.app-shell .page-head p { margin-top: 7px; font-size: 13px; color: var(--muted) }
+
+.app-shell .date-chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.app-shell .date-chip svg { width: 16px; height: 16px }
+
+/* 区块标题的副标题（原型 .section-head .sub）：跟在标题后、次级颜色、常规字重。
+   实现上放在与标题同级的 <p> 内，而不是塞进 <h2> ——
+   塞进标题会改变可访问名，让「继续观看」这类精确匹配失效。 */
+.app-shell :is(.home-content-rail, .desktop-continue, .section) .sub,
+.app-shell :is(.home-content-rail, .desktop-continue) p.sub {
+  margin-left: 0;
+  margin-right: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ---- 搜索页的站内搜索框（原型 .search-box，app.js L106 / styles.css）----
+   原型：flex、gap 12px、padding 9px 12px 9px 18px、圆角 12px、下边距 18px；
+   输入 16px 高 40px；蓝色「搜索」按钮。手机端用顶栏搜索，因此本块只在 >720px 渲染。 */
+.app-shell .search-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px 9px 18px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.app-shell .search-box > svg:first-child { color: var(--brand); flex: none }
+
+.app-shell .search-box input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  background: transparent;
+  font-size: 16px;
+}
+
+.app-shell .search-box > .icon-btn {
+  width: var(--tap-min);
+  min-height: var(--tap-min);
+  flex: none;
+}
+
+.app-shell .search-box > .btn { flex: none; padding: 9px 12px; font-size: 12px }
+
+.app-shell .search-box:focus-within { outline: 2px solid var(--brand); outline-offset: 3px }
+
+/* ---- 个人中心（原型 app.js L114 profilePage + styles.css `.profile-head`）----
+   原型：头像 + 昵称 + 副标题一行（flex、gap 22、padding 12/0/30），
+   右侧是「编辑资料」；下面一条 `.toolbar`：三个分段 + 右侧 muted 的「N 部视频」；
+   再下面是同一个媒体网格。实现此前把页头竖排、并塞进统计条与「继续观看」分区。 */
+.app-shell .profile-head {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 12px 0 30px;
+}
+
+.app-shell .profile-head .grow { flex: 1; min-width: 0 }
+.app-shell .profile-head h1 { font-size: 32px }
+.app-shell .profile-head p { margin-top: 5px; color: var(--muted); font-size: 13px }
+.app-shell .profile-head > .secondary { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 42px }
+
+.app-shell .profile-page .profile-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.app-shell .profile-page .profile-toolbar .tabs { display: flex; gap: 5px }
+.app-shell .profile-page .profile-toolbar .tab {
+  min-height: 40px;
+  padding: 8px 14px;
+  color: var(--muted);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+}
+.app-shell .profile-page .profile-toolbar .tab:hover { background: var(--soft) }
+.app-shell .profile-page .profile-toolbar .tab.active { color: var(--brand); background: var(--brand-soft); font-weight: 600 }
+.app-shell .profile-page .profile-toolbar .push { margin-left: auto }
+.app-shell .profile-page .profile-toolbar-count { color: var(--muted); font-size: 12px }
+
+.app-shell .profile-page .profile-manage-toolbar { justify-content: flex-end; margin: 0 0 14px }
+.app-shell .profile-page .profile-videos > .empty { min-height: 320px }
+.app-shell .profile-videos .video-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:23px 18px; }
+.app-shell .profile-videos .video-thumb { aspect-ratio:16/10; }
+
+/* ---- 资料库页（原型 app.js L105 + styles.css `.source-strip` / `.toolbar`）----
+   原型页头动作是「媒体来源」+「+ 添加视频」；页头下方有一条 `.source-strip` 说明条；
+   工具栏只有一行：分类分段 + 排序 + 视图切换 + 批量选择。 */
+.app-shell .source-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.app-shell .source-strip > svg { width: 20px; height: 20px; color: var(--brand) }
+.app-shell .source-strip .grow { min-width: 0; flex: 1 }
+.app-shell .source-strip h3 { font-size: 15px; font-weight: 600 }
+.app-shell .source-strip p { margin-top: 4px; color: var(--muted); font-size: 12px }
+.app-shell .source-strip > .secondary { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; flex: none }
+
+.app-shell .media-browser .browser-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+
+.app-shell .media-browser .browser-toolbar .filter-tabs { gap: 5px }
+.app-shell .media-browser .browser-toolbar .filter-tabs button {
+  min-height: 40px;
+  padding: 8px 14px;
+  color: var(--muted);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+}
+.app-shell .media-browser .browser-toolbar .filter-tabs button:hover { background: var(--soft) }
+.app-shell .media-browser .browser-toolbar .filter-tabs button.active { color: var(--brand); background: var(--brand-soft); font-weight: 600 }
+
+/* 右侧一组控件统一靠右：原型用 `.push` 把排序/视图/批量推到行尾。
+   只有这一组的**第一个**元素吃 auto margin，否则空白会被分摊到中间。 */
+.app-shell .media-browser .browser-toolbar .browser-filter-toggle { margin-left: auto; flex: none }
+.app-shell .media-browser .browser-toolbar .browser-sort { flex: none }
+.app-shell .media-browser .browser-toolbar .browser-filter-toggle { width: 40px; height: 40px }
+.app-shell .media-browser .browser-toolbar .browser-filter-toggle.active { color: var(--brand); background: var(--brand-soft) }
+.app-shell .media-browser .browser-toolbar .browser-source { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--muted); font-size: 12px }
+.app-shell .media-browser .browser-toolbar .browser-view,
+.app-shell .media-browser .browser-toolbar .browser-batch-toggle { flex: none }
+.app-shell .media-browser .browser-heading .page-heading-actions { display: flex; gap: 8px }
+
+/* ---- 首页「继续观看」（原型 app.js:104 的 `.continue-layout`）----
+   原型：左 `.feature`（1.75fr，min-height 326，圆角 14，深色封面 + 底部两段渐变）、
+   右 `.continue-side`（1fr，两张 `.continue-item`，gap 16）。
+   此前实现用的是「三张等宽卡片」的 `desktop-continue-grid`，与原型的一大小完全不同。 */
+.app-shell .continue-head { margin-top: 0 }
+.app-shell .continue-head h2 { display: flex; align-items: baseline; letter-spacing: normal }
+.app-shell .continue-head .sub { margin-left: 10px; color: var(--muted); font-size: 12px; font-weight: 400 }
+
+.app-shell .continue-layout {
+  display: grid;
+  grid-template-columns: 1.75fr 1fr;
+  gap: 18px;
+  align-items: stretch;
+}
+
+.app-shell .continue-layout .feature {
+  height:100%;
+  position: relative;
+  min-height: 326px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #23313e;
+  color: #fff;
+}
+
+.app-shell .continue-layout .feature .thumb-media { position: absolute; inset: 0; width: 100%; height: 100% }
+.app-shell .continue-layout .feature .thumb-image { width: 100%; height: 100%; object-fit: cover; object-position: 50% 42%; transition: transform .8s ease-out }
+.app-shell .continue-layout .feature:hover .thumb-image { transform: scale(1.025) }
+.app-shell .continue-layout .feature .thumb-placeholder { background: #23313e; color: #d4dfef }
+
+.app-shell .continue-layout .feature::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #0d1b2da6, transparent 95%), linear-gradient(0deg, #0b192dde, transparent 85%);
+  pointer-events: none;
+}
+
+.app-shell .continue-layout .feature-content { position: absolute; z-index: 1; right: 28px; bottom: 25px; left: 28px }
+.app-shell .continue-layout .feature-content h2 { color: #fff; font-size: 32px; font-weight: 550; letter-spacing: normal }
+.app-shell .continue-layout .feature-content > p { margin: 7px 0 20px; color: #e3eaf1; font-size: 12px }
+
+.app-shell .continue-layout .feature-top {
+  position: absolute;
+  z-index: 1;
+  top: 19px;
+  left: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: #182a3c66;
+  font-size: 11px;
+}
+.app-shell .continue-layout .feature-top svg { width: 13px; height: 13px; fill: #ffffff33 }
+
+.app-shell .continue-layout .feature .bookmark { position: absolute; z-index: 2; top: 13px; right: 15px; width: 40px; height: 40px; color: #fff }
+.app-shell .continue-layout .feature .bookmark:hover { background: #ffffff33 }
+.app-shell .continue-layout .feature .bookmark[aria-pressed="true"] svg { fill: var(--brand-soft); color: var(--brand) }
+
+.app-shell .continue-layout .feature .btn.white {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 0 16px;
+  color: #1b2430;
+  border: 0;
+  border-radius: 9px;
+  background: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.app-shell .continue-layout .feature .btn.white svg { width: 16px; height: 16px; fill: #1b243033 }
+
+.app-shell .continue-layout .watch-progress { max-width: 340px; margin-top: 20px }
+.app-shell .continue-layout .watch-progress .track { height: 3px; overflow: hidden; border-radius: 2px; background: #ffffff4a }
+.app-shell .continue-layout .watch-progress .track span { display: block; height: 100%; background: #fff }
+.app-shell .continue-layout .watch-progress small { display: block; margin-top: 7px; color: #ecf0f4; font-size: 10px }
+
+.app-shell .continue-side { display: grid; gap: 16px }
+.app-shell .continue-side .continue-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--surface);
+}
+.app-shell .continue-side .thumb { position: relative; display: block; width: 100%; height: 99px; overflow: hidden; padding: 0; border: 0; background: var(--soft); cursor: pointer }
+.app-shell .continue-side .thumb .thumb-media { width: 100%; height: 100% }
+.app-shell .continue-side .thumb::after { content: ""; position: absolute; inset: 50% 0 0; background: linear-gradient(transparent, #0007); pointer-events: none }
+.app-shell .continue-side .thumb .duration { z-index: 1 }
+.app-shell .continue-side .info { min-height:64px; display: flex; align-items: center; gap: 8px; padding: 10px 14px }
+.app-shell .continue-side .info .grow { flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer }
+.app-shell .continue-side .info h3 { color: var(--text); font-size: 13px }
+.app-shell .continue-side .info p { margin-top: 4px; color: var(--muted); font-size: 11px }
+.app-shell .continue-side .info .icon-button { flex: none; width: 34px; height: 34px; color: var(--muted) }
+.app-shell .continue-side .mini-progress { position: absolute; bottom: 0; left: 0; height: 2px; background: var(--brand) }
+
+@media (max-width: 1180px) {
+  .app-shell .continue-layout { grid-template-columns: 1.5fr 1fr }
+  .app-shell .continue-layout .feature { min-height: 304px }
+  .app-shell .continue-layout .feature-content { left: 22px; right: 22px }
+  .app-shell .continue-layout .feature-content h2 { font-size: 28px }
+  .app-shell .continue-side .thumb { height: 88px }
+}
+
+@media (max-width: 720px) {
+  .app-shell .continue-layout { grid-template-columns: 1fr; gap: 13px }
+  .app-shell .continue-layout .feature { min-height: 277px; border-radius: 12px }
+  .app-shell .continue-layout .feature-content { bottom: 20px; left: 21px; right: 21px }
+  .app-shell .continue-layout .feature-content h2 { font-size: 30px }
+  .app-shell .continue-layout .feature-content > p { margin: 6px 0 16px; font-size: 11px }
+  .app-shell .continue-side { grid-template-columns: 1fr 1fr; gap: 12px }
+  .app-shell .continue-side .thumb { height: 91px }
+  .app-shell .continue-side .info { padding: 10px }
+  .app-shell .continue-side .info .icon-button { display: none }
+}
+
+/* ---- 设置页（原型 app.js L118 + styles.css `.settings-layout`）----
+   原型左侧是**无边框的竖排列表**：当前项品牌浅底 + 品牌色文字，没有图标也没有箭头；
+   右侧是一张无描边白卡，卡片里 h2 不带图标。实现此前是「描边卡片 + 右侧箭头 +
+   标题带图标」，三处都不是原型形态。 */
+.app-shell .settings-segments {
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.app-shell .settings-segments button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 14px;
+  color: var(--muted);
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  text-align: left;
+}
+
+.app-shell .settings-segments button > strong { font-weight: 500 }
+.app-shell .settings-segments button:hover { background: var(--soft) }
+.app-shell .settings-segments button.active { color: var(--brand); background: var(--brand-soft); font-weight: 600 }
+.app-shell .settings-segments button.active > strong { font-weight: 600 }
+.app-shell .settings-section-icon { display: inline-flex; color: var(--muted) }
+.app-shell .settings-section-icon svg { width: 18px; height: 18px }
+
+.app-shell .settings-section { border: 0 }
+.app-shell .settings-section > h2 > svg { display: none }
+.app-shell .settings-section > h2 { margin-bottom: 8px; font-size: 19px }
+
+/* 原型 .switch：42×24 的圆角轨道，没有「开／关」文字。 */
+.app-shell .preference-switch {
+  position: relative;
+  display: block;
+  width: 42px;
+  min-width: 42px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: #a0a9b7;
+}
+
+.app-shell .preference-switch > i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform .15s;
+}
+
+.app-shell .preference-switch.on { background: var(--brand) }
+.app-shell .preference-switch.on > i { transform: translateX(18px) }
+.app-shell .preference-switch > b { display: none }
+
+/* 原型 .theme-options / .theme-option / .theme-preview：三列预览卡。 */
+.app-shell .theme-preference { display: grid; grid-template-columns: 1fr; gap: 12px }
+.app-shell .theme-preference > span strong { display: block; font-size: 14px; font-weight: 550 }
+.app-shell .theme-preference > span small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px }
+.app-shell .theme-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 6px 0 4px }
+.app-shell .theme-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  gap: 9px;
+  padding: 10px;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+  text-align: left;
+}
+.app-shell .theme-option.active { color: var(--brand); border-color: var(--brand) }
+.app-shell .theme-preview {
+  display: flex;
+  gap: 6px;
+  height: 70px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #f2f4f8;
+}
+.app-shell .theme-preview::before { content: ""; width: 23%; border-radius: 3px; background: #fff }
+.app-shell .theme-preview::after { content: ""; flex: 1; border-radius: 3px; background: #dce6fa }
+.app-shell .theme-preview.dark { background: #111a28 }
+.app-shell .theme-preview.dark::before { background: #293244 }
+.app-shell .theme-preview.dark::after { background: #3d5277 }
+.app-shell .theme-preview.system { background: linear-gradient(90deg, #f2f4f8 50%, #111a28 50%) }
+
+/* 原型 .reduce-motion：关掉页面进入动画与封面缩放。 */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* ---- 任务中心统计行（原型 taskPage 的 .task-stats）----
+   原型：flex、gap 26px、上下 1px 分隔线、上下 padding 20px；
+   数字 22px/600，标签用 muted。 */
+.app-shell .task-stats {
+  display: flex;
+  gap: 26px;
+  margin: 10px 0 24px;
+  padding: 20px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.app-shell .task-stats > div { display: flex; align-items: center; gap: 10px; font-size: 13px }
+.app-shell .task-stats b { font-size: 22px; font-weight: 600 }
+.app-shell .task-stats span { color: var(--muted) }
+
+/* ---- 任务中心 / 上传中心工具栏（原型 taskPage 的 .toolbar）----
+   原型只有**一行**：左侧类型分段（.tabs）、右侧一个状态下拉（.select.push）。
+   正式版的搜索、排序、通道并发、可区分性自检收进右侧的「更多筛选」按钮展开的面板里。 */
+.app-shell .task-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 22px;
+}
+
+.app-shell .task-toolbar .tabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 }
+.app-shell .task-toolbar .tab { min-height: 40px; padding: 8px 14px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px }
+.app-shell .task-toolbar .tab:hover { background: var(--soft) }
+.app-shell .task-toolbar .tab.active { color: var(--brand); background: var(--brand-soft); font-weight: 600 }
+.app-shell .task-toolbar > .push { margin-left: auto }
+.app-shell .task-toolbar .task-status-select { flex: none; min-width: 132px }
+.app-shell .task-toolbar .task-more-filters,
+.app-shell .task-toolbar .task-cleanup-open { flex: none; width: 40px; height: 40px }
+.app-shell .task-toolbar .task-more-filters.active { color: var(--brand); background: var(--brand-soft) }
+
+.app-shell .task-more-panel {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--soft);
+}
+
+.app-shell .task-more-panel .task-identity-note { margin: 0 }
+
+/* 原型 .table-end：卡片底部一行说明，左右两端 muted 小字。 */
+.app-shell .table-end {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 17px 24px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 手机端：分段条单行横向滚动（不折行浪费首屏高度），其余控件换行到下一行。
+   原型 `mobile.js` 的分段同样是横向滚动的一条。 */
+@media (max-width: 720px) {
+  .app-shell .task-toolbar,
+  .app-shell .profile-page .profile-toolbar { flex-wrap: wrap; gap: 8px }
+
+  .app-shell .task-toolbar .tabs,
+  .app-shell .profile-page .profile-toolbar .tabs {
+    flex: 1 1 100%;
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .app-shell .task-toolbar .tabs::-webkit-scrollbar,
+  .app-shell .profile-page .profile-toolbar .tabs::-webkit-scrollbar { display: none }
+
+  .app-shell .task-toolbar .tab,
+  .app-shell .profile-page .profile-toolbar .tab { flex: none; min-height: 44px; padding: 9px 11px; font-size: 12px }
+  .app-shell .task-toolbar .task-status-select { margin-left: auto }
+  .app-shell .task-toolbar .task-more-filters,
+  .app-shell .task-toolbar .task-cleanup-open,
+  .app-shell .task-toolbar .job-cleanup-open { width: 44px; height: 44px }
+}
+
+/* 表内的空态：原型 .empty-state 没有边框与底色，是一张留给内容的白纸。 */
+.app-shell .empty,
+.app-shell .data-table > .empty,
+.app-shell .task-center > .empty,
+.app-shell .transfer-center > .empty {
+  border: 0;
+  background: transparent;
+}
+
+.app-shell .data-table > .empty,
+.app-shell .task-center > .empty,
+.app-shell .transfer-center > .empty {
+  min-height: 0;
+  padding: 60px 20px;
+}
+
+/* 原型 .note：一行 muted 小字，前面一个 16px 图标；里面的链接就是普通文字，
+   悬停才变品牌色（原型 `a{color:inherit}`，没有边框也没有下划线）。 */
+.app-shell .note,
+.app-shell .task-center > .note,
+.app-shell .transfer-center > .note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.app-shell .note > svg { width: 16px; height: 16px; flex: none }
+.app-shell .note .link-button {
+  min-height: 0;
+  padding: 0;
+  color: var(--text);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  text-decoration: none;
+}
+.app-shell .note .link-button:hover { color: var(--brand) }
+
+/* 任务表的列宽对齐原型 .task-row：名称 2fr、状态 1fr、来源/目标 1fr、时间与操作定宽。
+   只在桌面生效 —— ≤900px 的卡片形态用的是另一套 grid-template-areas 与 --grid-cols，
+   这条带 .app-shell 的规则优先级更高，若不加媒体查询会把手机端撑出横向溢出。 */
+@media (min-width: 901px) {
+  .app-shell .task-center { --grid-cols: var(--thumb-w) minmax(180px, 2fr) minmax(100px, 1fr) minmax(100px, 1fr) 90px 90px }
+  .app-shell .transfer-center { --grid-cols: var(--thumb-w) minmax(180px, 2fr) minmax(100px, 1fr) minmax(100px, 1fr) 90px 100px }
+}
+
+/* ---- 搜索页工具栏（原型 app.js L106 的 .toolbar）----
+   原型只有一行：左「类型分段」、右结果计数。筛选因此收进右侧按钮展开的面板，
+   而不是像先前那样多占一整行。 */
+.app-shell .search-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+
+/* 搜索结果为空时，原型不会出现一个占满视口的虚线大框；
+   实现里的空态需要收敛高度，否则首屏全是空白。 */
+.app-shell .search-page .empty {
+  min-height: 0;
+  padding: 48px 20px;
+}
+
+.app-shell .search-toolbar .recognition-filter { flex: none }
+.app-shell .search-toolbar .search-count { margin-left: auto; font-size: 12px; color: var(--muted) }
+.app-shell .search-toolbar .search-filter-toggle { flex: none }
+.app-shell .search-filter-panel {
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--soft);
+}
+
+/* ---- 标签页「我的标签」（原型 app.js L112 + styles.css `.tag-grid` / `.tag-tile`）----
+   原型是一排**白底描边的方块**：padding 14/20、min-height 48、radius 9、gap 12/14，
+   名称用正文色、计数用 muted，悬停才变品牌色。实现此前做成了 brand-soft 的胶囊，
+   形状与配色都不是原型。 */
+.app-shell .tag-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 2px 0;
+}
+
+.app-shell .tag-pills .tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 48px;
+  padding: 14px 20px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.app-shell .tag-pills .tag-pill svg { width: 16px; height: 16px; flex: none }
+.app-shell .tag-pills .tag-pill b { color: var(--muted); font-size: 12px; font-weight: 400 }
+
+.app-shell .tag-pills .tag-pill:hover { border-color: var(--brand); color: var(--brand) }
+
+/* AI 启用的标签：图标用品牌色区分，计数保持 muted，避免整片着色。 */
+.app-shell .tag-pills .tag-pill.ai svg { color: var(--brand) }
+
+/* 「添加标签」是虚线占位块，视觉上弱于真实标签。 */
+.app-shell .tag-pills .tag-pill.add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* 原型 .panel 是无描边的白卡：页面底色比卡片略深，靠色差分层而不是靠边框。 */
+.app-shell .tags-page > .panel { border: 0 }
+
+/* ---- 区块标题行（原型 styles.css `.section-head`）----
+   原型：flex 两端对齐、`margin: 29px 0 15px`；h2 里可以再跟一个 `.sub` 副标题，
+   右侧可以跟一个 `.text-link`。此前实现**完全没有这条规则**，于是「分类浏览」这类
+   标题与右侧链接会竖着排成两行，行距也全靠浏览器默认值。 */
+.app-shell .section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 29px 0 15px;
+}
+
+.app-shell .section-head h2 { margin: 0 }
+.app-shell .section-head .sub { margin-left: 10px; color: var(--muted); font-size: 12px; font-weight: 400 }
+
+.app-shell .section-head > .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.app-shell .section-head > .text-link svg { width: 16px; height: 16px }
+.app-shell .section-head > .text-link:hover { color: var(--brand) }
+
+/* AI 建议面板在原型里是一张**无边框**的白卡；实现里内嵌的 .empty 自带虚线框，
+   面板因此看起来像个占位框，收敛掉。 */
+.app-shell .suggestion-review > .empty.compact {
+  min-height: 0;
+  padding: 34px 20px;
+  border: 0;
+  background: transparent;
+}
+
+/* ---- 「分类浏览」图块（原型 styles.css `.collection-grid` / `.collection`）----
+   原型：3 列网格、gap 18px；每块 aspect-ratio 2.05，封面铺满，底部一层深色渐变，
+   标题 + 「N 部视频」压在左下、箭头压在右下。此前实现只写了 className，**没有任何 CSS**，
+   于是三块退化成竖排文字，与原型完全不是一回事。 */
+.app-shell .collection-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.app-shell .collection-grid .collection {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  aspect-ratio: 2.05;
+  overflow: hidden;
+  color: #fff;
+  border: 0;
+  border-radius: 12px;
+  background: #34465b;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-shell .collection-grid .collection::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, #0a1722c9, transparent);
+}
+
+.app-shell .collection-grid .collection .thumb-media { position: absolute; inset: 0; width: 100%; height: 100% }
+.app-shell .collection-grid .collection .thumb-image { width: 100%; height: 100%; object-fit: cover; transition: transform .35s }
+.app-shell .collection-grid .collection:hover .thumb-image { transform: scale(1.04) }
+.app-shell .collection-grid .collection .thumb-placeholder { background: #34465b }
+/* 没有封面时，原型用 `.missing-cover` 把「暂无封面」居中铺满整块。 */
+.app-shell .collection-grid .collection .thumb-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+}
+.app-shell .collection-grid .collection .thumb-placeholder svg { position: static; width: 32px; height: 32px; color: #d4dfef }
+.app-shell .collection-grid .collection > div { position: absolute; z-index: 1; left: 18px; right: 18px; bottom: 16px }
+.app-shell .collection-grid .collection h3 { color: #fff; font-size: 17px; font-weight: 550 }
+.app-shell .collection-grid .collection p { margin-top: 4px; color: #eef0f3; font-size: 11px }
+.app-shell .collection-grid .collection svg { position: absolute; right: 0; bottom: 5px; width: 18px; height: 18px; color: #fff }
+
+/* ---- 每页底部的「更多管理」折叠块 ----
+   分组管理 / 批量赋值是正式版独有的能力，原型没有对应结构。默认折叠，页面自上而下的
+   可见结构因此与原型一致，功能一个都没丢。 */
+.app-shell .page-advanced {
+  margin-top: 26px;
+  border-top: 1px solid var(--line);
+}
+
+.app-shell .page-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.app-shell .page-advanced > summary::-webkit-details-marker { display: none }
+.app-shell .page-advanced > summary svg { width: 14px; height: 14px }
+.app-shell .page-advanced[open] > summary { color: var(--text) }
+.app-shell .page-advanced > .tag-group-manage { margin-top: 4px }
+
+/* 分组管理：原型没有这一块，但「改单选/多选、编辑组、删组」是真实能力，
+   收在页面底部的折叠块里，不占原型的主体结构。 */
+.app-shell .tag-group-manage {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 18px;
+}
+
+.app-shell .tag-group-manage > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  font-size: 12px;
+}
+
+.app-shell .tag-group-manage > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+.app-shell .tag-group-manage strong { font-weight: 600 }
+.app-shell .tag-group-manage small { margin-right: auto; color: var(--muted); font-size: 11px }
+.app-shell .tag-group-manage button { min-height: 34px; font-size: 11px }
+
+@media (max-width: 1020px) {
+  .app-shell .collection-grid { gap: 12px }
+  .app-shell .collection-grid .collection h3 { font-size: 15px }
+  .app-shell .collection-grid .collection > div { left: 12px; right: 12px; bottom: 12px }
+  .app-shell .collection-grid .collection svg { display: none }
+}
+
+@media (max-width: 720px) {
+  .app-shell .collection-grid { grid-template-columns: 1fr; gap: 13px }
+  .app-shell .collection-grid .collection { aspect-ratio: 2.45 }
+  .app-shell .collection-grid .collection h3 { font-size: 20px }
+  .app-shell .collection-grid .collection p { font-size: 12px }
+  .app-shell .collection-grid .collection svg { display: block }
+}
+
+/* ---- 人物页（原型 peoplePage）----
+   原型：.people-grid 固定 4 列、gap 22px；.person 是居中卡片（白底、圆角 12、padding 30/15）；
+   .person .portrait 是 80px 圆形头像（品牌浅底 + 品牌色图标）；.note 是带图标的一行 muted 提示。
+   注意 `.people-grid` 此前**完全没有自己的样式**，只继承了 .actor-grid 的 auto-fill 列宽 ——
+   列数与卡片形态因此都不符合原型。 */
+.app-shell .people-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 22px;
+}
+
+.app-shell .people-grid article {
+  padding: 30px 15px;
+  border-radius: 12px;
+  text-align: center;
+}
+
+.app-shell .people-grid article > span {
+  width: 80px;
+  height: 80px;
+  margin-bottom: 8px;
+}
+
+.app-shell .people-grid article > span svg { width: 36px; height: 36px }
+.app-shell .people-grid h3 { margin: 0 }
+.app-shell .people-grid p { font-size: 12px }
+
+/* 行内提示：原型 .note（图标 + 文案，垂直 padding 12，muted 12px） */
+.app-shell .people-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.app-shell .people-note svg { width: 16px; height: 16px; flex: none }
+
+/* 「人物识别说明」面板：区块标题 + 小标题 + 说明 + 文本链接。
+   原型 .panel 无描边，链接也是普通文字色（悬停才变品牌色）。 */
+.app-shell .people-note-panel { margin-top: 26px; border: 0 }
+.app-shell .people-note-panel h3 { margin: 16px 0 8px; font-size: 15px }
+.app-shell .people-note-panel p { margin: 0 0 14px; color: var(--muted); font-size: 12px }
+
+/* 原型里「查看识别任务」是纯文本链接（带箭头），不是带边框的按钮。 */
+.app-shell .people-note-panel .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.app-shell .people-note-panel .text-link:hover { color: var(--brand) }
+.app-shell .people-note-panel .text-link svg { width: 16px; height: 16px }
+
+@media (max-width: 1020px) {
+  .app-shell .people-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
+
+@media (max-width: 720px) {
+  .app-shell .people-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px }
+  .app-shell .people-grid article { padding: 24px 12px }
+  .app-shell .people-grid article > span { width: 66px; height: 66px }
+}
+
+
+
+/* Page presentation shared by the approved desktop and phone compositions. */
+body { font-family: var(--font-sans); }
+:where(.app-shell) :where(h1,h2,h3,p) { margin:0; }
+.app-shell .home-feed { display:block; }
+.app-shell .desktop-continue { margin-bottom:0; }
+.app-shell .continue-head { margin-top:0; }
+.app-shell .home-content-rail > header { min-height:44px; }
+.app-shell .home-rail-track { padding:0; }
+.app-shell .rail-heading { display:flex; align-items:baseline; gap:10px; min-width:0; }
+.app-shell .rail-heading h2 { margin:0; flex:none; }
+.app-shell .rail-heading p { margin:0; font-size:12px; }
+.app-shell .home-content-rail { margin-top:29px; }
+.app-shell .home-content-rail > header { margin-bottom:15px; }
+.app-shell .home-rail-paging { gap:4px; }
+.app-shell .home-rail-paging button { width:28px; height:28px; min-height:28px; }
+.app-shell .home-collection-card { position:relative; padding:0; overflow:hidden; border-radius:12px; }
+.app-shell .home-collection-card > span { display:block; width:100%; }
+.app-shell .home-collection-card > span:after { content:""; position:absolute; inset:30% 0 0; background:linear-gradient(transparent,#08101ecc); }
+.app-shell .home-collection-card > strong,.app-shell .home-collection-card > small { position:absolute; left:21px; right:21px; color:white; text-align:left; z-index:1; }
+.app-shell .home-collection-card > strong { bottom:41px; font-size:19px; }
+.app-shell .home-collection-card > small { bottom:18px; font-size:12px; }
+.app-shell .home-collection-card > span > i { display:none; }
+.app-shell .collection-preview-hero { position:relative; display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-end; min-height:255px; padding:30px; border:0; border-radius:14px; overflow:hidden; color:white; background:#182132; }
+.app-shell .collection-preview-hero > span { position:absolute; inset:0; width:100%; height:100%; border-radius:0; }
+.app-shell .collection-preview-hero > span:after { content:""; position:absolute; inset:0; background:linear-gradient(90deg,#071322bf,#07132220); }
+.app-shell .collection-preview-hero > div,.app-shell .collection-preview-hero > button { position:relative; z-index:1; }
+.app-shell .collection-preview-hero h1 { font-size:32px; color:white; }
+.app-shell .collection-preview-hero p,.app-shell .collection-preview-hero small { color:#ffffffe0; }
+.app-shell .collection-preview-hero > button { margin-top:20px; color:#182132; background:white; }
+.app-shell .collection-preview-directory { border:0; background:transparent; padding:0; margin-top:29px; }
+.app-shell .collection-preview-directory > header { padding:0 0 15px; border:0; }
+.app-shell .collection-preview-directory > div { padding:0; }
+.app-shell .collection-preview-directory .video-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:23px 18px; }
+.page-advanced { margin-top:22px; border-top:1px solid var(--line); padding-top:16px; }
+.page-advanced > summary { display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--muted); font-size:13px; min-height:40px; }
+.page-advanced > summary svg { width:16px; height:16px; }
+.source-sheet .sheet-intro { color:var(--muted); font-size:13px; margin:0 0 20px; }
+.source-sheet-list { display:grid; gap:10px; }
+.source-sheet-list > button { display:flex; align-items:center; gap:14px; width:100%; text-align:left; padding:14px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--text); }
+.source-sheet-list > button > span:nth-child(2) { flex:1; min-width:0; }
+.source-sheet-list strong,.source-sheet-list small { display:block; overflow-wrap:anywhere; }
+.source-sheet-list small { color:var(--muted); font-size:12px; margin-top:4px; }
+.source-sheet-list svg { width:20px; height:20px; }
+.sheet-actions { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; margin-top:24px; }
+
+@media(min-width:721px) and (max-width:1000px) {
+ .app-shell .collection-preview-directory .video-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media(max-width:720px) {
+ .ui-sheet.form-sheet { margin:auto; width:calc(100% - 24px); max-height:85dvh; padding:22px; border-radius:16px; }
+ .app-shell .collections-browser > .page-heading { display:flex; justify-content:flex-end; margin:0 0 12px; }
+ .app-shell .collections-browser > .page-heading > div:first-of-type,.app-shell .collections-browser .page-heading-actions .collection-manage-entry { display:none!important; }
+ .app-shell .collections-browser .collection-recent { display:none; }
+ .app-shell .collections-browser .collection-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+ .app-shell .collections-browser .collection { aspect-ratio:2.4; border-radius:9px; }
+ .app-shell .collections-browser .collection > div { padding:0; left:14px; right:14px; bottom:14px; }
+ .app-shell .collections-browser .collection h3 { color:white; font-size:14px; }
+ .app-shell .collections-browser .collection p { font-size:11px; }
+ .app-shell .collection-preview-hero { min-height:220px; padding:22px; }
+ .app-shell .collection-preview-hero h1 { font-size:26px; }
+ .app-shell .collection-preview-directory .video-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px 10px; }
+}
+
+.image-search-sheet .sheet-intro { margin:0 0 20px; color:var(--muted); font-size:13px; }
+.image-search-drop { position:relative; display:grid; place-items:center; min-height:190px; border:1px dashed var(--line-strong); border-radius:12px; background:var(--bg); overflow:hidden; }
+.image-search-drop > button:first-child { display:grid; place-items:center; gap:10px; padding:24px; width:100%; min-height:190px; border:0; color:var(--muted); background:transparent; }
+.image-search-drop > button:first-child svg { width:32px; height:32px; color:var(--brand); }
+.image-search-drop small { font-size:12px; }
+.image-search-drop > img { width:100%; max-height:260px; object-fit:contain; }
+.image-search-drop > img + button { position:absolute; top:8px; right:8px; background:var(--surface); }
+.activity-list article { display:flex; gap:14px; padding:16px 0; border-bottom:1px solid var(--line); }
+.activity-list article > span { width:8px; height:8px; border-radius:50%; background:var(--brand); margin-top:5px; flex:none; }
+.activity-list article > span.failed { background:var(--red); }
+.activity-list article strong { font-size:14px; }
+.activity-list article p,.activity-list article small { margin:5px 0; color:var(--muted); font-size:12px; }
+.activity-list > button { margin-top:20px; }
+.profile-edit-sheet .profile-forms { display:block; }
+.profile-edit-sheet .panel { padding:0; margin:0 0 20px; border:0; background:transparent; box-shadow:none; }
+.profile-edit-sheet .panel h2 { margin:0 0 14px; font-size:15px; }
+.profile-edit-sheet .panel h2 svg { width:16px; height:16px; }
+.profile-edit-sheet .password-panel { border-top:1px solid var(--line); padding-top:20px; }
+
+@media(max-width:720px) {
+ html[data-theme=light] .app-shell,html[data-theme=light] .app-shell .content,html[data-theme=light] .app-shell .page { background:var(--surface); }
+ .app-shell .profile-head { display:none; }
+ .app-shell .profile-toolbar { margin-bottom:14px; }
+ .app-shell .profile-toolbar-count { display:none; }
+ .app-shell .profile-manage-toolbar { margin:0; height:0; min-height:0; }
+ .app-shell .profile-manage-toolbar > button { position:absolute; right:12px; top:64px; font-size:0; width:44px; padding:0; background:transparent; }
+ .app-shell .profile-manage-toolbar > button:after { content:"⋯"; font-size:22px; }
+ .app-shell .profile-page .video-info { padding-top:7px; }
+ .app-shell .profile-page .video-info h3 { margin:0; }
+ .app-shell.mobile-page-tags .page-head,.app-shell.mobile-page-actors .page-head { display:flex; justify-content:flex-end; margin:0 0 12px; }
+ .app-shell.mobile-page-tags .page-head > div:first-of-type,.app-shell.mobile-page-actors .page-head > div:first-of-type,.app-shell.mobile-page-tags .page-back,.app-shell.mobile-page-actors .page-back { display:none; }
+ .app-shell .collections-browser .collection > div > svg { display:none; }
+ .app-shell .collections-browser .page-heading-actions .primary { font-size:13px; padding:0 16px; width:auto; border:1px solid var(--line); background:var(--surface); color:var(--text); }
+ .app-shell .collections-browser .page-heading-actions .primary svg { display:block; }
+}
+
+.collection-create-sheet .sheet-intro { font-size:13px; color:var(--muted); margin-bottom:24px; }
+.collection-create-sheet label { display:grid; gap:8px; font-size:13px; margin-top:18px; }
+.collection-create-sheet input,.collection-create-sheet textarea { width:100%; padding:12px; font-size:14px; border:1px solid var(--line); border-radius:8px; color:var(--text); background:var(--bg); resize:vertical; }
+.model-overview-entry { margin:16px 0; }
+.model-overview-sheet .sheet-intro { font-size:13px; color:var(--muted); margin:0 0 20px; }
+.model-overview-sheet .model-components { display:grid; gap:12px; }
+
+/* Real forms share the prototype's centered modal and field metrics. */
+.modal-backdrop { padding:16px; background:var(--overlay); backdrop-filter:none; }
+.modal-backdrop > .dialog { width:min(520px,100%); max-height:calc(100dvh - 32px); padding:28px; border:0; border-radius:16px; color:var(--text); background:var(--surface); }
+.modal-backdrop .dialog > header { margin-bottom:24px; }
+.modal-backdrop .dialog h2 { font-size:21px; }
+.modal-backdrop .dialog .eyebrow { display:none; }
+.upload-dialog .upload-intro { margin:0 0 22px; color:var(--muted); font-size:13px; }
+.upload-dialog .drop-zone { min-height:246px; margin:0 0 20px!important; gap:14px; background:var(--bg); border:1px dashed #93b2f7; border-radius:10px; }
+.upload-dialog .drop-zone strong { font-size:13px; }
+.upload-dialog .drop-zone > span { font-size:12px; }
+.upload-dialog .drop-zone .upload-file-action { min-height:44px; margin-top:2px; background:var(--surface); border:1px solid var(--line); }
+.upload-dialog .upload-destination { display:block; margin-bottom:16px; }
+.upload-dialog .upload-destination > label { display:grid; gap:8px; font-size:13px; color:var(--muted); }
+.upload-dialog .upload-destination .ui-select { width:100%; }
+.upload-advanced { margin:0; border-top:1px solid var(--line); }
+.upload-advanced > summary { display:flex; align-items:center; gap:8px; min-height:44px; font-size:12px; color:var(--muted); cursor:pointer; }
+.upload-advanced > summary svg { width:16px; height:16px; }
+.upload-advanced > .form-row { grid-template-columns:1fr; margin-top:14px; }
+.upload-dialog .selected-files { margin:0 0 20px; }
+.app-shell .settings-workspace { grid-template-columns:170px minmax(0,1fr); gap:26px; }
+.app-shell .settings-segments { padding:0; margin:0; box-shadow:none; }
+.app-shell .settings-section { padding:24px; }
+.app-shell .appearance-section .theme-preference > span { display:none; }
+.app-shell .appearance-section .theme-preference { border-top:0; padding-top:20px; margin-bottom:28px; }
+.app-shell .appearance-section .theme-options { margin:6px 0 0; }
+@media(max-width:720px) {
+ .modal-backdrop > .dialog { width:calc(100% - 8px); padding:22px; max-height:calc(100dvh - 24px); border-radius:16px; }
+ .modal-backdrop.app-dialog-backdrop { align-items:center; padding:12px; }
+ .app-shell .settings-workspace { display:block; }
+ .app-shell .settings-section { padding:20px; }
+ .mobile-home-grid .video-info { padding:0; }
+ .mobile-home-grid { gap:41px 10px!important; }
+ .mobile-home-grid .video-info h3 { min-height:21px; }
+ .app-shell.mobile-page-home .home-page > .page-heading { display:none!important; }
+ .mobile-app .mobile-top:has(.mobile-brand) { padding-inline:22px; }
+ .mobile-app .mobile-top-avatar .generated-avatar { width:44px; height:44px; font-size:14px; }
+ .browser-cover { aspect-ratio:16/9; }
+ .ui-sheet .mobile-account-extra { flex-wrap:wrap; }
+}
+
+.app-shell .generated-avatar { box-shadow:none; }
+.app-shell .primary,.app-shell .secondary,.app-shell .video-thumb { box-shadow:none; }
+.browser-single .browser-cover { aspect-ratio:16/9; }
+.app-shell .settings-segments button.active { box-shadow:none; }
+.app-shell .collection-manage-entry { box-shadow:none; }
+
+.task-detail-trigger { cursor:pointer; }
+.task-detail-trigger:focus-visible { outline:2px solid var(--brand); outline-offset:4px; border-radius:4px; }
+.task-detail-sheet h3 { font-size:16px; margin:0 0 8px; }
+.task-detail-sheet .sheet-intro { color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
+.detail-fields { margin:22px 0; font-size:13px; }
+.detail-fields > div { display:flex; justify-content:space-between; gap:20px; padding:12px 0; border-bottom:1px solid var(--line); }
+.detail-fields dt { color:var(--muted); }
+.detail-fields dd { margin:0; text-align:right; overflow-wrap:anywhere; }
+.detail-progress { display:flex; align-items:center; gap:12px; font-size:12px; }
+.detail-progress progress { flex:1; width:100%; accent-color:var(--brand); }
+.backup-detail-entry { margin-bottom:18px; }
+
+.settings-advanced { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; }
+.settings-advanced > summary { min-height:40px; display:flex; align-items:center; padding:0 14px; font-size:12px; color:var(--muted); cursor:pointer; }
+.person-detail-avatar { width:72px; height:72px; display:grid; place-items:center; flex:none; border-radius:50%; background:var(--brand-soft); color:var(--brand); }
+.person-detail-avatar svg { width:32px; height:32px; }
+.person-detail .video-grid { grid-template-columns:repeat(4,minmax(0,1fr)); gap:23px 18px; }
+.app-shell .person-detail .profile-head { display:flex; }
+@media(min-width:721px) {
+ .app-shell .result-list { gap:0; }
+ .app-shell .search-result { grid-template-columns:210px minmax(0,1fr) 44px; gap:22px; padding:24px 0; border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; }
+ .app-shell .search-result .result-thumb { aspect-ratio:16/10; border-radius:10px; }
+ .app-shell .search-result h2 { font-size:17px; }
+ .app-shell .search-result p { font-size:12px; }
+ .app-shell .search-result .match-card { padding:0; margin-top:10px; border:0; background:transparent; }
+}
+@media(max-width:720px) { .person-detail .video-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px 10px; } .person-detail .profile-head h1 { font-size:24px; } }
+
+/* Player presentation; media controls and advanced actions keep their real handlers. */
+.app-shell .player-stage { aspect-ratio:16/10; border-radius:12px; }
+.app-shell .player-layout { gap:24px; }
+.app-shell .player-details { padding:28px 24px 32px; }
+.app-shell .player-details-header { display:flex; align-items:center; gap:24px; }
+.app-shell .player-details .player-title { flex:1; min-width:0; margin:0; padding:0; }
+.app-shell .player-details .player-title .eyebrow { margin:0 0 8px; }
+.app-shell .player-details .player-title .sub { margin:8px 0 0; line-height:1.65; }
+.app-shell .player-details .raw-media-name { display:block; margin-top:8px; }
+.app-shell .player-title h1 { font-size:24px; }
+.app-shell .player-details .player-actions { position:relative; z-index:2; flex:none; justify-content:flex-end; gap:10px; margin:0; padding:0; overflow:visible; border:0; mask-image:none; -webkit-mask-image:none; }
+.player-more-actions { position:relative; }
+.player-more-actions > summary { display:grid; place-items:center; width:40px; min-height:40px; cursor:pointer; border-radius:8px; list-style:none; }
+.player-more-actions > summary::-webkit-details-marker { display:none; }
+.player-more-actions > summary svg { width:20px; height:20px; }
+.player-more-panel { position:absolute; z-index:25; right:0; top:44px; display:grid; gap:6px; width:250px; padding:16px; border:1px solid var(--line); border-radius:12px; background:var(--surface); box-shadow:0 8px 32px #0002; }
+.player-more-panel .owner { margin-bottom:12px; }
+.player-more-panel .action { width:100%; justify-content:flex-start; min-height:40px; }
+.app-shell .player-details .description-card { margin:28px 0; padding:0; background:transparent; border-radius:0; }
+.app-shell .description-card p { margin:14px 0 0; font-size:13px; line-height:1.9; }
+.app-shell .player-details .metadata-pills { flex-wrap:wrap; gap:8px 16px; font-size:12px; line-height:1.6; }
+.app-shell .player-details .inline-tags { margin-top:16px; gap:8px; }
+.app-shell .player-details .ai-panel { margin:0; }
+.app-shell .player-details .ai-head { padding:20px; gap:12px; }
+.app-shell .player-details .within-search { margin:0 20px 20px; min-height:44px; }
+@media(min-width:721px) {
+ .app-shell .player-side-panel { border:0; border-radius:12px; }
+}
+@media(min-width:721px) and (max-width:1100px) { .app-shell .player-details-header { flex-wrap:wrap; gap:18px; } .app-shell .player-details .player-actions { justify-content:flex-start; } }
+@media(max-width:720px) {
+ .app-shell.mobile-page-player .player-details { padding:20px 20px 28px; }
+ .app-shell.mobile-page-player .player-details-header { flex-direction:column; align-items:stretch; gap:16px; }
+ .app-shell.mobile-page-player .player-details .player-title { padding:0; margin:0; }
+ .app-shell.mobile-page-player .player-details .player-actions { justify-content:flex-start; padding:0; margin:0; }
+ .app-shell.mobile-page-player .player-details .description-card { margin:24px 0; }
+ .app-shell .profile-videos .video-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:22px 10px; }
+ .app-shell .profile-videos .video-thumb { aspect-ratio:16/9; }
+ .app-shell.mobile-page-player .player-stage { aspect-ratio:1.5; }
+ .app-shell.mobile-page-player .player-actions { display:flex; justify-content:flex-start; gap:8px; }
+ .app-shell.mobile-page-player .player-actions > .action { width:auto; height:40px; min-height:40px; flex-direction:row; padding:8px 12px; font-size:13px; }
+ .app-shell.mobile-page-player .player-more-actions { margin-left:auto; }
+ .app-shell.mobile-page-player .player-more-panel .action { height:44px; min-height:44px; flex-direction:row; font-size:13px; }
+}
+
+
+/* ---- 继续观看遮罩（新版媒体组件）----
+   首页大卡（.feature）、小卡（.continue-item）与个人中心的「继续观看」改用统一的
+   MediaCover 之后，旧规则只覆盖了 `.continue-card img`，前景图漏掉了遮罩：遮罩只
+   藏了同图背景，主图仍然可见。这里让前景图与同图背景同时被遮住，并且**只作用于
+   图片层**——标题、元信息、播放按钮与进度条保持可用。 */
+.app-shell :is(.continue-layout .feature, .continue-side .continue-item).masked .thumb-image,
+.app-shell.covers-masked :is(.continue-layout .feature, .continue-side .continue-item) .thumb-image {
+  filter: blur(22px);
+  transform: scale(1.15);
+}
+.app-shell :is(.continue-layout .feature, .continue-side .continue-item).masked .thumb-media::before,
+.app-shell.covers-masked :is(.continue-layout .feature, .continue-side .continue-item) .thumb-media::before {
+  visibility: hidden;
+}

@@ -29,7 +29,6 @@ AI_IMPORTS = {
     "visual": ("numpy", "openvino", "optimum.intel", "sentence_transformers", "torch", "transformers"),
     "ocr": ("numpy", "openvino", "rapidocr_onnxruntime"),
     "faces": ("cv2", "numpy", "openvino"),
-    "audio": ("numpy", "openvino", "optimum.intel", "torch", "transformers", "webrtcvad"),
 }
 
 # RapidOCR declares the desktop opencv-python distribution even though the
@@ -61,15 +60,15 @@ LEGACY_CONSTRAINT_DIGESTS = {
     }
 }
 
-# 0.5.17 adds only the audio-specific WebRTC VAD wheel to the shared pin
-# file. Existing schema-3 visual/OCR/faces records remain valid when their own
-# requirements and the exact previous constraints digest still match. Audio
-# deliberately isn't listed and receives the small incremental dependency.
+# The shared pin file no longer carries the former speech-only WebRTC VAD
+# wheel.  Removing that line changes the constraints digest for every
+# component, so the digest that 0.5.17-0.5.45 installs recorded stays
+# acceptable for the components whose own lock files did not change.
 COMPATIBLE_COMPONENT_CONSTRAINT_DIGESTS = {
-    "1756445d1c3705b156f7b238251c43dfb32c5bc9d4bc06c8d45bb1e5ffe7a6ca": {
-        "visual": {"bdb17c6dc232377b377ad8560143fee85938660e1272b8d2ad0993a898b6153a"},
-        "ocr": {"bdb17c6dc232377b377ad8560143fee85938660e1272b8d2ad0993a898b6153a"},
-        "faces": {"bdb17c6dc232377b377ad8560143fee85938660e1272b8d2ad0993a898b6153a"},
+    "bdb17c6dc232377b377ad8560143fee85938660e1272b8d2ad0993a898b6153a": {
+        "visual": {"1756445d1c3705b156f7b238251c43dfb32c5bc9d4bc06c8d45bb1e5ffe7a6ca"},
+        "ocr": {"1756445d1c3705b156f7b238251c43dfb32c5bc9d4bc06c8d45bb1e5ffe7a6ca"},
+        "faces": {"1756445d1c3705b156f7b238251c43dfb32c5bc9d4bc06c8d45bb1e5ffe7a6ca"},
     }
 }
 

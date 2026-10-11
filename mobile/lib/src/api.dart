@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'direct_media.dart';
+import 'download_validation.dart';
 import 'models.dart';
+import 'upload_api.dart';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.statusCode});
@@ -14,6 +17,38 @@ class ApiException implements Exception {
   final int? statusCode;
   @override
   String toString() => message;
+}
+
+/// The server, or something in front of it, answered with a non-JSON body.
+///
+/// A flaky path (router error page, captive portal, fnOS gateway HTML) can
+/// return an HTML document with HTTP 200.  That used to escape as a raw
+/// `FormatException` from `jsonDecode` and read as an unexplainable failure, so
+/// it is surfaced explicitly and treated as retryable by the upload engine.
+class ApiResponseFormatException extends ApiException {
+  const ApiResponseFormatException(super.message, {super.statusCode});
+}
+
+Future<Map<String, dynamic>> requestDirectAccessWithCompatibility({
+  required Future<Map<String, dynamic>> Function() getRequest,
+  required Future<Map<String, dynamic>> Function() postRequest,
+}) async {
+  try {
+    return await getRequest();
+  } on ApiException catch (error) {
+    if (error.statusCode != HttpStatus.methodNotAllowed) rethrow;
+    try {
+      return await postRequest();
+    } on ApiException catch (fallbackError) {
+      if (fallbackError.statusCode == HttpStatus.methodNotAllowed) {
+        throw const ApiException(
+          '服务器或网关版本不支持直连控制接口，请更新 ImageFind 后重试。',
+          statusCode: HttpStatus.methodNotAllowed,
+        );
+      }
+      rethrow;
+    }
+  }
 }
 
 class UploadChunkSlice {
@@ -54,8 +89,11 @@ Stream<Map<String, dynamic>> decodeServerEvents(
   }
 }
 
-class ImageFindApi {
-  ImageFindApi(this._storage) {
+class ImageFindApi implements UploadApi {
+  ImageFindApi(
+    this._storage, {
+    this.requestTimeout = const Duration(seconds: 30),
+  }) {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
@@ -80,6 +118,9 @@ class ImageFindApi {
   static const _cookieKey = 'imagefind.session.cookie';
   static const _csrfKey = 'imagefind.session.csrf';
   final FlutterSecureStorage _storage;
+
+  /// Hard ceiling for one JSON request; see [_bounded].
+  final Duration requestTimeout;
   final Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 10),
@@ -96,6 +137,21 @@ class ImageFindApi {
 
   String? get serverRoot => _serverRoot;
   bool get isConfigured => _apiRoot != null;
+  // Direct mode currently has one administrator account per server. Cookies
+  // rotate on login, and must never be used as the durable account identity.
+  Map<String, dynamic> get transferSession => {
+    'server': _serverRoot,
+    'cookie': _cookie,
+    'csrf': _csrf,
+    'account': 'admin',
+  };
+
+  void useTransferSession(Map<String, dynamic> session) {
+    _configure('${session['server']}');
+    _cookie = session['cookie'] as String?;
+    _csrf = session['csrf'] as String?;
+  }
+
   Map<String, String> get mediaHeaders => _cookie?.isNotEmpty == true
       ? {HttpHeaders.cookieHeader: _cookie!}
       : const {};
@@ -186,6 +242,8 @@ class ImageFindApi {
         'videos',
         query: query,
       )).map(VideoRecord.fromJson).toList();
+  Future<VideoRecord> video(String videoId) async =>
+      VideoRecord.fromJson(await getMap('videos/$videoId'));
   Future<List<CollectionRecord>> collections() async =>
       (await getList('collections')).map(CollectionRecord.fromJson).toList();
   Future<List<PersonRecord>> people() async =>
@@ -236,21 +294,30 @@ class ImageFindApi {
     }
   }
 
+  /// Sources the server will actually accept an upload for.
+  ///
+  /// The server keeps writability inside `config` (see `StorageService`), so
+  /// reading a top-level flag silently offered read-only local directories and
+  /// only failed after the user had already picked a large file.
   Future<List<Map<String, dynamic>>> writableSources() async =>
-      (await getList('sources'))
-          .where(
-            (item) => item['writable'] == true || item['read_only'] != true,
-          )
-          .toList();
+      (await getList('sources')).where(_isWritableSource).toList();
 
-  Future<String> uploadVideoFile({
-    required String path,
+  static bool _isWritableSource(Map<String, dynamic> item) {
+    final config = asJsonMap(item['config']);
+    if (config['writable'] == true) return true;
+    if ('${config['driver']}' == 'alist') return true;
+    return '${config['storage_backend']}' == 'openlist_native';
+  }
+
+  @override
+  Future<UploadTaskRecord> createUpload({
+    required String sourceId,
+    required String relativePath,
     required String filename,
     required int sizeBytes,
-    required String sourceId,
-    String relativePath = '',
-    void Function(String uploadId)? onCreated,
-    void Function(int sent, int total)? onProgress,
+    required String conflict,
+    String? sha256,
+    String? clientTaskId,
   }) async {
     final created = await postMap(
       'uploads',
@@ -259,119 +326,150 @@ class ImageFindApi {
         'relative_path': relativePath,
         'filename': filename,
         'size_bytes': sizeBytes,
-        'conflict': 'rename',
+        'conflict': conflict,
+        'sha256': ?sha256,
+        'client_task_id': ?clientTaskId,
       },
     );
-    final uploadId = '${created['id'] ?? ''}';
-    if (uploadId.isEmpty) throw const ApiException('服务器未能创建上传任务。');
-    onCreated?.call(uploadId);
-    await _sendUploadChunks(
-      uploadId: uploadId,
-      path: path,
-      sizeBytes: sizeBytes,
-      chunkSize: _asPositiveInt(created['chunk_size'], 4 * 1024 * 1024),
-      received: _intSet(created['received_chunks']),
-      onProgress: onProgress,
-    );
-    return uploadId;
+    final record = UploadTaskRecord.fromJson(created);
+    if (record.id.isEmpty) throw const ApiException('服务器未能创建上传任务。');
+    return record;
   }
 
-  Future<void> resumeVideoUpload({
-    required String uploadId,
-    required String path,
-    required int sizeBytes,
-    void Function(int sent, int total)? onProgress,
-  }) async {
-    final rows = await getList('uploads');
-    final upload = rows
-        .where((item) => '${item['id']}' == uploadId)
-        .firstOrNull;
-    if (upload == null) {
-      throw const ApiException('服务器上的上传任务已过期，请重新选择视频。');
+  @override
+  Future<UploadTaskRecord> uploadTask(String uploadId) async {
+    try {
+      return UploadTaskRecord.fromJson(await getMap('uploads/$uploadId'));
+    } on ApiException catch (error) {
+      if (error.statusCode == HttpStatus.notFound) {
+        throw const UploadTaskGone('服务器上的上传任务已过期。');
+      }
+      rethrow;
     }
-    if ('${upload['status']}' != 'receiving') {
-      throw ApiException('当前任务状态为 ${upload['status']}，不能继续上传分块。');
-    }
-    await _sendUploadChunks(
-      uploadId: uploadId,
-      path: path,
-      sizeBytes: sizeBytes,
-      chunkSize: _asPositiveInt(upload['chunk_size'], 4 * 1024 * 1024),
-      received: _intSet(upload['received_chunks']),
-      onProgress: onProgress,
-    );
   }
 
-  Future<void> _sendUploadChunks({
+  @override
+  Future<UploadPage> uploadPage({int page = 1, int pageSize = 20}) async =>
+      UploadPage.fromJson(
+        await getMap(
+          'uploads',
+          query: {'page': '$page', 'page_size': '$pageSize'},
+        ),
+      );
+
+  @override
+  Future<void> sendUploadChunk({
     required String uploadId,
-    required String path,
-    required int sizeBytes,
-    required int chunkSize,
-    required Set<int> received,
-    void Function(int sent, int total)? onProgress,
+    required int index,
+    required Uint8List bytes,
+    required UploadCancellationToken cancelled,
+    String? digest,
+    void Function(int sent, int total)? onSendProgress,
   }) async {
     _requireConfigured();
-    final file = File(path);
-    if (!await file.exists() || await file.length() != sizeBytes) {
-      throw const ApiException('所选视频已移动或大小发生变化，请重新选择。');
-    }
-    var sent = received.fold<int>(0, (sum, index) {
-      final start = index * chunkSize;
-      return sum + (sizeBytes - start).clamp(0, chunkSize);
+    if (cancelled.isCancelled) throw const UploadPaused();
+    final cancelToken = CancelToken();
+    cancelled.onCancel(() {
+      if (!cancelToken.isCancelled) cancelToken.cancel();
     });
-    onProgress?.call(sent, sizeBytes);
-    final handle = await file.open();
+    final stopwatch = Stopwatch()..start();
     try {
-      for (final chunk in pendingUploadChunks(
-        sizeBytes: sizeBytes,
-        chunkSize: chunkSize,
-        received: received,
-      )) {
-        await handle.setPosition(chunk.offset);
-        final bytes = await handle.read(chunk.length);
-        if (bytes.length != chunk.length) {
-          throw const ApiException('读取视频分块失败。');
-        }
-        try {
-          await _dio.put<Map<String, dynamic>>(
-            '$_apiRoot/uploads/$uploadId/chunks/${chunk.index}',
-            data: Stream<Uint8List>.value(Uint8List.fromList(bytes)),
-            options: Options(
-              contentType: 'application/octet-stream',
-              headers: {HttpHeaders.contentLengthHeader: chunk.length},
-              sendTimeout: const Duration(minutes: 10),
-            ),
-          );
-        } on DioException catch (error) {
-          throw _mapError(error);
-        }
-        sent += chunk.length;
-        onProgress?.call(sent, sizeBytes);
+      await _dio.put<Map<String, dynamic>>(
+        '$_apiRoot/uploads/$uploadId/chunks/$index',
+        // A fixed-length body lets dio set Content-Length itself, which is what
+        // the server validates and what the web client sends.
+        data: bytes,
+        cancelToken: cancelToken,
+        onSendProgress: onSendProgress,
+        options: Options(
+          contentType: 'application/octet-stream',
+          headers: {'X-Chunk-SHA256': ?digest},
+          // The server flushes and fsyncs each chunk before answering, and a
+          // low-power NAS can take a while to do that for 16 MiB.
+          sendTimeout: const Duration(minutes: 10),
+          receiveTimeout: const Duration(minutes: 5),
+        ),
+      );
+      debugPrint(
+        '[if-upload] chunk $index ok ${bytes.length}B in ${stopwatch.elapsedMilliseconds}ms',
+      );
+    } on DioException catch (error) {
+      debugPrint(
+        '[if-upload] chunk $index failed after ${stopwatch.elapsedMilliseconds}ms: '
+        '${error.type} ${error.message}',
+      );
+      if (error.type == DioExceptionType.cancel || cancelled.isCancelled) {
+        throw const UploadPaused();
       }
-      final completed = await postMap('uploads/$uploadId/complete');
-      final missing = _intSet(completed['missing_chunks']);
-      if (missing.isNotEmpty) {
-        throw ApiException('仍有 ${missing.length} 个分块未上传，请重试。');
+      if (error.response?.statusCode == HttpStatus.notFound) {
+        throw const UploadTaskGone('服务器上的上传任务已过期。');
       }
-    } finally {
-      await handle.close();
+      throw _mapError(error);
     }
+  }
+
+  @override
+  Future<Map<String, dynamic>> completeUpload(String uploadId) =>
+      postMap('uploads/$uploadId/complete');
+
+  @override
+  Future<void> cancelUpload(String uploadId) => delete('uploads/$uploadId');
+
+  @override
+  Future<void> discardUploadRecovery(String uploadId) =>
+      delete('uploads/$uploadId/recovery');
+
+  @override
+  Future<void> retryUpload(String uploadId) async {
+    await postMap('uploads/$uploadId/retry');
   }
 
   Future<void> downloadVideoToFile({
     required VideoRecord video,
     required String partialPath,
     required int offset,
+    bool proxy = false,
+    DirectAccessManifest? directAccess,
     void Function(int received, int? total)? onProgress,
+    UploadCancellationToken? cancelled,
   }) async {
     _requireConfigured();
+    if (cancelled?.isCancelled == true) throw const UploadPaused();
+    if (!proxy) {
+      try {
+        final manifest =
+            directAccess ??
+            await createDirectAccess(video.id, purpose: 'download');
+        await downloadDirectMedia(
+          manifest: manifest,
+          refresh: () => createDirectAccess(video.id, purpose: 'download'),
+          partialPath: partialPath,
+          offset: offset,
+          onProgress: onProgress,
+          cancelled: cancelled,
+        );
+        return;
+      } on DirectMediaException catch (error) {
+        throw ApiException(error.message, statusCode: error.statusCode);
+      } on FormatException catch (error) {
+        throw ApiException('直连响应无效：${error.message}');
+      }
+    }
     final path = video.downloadUrl?.isNotEmpty == true
         ? video.downloadUrl!
         : '/api/v1/videos/${video.id}/download';
-    final uri = absoluteUri(path);
+    var uri = absoluteUri(path);
+    if (proxy) {
+      uri = uri.replace(
+        queryParameters: {...uri.queryParameters, 'mode': 'proxy'},
+      );
+    }
     try {
+      final token = CancelToken();
+      cancelled?.onCancel(() => token.cancel());
       final response = await _dio.get<ResponseBody>(
         uri.toString(),
+        cancelToken: token,
         options: Options(
           responseType: ResponseType.stream,
           headers: offset > 0
@@ -393,12 +491,46 @@ class ImageFindApi {
       final total =
           int.tryParse(rangeTotal ?? '') ??
           (contentLength == null ? null : start + contentLength);
+      if (response.statusCode == HttpStatus.partialContent) {
+        final range = RegExp(
+          r'^bytes (\d+)-(\d+)/(\d+)$',
+        ).firstMatch(contentRange ?? '');
+        if (range == null ||
+            int.parse(range.group(1)!) != offset ||
+            int.parse(range.group(3)!) != total ||
+            int.parse(range.group(2)!) + 1 != total) {
+          token.cancel();
+          throw const ApiException('服务器返回了错误的续传范围。');
+        }
+      }
+      final rawEtag = response.headers.value(HttpHeaders.etagHeader);
+      final etag = rawEtag?.startsWith('W/') == true ? null : rawEtag;
+      final same = await checkpointDownloadSource(partialPath, {
+        'video': video.id,
+        'length': total,
+        'etag': etag,
+        'modified': response.headers.value(HttpHeaders.lastModifiedHeader),
+      });
+      if (append && !same) {
+        token.cancel();
+        await downloadVideoToFile(
+          video: video,
+          partialPath: partialPath,
+          offset: 0,
+          proxy: proxy,
+          directAccess: directAccess,
+          onProgress: onProgress,
+          cancelled: cancelled,
+        );
+        return;
+      }
       final sink = File(
         partialPath,
       ).openWrite(mode: append ? FileMode.append : FileMode.write);
       var received = start;
       try {
         await for (final chunk in response.data!.stream) {
+          if (cancelled?.isCancelled == true) throw const UploadPaused();
           sink.add(chunk);
           received += chunk.length;
           onProgress?.call(received, total);
@@ -407,10 +539,11 @@ class ImageFindApi {
         await sink.flush();
         await sink.close();
       }
-      if (total != null && received < total) {
+      if (total != null && received != total) {
         throw ApiException('下载中断：已接收 $received / $total 字节。');
       }
     } on DioException catch (error) {
+      if (cancelled?.isCancelled == true) throw const UploadPaused();
       throw _mapError(error);
     }
   }
@@ -430,12 +563,6 @@ class ImageFindApi {
     } on DioException catch (error) {
       throw _mapError(error);
     }
-  }
-
-  Future<List<TranscriptLine>> transcript(String videoId) async {
-    final data = await getDynamic('videos/$videoId/transcript');
-    final raw = data is Map ? data['segments'] ?? data['items'] : data;
-    return asJsonList(raw).map(TranscriptLine.fromJson).toList();
   }
 
   Future<List<MarkerRecord>> markers(String videoId) async => (await getList(
@@ -476,12 +603,32 @@ class ImageFindApi {
 
   Uri thumbnailUri(String? path) => absoluteUri(path);
 
+  Future<DirectAccessManifest> createDirectAccess(
+    String videoId, {
+    required String purpose,
+  }) async {
+    final data = await requestDirectAccessWithCompatibility(
+      getRequest: () =>
+          getMap('videos/$videoId/direct-access', query: {'purpose': purpose}),
+      postRequest: () =>
+          postMap('videos/$videoId/direct-access', data: {'purpose': purpose}),
+    );
+    try {
+      return DirectAccessManifest.fromJson(data);
+    } on FormatException catch (error) {
+      throw ApiException('服务器返回了无效的直连信息：${error.message}');
+    }
+  }
+
   Future<dynamic> getDynamic(String path, {Map<String, dynamic>? query}) async {
     _requireConfigured();
     try {
-      final response = await _dio.get<dynamic>(
-        '$_apiRoot/$path',
-        queryParameters: query,
+      final response = await _bounded(
+        (cancelToken) => _dio.get<dynamic>(
+          '$_apiRoot/$path',
+          queryParameters: query,
+          cancelToken: cancelToken,
+        ),
       );
       return response.data;
     } on DioException catch (error) {
@@ -489,14 +636,79 @@ class ImageFindApi {
     }
   }
 
+  /// Runs a JSON request with a hard ceiling.
+  ///
+  /// dio's own timeouts do not cover a request that stalls at the TCP layer
+  /// after being handed to the kernel: `receiveTimeout` only measures the gap
+  /// *between* response chunks, so on a lossy path a small GET can sit in the
+  /// retransmit queue forever with no error, no retry and nothing the user can
+  /// act on.  Bounding it turns that hang into a retryable failure.
+  Future<T> _bounded<T>(Future<T> Function(CancelToken token) send) async {
+    final cancelToken = CancelToken();
+    try {
+      return await send(cancelToken).timeout(requestTimeout);
+    } on TimeoutException {
+      if (!cancelToken.isCancelled) cancelToken.cancel();
+      throw const ApiException(_timeoutMessage);
+    }
+  }
+
+  static const String _timeoutMessage = '服务器响应超时，请检查网络路径后重试。';
+
+  /// Points the client at [serverUrl] without a login round-trip, for tests.
+  @visibleForTesting
+  void debugConfigure(String serverUrl) {
+    _configure(serverUrl);
+    _cookie = 'debug-session';
+    _csrf = 'debug-csrf';
+  }
+
   Future<Map<String, dynamic>> getMap(
     String path, {
     Map<String, dynamic>? query,
-  }) async => asJsonMap(await getDynamic(path, query: query));
+  }) async => _requireMap(await getDynamic(path, query: query), path);
   Future<List<Map<String, dynamic>>> getList(
     String path, {
     Map<String, dynamic>? query,
-  }) async => asJsonList(await getDynamic(path, query: query));
+  }) async => _requireList(await getDynamic(path, query: query), path);
+
+  /// Coerces an HTTP body to JSON, reporting a non-JSON body explicitly.
+  ///
+  /// `asJsonMap` throws a bare `FormatException` for an HTML error page and
+  /// silently returns `{}` for other shapes, which hides the real cause.
+  static Map<String, dynamic> _requireMap(dynamic value, String path) {
+    if (value is Map) return asJsonMap(value);
+    if (value is! String || value.trimLeft().startsWith('<')) {
+      throw ApiResponseFormatException(_nonJsonMessage(path, value));
+    }
+    try {
+      return asJsonMap(value);
+    } on Object {
+      throw ApiResponseFormatException(_nonJsonMessage(path, value));
+    }
+  }
+
+  static List<Map<String, dynamic>> _requireList(dynamic value, String path) {
+    if (value is List || value is Map) return asJsonList(value);
+    if (value is! String || value.trimLeft().startsWith('<')) {
+      throw ApiResponseFormatException(_nonJsonMessage(path, value));
+    }
+    try {
+      return asJsonList(jsonDecode(value));
+    } on Object {
+      throw ApiResponseFormatException(_nonJsonMessage(path, value));
+    }
+  }
+
+  static String _nonJsonMessage(String path, dynamic value) {
+    final preview = value is String
+        ? value.trimLeft().split('\n').first
+        : '${value.runtimeType}';
+    final clipped = preview.length > 60
+        ? '${preview.substring(0, 60)}…'
+        : preview;
+    return '服务器返回了非 JSON 响应（/$path）：$clipped。可能是网关或代理错误页，请检查网络路径。';
+  }
 
   Future<Map<String, dynamic>> postMap(String path, {Object? data}) =>
       _write('POST', path, data);
@@ -512,12 +724,15 @@ class ImageFindApi {
   ) async {
     _requireConfigured();
     try {
-      final response = await _dio.request<dynamic>(
-        '$_apiRoot/$path',
-        data: data,
-        options: Options(method: method),
+      final response = await _bounded(
+        (cancelToken) => _dio.request<dynamic>(
+          '$_apiRoot/$path',
+          data: data,
+          cancelToken: cancelToken,
+          options: Options(method: method),
+        ),
       );
-      return asJsonMap(response.data);
+      return _requireMap(response.data, path);
     } on DioException catch (error) {
       throw _mapError(error);
     }
@@ -577,6 +792,9 @@ class ImageFindApi {
   }
 
   ApiException _mapError(DioException error, {bool connection = false}) {
+    if (error.type == DioExceptionType.cancel) {
+      return const ApiException('请求已取消。', statusCode: 499);
+    }
     final status = error.response?.statusCode;
     final data = error.response?.data;
     String? detail;
@@ -618,15 +836,6 @@ class ImageFindApi {
         (parts[0] == 192 && parts[1] == 168) ||
         (parts[0] == 172 && parts[1] >= 16 && parts[1] <= 31);
   }
-
-  static int _asPositiveInt(dynamic value, int fallback) {
-    final parsed = value is int ? value : int.tryParse('$value');
-    return parsed != null && parsed > 0 ? parsed : fallback;
-  }
-
-  static Set<int> _intSet(dynamic value) => value is List
-      ? value.map((item) => int.tryParse('$item')).whereType<int>().toSet()
-      : <int>{};
 
   static Uri _cleanUri(Uri uri) => Uri(
     scheme: uri.scheme,

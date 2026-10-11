@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from .recognition import recognition_config
+
 import copy
 import hashlib
 import json
+import logging
 import os
 import shutil
 import tarfile
@@ -28,15 +31,13 @@ from .model_validation import (
 )
 from .runtime import AIDependencyManager
 from .security import SecretStore
-from .speech import SpeechService
+
+logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[float, str], None]
 
 HF_IMAGE_REPOSITORY = "sentence-transformers/clip-ViT-B-32"
 HF_TEXT_REPOSITORY = "sentence-transformers/clip-ViT-B-32-multilingual-v1"
-AUDIO_REPOSITORY = "OpenVINO/whisper-small-fp16-ov"
-AUDIO_MEDIUM_REPOSITORY = "OpenVINO/whisper-medium-int8-ov"
-AUDIO_OPENVINO_VARIANT = "openvino-fp16-v2"
 RAPIDOCR_SOURCE = (
     "https://github.com/RapidAI/RapidOCR/tree/main/python/rapidocr_onnxruntime/rapidocr_onnxruntime/models"
 )
@@ -66,13 +67,11 @@ class ModelManager:
         faces: FaceService,
         db=None,
         secrets: SecretStore | None = None,
-        speech=None,
     ):
         self.settings = settings
         self.embeddings = embeddings
         self.ocr = ocr
         self.faces = faces
-        self.speech = speech
         self.db = db
         self.secrets = secrets
         self._mutation_lock = threading.Lock()
@@ -96,7 +95,6 @@ class ModelManager:
             "visual": self.embeddings,
             "ocr": self.ocr,
             "faces": self.faces,
-            "audio": self.speech,
         }
         reset = getattr(services.get(component), "reset", None)
         if callable(reset):
@@ -151,7 +149,8 @@ class ModelManager:
     def runnable_component_versions(self) -> dict[str, str | None]:
         versions = self.component_versions()
         operational = self.operational_components()
-        return {component: version if operational.get(component) else None for component, version in versions.items()}
+        enabled = recognition_config(self.db)
+        return {component: version if operational.get(component) and enabled[component] else None for component, version in versions.items()}
 
     @staticmethod
     def _has_openvino_ir(root: Path) -> bool:
@@ -285,18 +284,6 @@ class ModelManager:
                     shutil.rmtree(temporary, ignore_errors=True)
             self._report(progress, 0.9, "验证画面语义 Intel GPU")
             return self.embeddings.verify_acceleration()
-        if component == "audio":
-            root = self.settings.models_dir / "audio"
-            if not root.is_dir() or not any(root.iterdir()):
-                return {}
-            health = self.component_health().get("audio", {})
-            if health.get("state") != "ready":
-                raise RuntimeError(str(health.get("error") or "音频识别模型不可用，请重新安装音频模型"))
-            if self.speech is not None and self.speech.ready():
-                self._report(progress, 0.9, "验证音频识别 Intel GPU")
-                if self.settings.audio_model_variant == "medium":
-                    return self.speech.verify_acceleration_isolated()
-                return self.speech.verify_acceleration()
         return {}
 
     @staticmethod
@@ -321,7 +308,7 @@ class ModelManager:
                 return dict(self._component_sizes_cached)
             self._component_sizes_cached = {
                 name: self._directory_size(self.settings.models_dir / name)
-                for name in ("visual", "ocr", "faces", "audio")
+                for name in ("visual", "ocr", "faces")
             }
             self._component_sizes_cached_at = now
             return dict(self._component_sizes_cached)
@@ -462,39 +449,7 @@ class ModelManager:
             "visual": visual if self.embeddings.status()["visual_ready"] else None,
             "ocr": version("ocr") if self.ocr.ready() else None,
             "faces": version("faces") if self.faces.ready() else None,
-            "audio": version("audio") if self.speech is not None and self.speech.ready() else None,
         }
-
-    def audio_variants(self) -> dict[str, dict]:
-        manifest = self._manifest()
-        component = dict((manifest.get("components") or {}).get("audio") or {})
-        declared = component.get("variants") if isinstance(component.get("variants"), dict) else {}
-        result: dict[str, dict] = {}
-        for variant in ("small", "medium"):
-            path = (
-                self.speech.variant_path(variant)
-                if self.speech is not None
-                else self.settings.models_dir / "audio" / variant
-            )
-            metadata = dict(declared.get(variant) or {})
-            files_ready = path.is_dir() and not SpeechService.missing_model_files(path)
-            if variant == "small" and files_ready and not metadata and component.get("version"):
-                metadata = {"version": component.get("version"), "source": component.get("source")}
-            expected_version = self.settings.audio_medium_model if variant == "medium" else self.settings.audio_model
-            installed_version = str(metadata.get("version") or "")
-            needs_update = bool(files_ready and installed_version and installed_version != expected_version)
-            installed = files_ready and not needs_update
-            result[variant] = {
-                "installed": installed,
-                "active": variant == self.settings.audio_model_variant,
-                "version": metadata.get("version"),
-                "expected_version": expected_version,
-                "source": metadata.get("source"),
-                "size_bytes": self._directory_size(path) if files_ready else 0,
-                "gpu_only": variant == "medium",
-                "needs_update": needs_update,
-            }
-        return result
 
     def pending_videos(self, versions: dict[str, str | None] | None = None) -> int:
         if self.db is None:
@@ -502,8 +457,9 @@ class ModelManager:
         versions = versions or self.component_versions()
         conditions = []
         arguments: list[str] = []
+        enabled = recognition_config(self.db)
         for name, version in versions.items():
-            if version is not None:
+            if version is not None and enabled[name]:
                 conditions.append(f"coalesce({name}_model_version,'')!=?")
                 arguments.append(version)
         if not conditions:
@@ -523,11 +479,6 @@ class ModelManager:
             "visual_image": f"{hf}/{HF_IMAGE_REPOSITORY}",
             "visual_text": f"{hf}/{HF_TEXT_REPOSITORY}",
             "ocr": RAPIDOCR_SOURCE,
-            "audio": f"{hf}/{self.settings.audio_model}",
-            "audio_variants": {
-                "small": f"{hf}/{self.settings.audio_model}",
-                "medium": f"{hf}/{self.settings.audio_medium_model}",
-            },
             "faces": {
                 "detector_xml": f"{zoo}/face-detection-retail-0004/FP16/face-detection-retail-0004.xml",
                 "detector_bin": f"{zoo}/face-detection-retail-0004/FP16/face-detection-retail-0004.bin",
@@ -559,7 +510,7 @@ class ModelManager:
                 targets = tuple(payload.get("components") or ())
             else:
                 component = str(payload.get("component") or "all")
-                targets = ("visual", "ocr", "faces", "audio") if component == "all" else (component,)
+                targets = ("visual", "ocr", "faces") if component == "all" else (component,)
             queued = row["status"] == "queued"
             state = {
                 "job_id": row["id"],
@@ -569,10 +520,8 @@ class ModelManager:
                 "error": row["error"],
             }
             for target in targets:
-                if target in {"visual", "ocr", "faces", "audio"} and target not in result:
+                if target in {"visual", "ocr", "faces"} and target not in result:
                     result[target] = state
-                if target == "audio" and payload.get("variant") in {"small", "medium"}:
-                    result.setdefault(f"audio:{payload['variant']}", state)
         return result
 
     def status(self, *, summary: bool = False) -> dict:
@@ -586,7 +535,6 @@ class ModelManager:
             **visual,
             "ocr_ready": self.ocr.ready(),
             "faces_ready": self.faces.ready(),
-            "audio_ready": bool(self.speech is not None and self.speech.ready()),
             "accelerator": accelerator,
             "manifest": {key: value for key, value in manifest.items() if key != "files"} if summary else manifest,
             "online_source": "自定义模型包" if self.settings.model_bundle_url else "官方模型仓库",
@@ -606,12 +554,10 @@ class ModelManager:
             "pending_videos": self.pending_videos(versions),
             "installations": self.installations(),
             "visual_cleanup": self.visual_cleanup_status(),
-            "audio_variants": self.audio_variants(),
-            "active_audio_variant": self.settings.audio_model_variant,
         }
 
     def component_health(self) -> dict[str, dict[str, str | None]]:
-        roots = {name: self.settings.models_dir / name for name in ("visual", "ocr", "faces", "audio")}
+        roots = {name: self.settings.models_dir / name for name in ("visual", "ocr", "faces")}
         result: dict[str, dict[str, str | None]] = {}
         for name, root in roots.items():
             if not root.exists() or not any(root.iterdir()):
@@ -635,31 +581,6 @@ class ModelManager:
                     validate_face_model_root(root)
                 elif name == "ocr" and not self.ocr.ready():
                     raise ValueError("OCR 模型不完整，请重新下载")
-                elif name == "audio":
-                    if not (self.speech is not None and self.speech.ready()):
-                        raise ValueError("音频识别模型不完整，请重新下载")
-                    metadata = (self._manifest().get("components") or {}).get("audio") or {}
-                    version = str(metadata.get("version") or "")
-                    if self.embeddings.accelerator.gpu_device and version.endswith("-openvino-int8"):
-                        result[name] = {
-                            "state": "outdated",
-                            "error": "当前 INT8 Whisper 在部分 Intel 核显会生成空结果，请修复为 FP16 模型",
-                        }
-                        continue
-                    if version.endswith("-openvino-fp16-v1"):
-                        result[name] = {
-                            "state": "outdated",
-                            "error": "旧版 Whisper 为 NAS 本机导出模型，请更新为 OpenVINO 官方 FP16 模型",
-                        }
-                        continue
-                    if not self.speech.has_decoder_cache():
-                        result[name] = {
-                            "state": "ready",
-                            "error": None,
-                            "gpu_eligible": False,
-                            "warning": "缺少 Whisper decoder_with_past，音频识别将自动回退 CPU",
-                        }
-                        continue
             except (OSError, ValueError) as exc:
                 result[name] = {"state": "damaged", "error": str(exc)[:200]}
             else:
@@ -758,11 +679,6 @@ class ModelManager:
             visual_root = extracted / "visual" / name
             if visual_root.exists():
                 validate_sentence_transformer_root(visual_root, label)
-        audio_root = extracted / "audio"
-        if audio_root.exists():
-            missing = SpeechService.missing_model_files(audio_root)
-            if missing:
-                raise ValueError(f"音频识别模型不完整，缺少：{', '.join(missing)}")
 
     def _activate(self, extracted: Path) -> None:
         manifest_path = extracted / "manifest.json"
@@ -793,8 +709,6 @@ class ModelManager:
         self.embeddings.reset()
         self.ocr.reset()
         self.faces.reset()
-        if self.speech is not None:
-            self.speech.reset()
 
     def _install_archive(
         self,
@@ -838,9 +752,8 @@ class ModelManager:
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
             self._report(progress, 0.94, "切换到新模型")
             self._activate(extracted)
-            self._report(progress, 0.97, "验证画面与音频推理设备")
+            self._report(progress, 0.97, "验证画面语义推理设备")
             self.repair_component("visual", progress)
-            self.repair_component("audio", progress)
             return {"sha256": actual, "manifest": manifest}
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
@@ -867,7 +780,7 @@ class ModelManager:
         expected_sha256: str | None,
         progress: ProgressCallback | None,
     ) -> dict:
-        downloads = self.settings.data_dir / "downloads"
+        downloads = self.settings.model_downloads_dir
         downloads.mkdir(parents=True, exist_ok=True)
         archive_path = downloads / "models.tar.gz.part"
         last_error: Exception | None = None
@@ -953,122 +866,6 @@ class ModelManager:
             raise RuntimeError(f"OpenVINO 下载阶段失败：{last_error}") from last_error
         raise RuntimeError(f"OpenVINO 下载阶段失败：{self.friendly_download_error(last_error)}") from last_error
 
-    @staticmethod
-    def _audio_decoder_cache_ready(root: Path) -> bool:
-        return SpeechService.decoder_cache_ready(root)
-
-    @staticmethod
-    def _audio_version(repository: str, *, preexported: bool) -> str:
-        return repository if preexported else f"{repository}-{AUDIO_OPENVINO_VARIANT}"
-
-    @classmethod
-    def _activate_downloaded_audio(cls, source: Path, destination: Path) -> bool:
-        """Activate a complete pre-exported OpenVINO snapshot in-place.
-
-        Custom repositories may still contain ordinary Transformers weights;
-        callers retain the local exporter as a compatibility fallback.
-        """
-
-        if SpeechService.missing_model_files(source):
-            return False
-        if destination.exists():
-            shutil.rmtree(destination)
-        source.rename(destination)
-        return True
-
-    @staticmethod
-    def _compact_error(exc: BaseException, limit: int = 240) -> str:
-        detail = " ".join(str(exc).split())
-        suffix = f"：{detail[:limit]}" if detail else ""
-        return f"{type(exc).__name__}{suffix}"
-
-    @staticmethod
-    def _export_audio_model(source: Path, destination: Path) -> None:
-        try:
-            from optimum.exporters.openvino import main_export
-            from optimum.intel.openvino.configuration import OVConfig
-            from transformers import AutoProcessor
-        except ImportError as exc:
-            raise RuntimeError("音频模型转换阶段失败：缺少 OpenVINO Whisper 导出运行时") from exc
-
-        def save_processor(target: Path) -> None:
-            processor = AutoProcessor.from_pretrained(source, local_files_only=True)
-            processor.save_pretrained(target)
-
-        def validate_export(target: Path) -> None:
-            missing = SpeechService.missing_model_files(target)
-            if missing:
-                raise RuntimeError(f"音频模型转换结果不完整，缺少：{', '.join(missing)}")
-
-        try:
-            destination.mkdir(parents=True, exist_ok=True)
-            # Weight-only INT8 Whisper can compile successfully on Intel N100
-            # iGPUs yet generate only EOS/no-speech tokens. Persist FP16 IRs
-            # for GPU reliability; bounded CPU execution remains available as
-            # the runtime fallback when no compatible GPU exists.
-            export_config = OVConfig(dtype="fp16")
-            try:
-                main_export(
-                    model_name_or_path=source,
-                    output=destination,
-                    task="automatic-speech-recognition-with-past",
-                    library_name="transformers",
-                    local_files_only=True,
-                    ov_config=export_config,
-                )
-            except Exception as exc:
-                raise RuntimeError(f"音频模型转换阶段失败：{ModelManager._compact_error(exc)}") from exc
-            save_processor(destination)
-            validate_export(destination)
-            if not ModelManager._audio_decoder_cache_ready(destination):
-                try:
-                    from optimum.intel.openvino import OVModelForSpeechSeq2Seq
-                except ImportError:
-                    pass
-                else:
-                    cache_export = destination.parent / f".audio-cache-export-{os.getpid()}-{time.time_ns()}"
-                    backup = destination.parent / f".audio-main-export-{os.getpid()}-{time.time_ns()}"
-                    shutil.rmtree(cache_export, ignore_errors=True)
-                    try:
-                        cache_export.mkdir(parents=True, exist_ok=True)
-                        model = OVModelForSpeechSeq2Seq.from_pretrained(
-                            source,
-                            export=True,
-                            compile=False,
-                            local_files_only=True,
-                            ov_config=export_config,
-                        )
-                        model.save_pretrained(cache_export)
-                        save_processor(cache_export)
-                        validate_export(cache_export)
-                        if ModelManager._audio_decoder_cache_ready(cache_export):
-                            destination.rename(backup)
-                            try:
-                                cache_export.rename(destination)
-                            except Exception:
-                                if destination.exists():
-                                    shutil.rmtree(destination, ignore_errors=True)
-                                backup.rename(destination)
-                                raise
-                            shutil.rmtree(backup, ignore_errors=True)
-                    except Exception:
-                        if backup.exists() and not destination.exists():
-                            try:
-                                backup.rename(destination)
-                            except Exception as restore_exc:
-                                raise RuntimeError("音频模型备用导出回滚失败") from restore_exc
-                        # Keep the usable main_export result. The optional
-                        # decoder-with-past cache only enables faster/GPU
-                        # generation; runtime health already reports audio as
-                        # GPU-ineligible when the pair is absent.
-                        shutil.rmtree(cache_export, ignore_errors=True)
-                    finally:
-                        shutil.rmtree(backup, ignore_errors=True)
-        except Exception as exc:
-            if isinstance(exc, RuntimeError) and str(exc).startswith("音频模型"):
-                raise
-            raise RuntimeError(f"音频模型转换阶段失败：{ModelManager._compact_error(exc)}") from exc
-
     def _snapshot_with_retries(
         self,
         repository: str,
@@ -1118,12 +915,7 @@ class ModelManager:
             if missing:
                 raise ValueError(f"{component} 模型不完整，缺少：{', '.join(missing)}")
             return
-        if component == "audio":
-            missing = SpeechService.missing_model_files(root)
-            if missing:
-                raise ValueError(f"音频识别模型不完整，缺少：{', '.join(missing)}")
-            return
-        raise ValueError("模型组件必须是 visual、ocr、faces 或 audio")
+        raise ValueError("模型组件必须是 visual、ocr 或 faces")
 
     def _activate_component(self, component: str, staged: Path, metadata: dict) -> dict:
         self._validate_component_path(component, staged)
@@ -1187,139 +979,54 @@ class ModelManager:
         self._reset_component(component)
         return manifest
 
-    def _migrate_legacy_audio_layout(self) -> None:
-        root = self.settings.models_dir / "audio"
-        if not (root / "config.json").is_file():
-            return
-        small = root / "small"
-        small.mkdir(parents=True, exist_ok=True)
-        moved: list[tuple[Path, Path]] = []
+    def cleanup_audio_artifacts(self) -> None:
+        """Remove Whisper weights and manifest entries left by the audio feature."""
+
         try:
-            for source in list(root.iterdir()):
-                if source.name in {"small", "medium"}:
-                    continue
-                destination = small / source.name
-                source.rename(destination)
-                moved.append((source, destination))
+            shutil.rmtree(self.settings.models_dir / "audio", ignore_errors=True)
             manifest = self._manifest()
+            changed = False
+            components = dict(manifest.get("components") or {})
+            if "audio" in components:
+                components.pop("audio")
+                changed = True
             files = manifest.get("files")
             if isinstance(files, dict):
-                manifest["files"] = {
-                    (
-                        f"audio/small/{str(name).removeprefix('audio/')}"
-                        if str(name).startswith("audio/")
-                        else str(name)
-                    ): digest
-                    for name, digest in files.items()
+                remaining = {
+                    name: digest for name, digest in files.items() if not str(name).startswith("audio/")
                 }
-            component = dict((manifest.get("components") or {}).get("audio") or {})
-            previous = {key: value for key, value in component.items() if key not in {"variants", "active_variant"}}
-            component["variants"] = {"small": previous}
-            component["active_variant"] = "small"
-            components = dict(manifest.get("components") or {})
-            components["audio"] = component
-            manifest["components"] = components
-            self._write_manifest(manifest)
-        except Exception:
-            for source, destination in reversed(moved):
-                if destination.exists() and not source.exists():
-                    destination.rename(source)
+                if len(remaining) != len(files):
+                    manifest["files"] = remaining
+                    changed = True
+            sources = manifest.get("sources")
+            if isinstance(sources, dict):
+                for name in ("audio", "audio_variants"):
+                    if name in sources:
+                        sources.pop(name)
+                        changed = True
+            if changed:
+                manifest["components"] = components
+                self._write_manifest(manifest)
+            stamp_path = self.settings.ai_site_path / ".imagefind-runtime.json"
             try:
-                small.rmdir()
-            except OSError:
-                pass
-            raise
-
-    def _activate_audio_variant(self, variant: str, staged: Path, metadata: dict) -> dict:
-        if variant not in {"small", "medium"}:
-            raise ValueError("音频模型变体必须是 small 或 medium")
-        self._validate_component_path("audio", staged)
-        self._migrate_legacy_audio_layout()
-        root = self.settings.models_dir / "audio"
-        root.mkdir(parents=True, exist_ok=True)
-        target = root / variant
-        backup = root / f".{variant}.previous-{os.getpid()}-{time.time_ns()}"
-        manifest_path = self.settings.models_dir / "manifest.json"
-        previous_manifest_bytes = manifest_path.read_bytes() if manifest_path.is_file() else None
-        manifest = self._manifest()
-        components = dict(manifest.get("components") or {})
-        component = dict(components.get("audio") or {})
-        variants = dict(component.get("variants") or {})
-        variants[variant] = metadata
-        active = self.settings.audio_model_variant
-        active_metadata = metadata if active == variant else dict(variants.get(active) or {})
-        component.update(active_metadata)
-        component["variants"] = variants
-        component["active_variant"] = active
-        components["audio"] = component
-        files = {
-            str(name): digest
-            for name, digest in dict(manifest.get("files") or {}).items()
-            if not str(name).startswith(f"audio/{variant}/")
-        }
-        files.update(
-            {
-                f"audio/{variant}/{path.relative_to(staged).as_posix()}": self._sha256(path)
-                for path in sorted(staged.rglob("*"))
-                if path.is_file()
-            }
-        )
-        manifest.update({"components": components, "files": files, "sources": self.sources()})
-        if target.exists():
-            target.rename(backup)
-        try:
-            staged.rename(target)
-            self._write_manifest(manifest)
+                stamp = json.loads(stamp_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                stamp = None
+            if isinstance(stamp, dict):
+                stamp_components = stamp.get("components")
+                if isinstance(stamp_components, dict) and "audio" in stamp_components:
+                    stamp_components.pop("audio")
+                    stamp_path.write_text(json.dumps(stamp, ensure_ascii=False, indent=2), encoding="utf-8")
         except Exception:
-            shutil.rmtree(target, ignore_errors=True)
-            if backup.exists():
-                backup.rename(target)
-            if previous_manifest_bytes is None:
-                manifest_path.unlink(missing_ok=True)
-            else:
-                rollback = self.settings.models_dir / ".manifest.rollback.tmp"
-                rollback.write_bytes(previous_manifest_bytes)
-                os.replace(rollback, manifest_path)
-            raise
-        shutil.rmtree(backup, ignore_errors=True)
-        self._invalidate_component_sizes()
-        self._reset_component("audio")
-        return manifest
-
-    def set_audio_variant(self, variant: str) -> dict:
-        variants = self.audio_variants()
-        if variant not in variants or not variants[variant]["installed"]:
-            raise ValueError(f"Whisper {variant.title()} 尚未安装")
-        if variant == "medium" and not self.embeddings.accelerator.gpu_device:
-            raise ValueError("Whisper Medium 需要可用的 Intel GPU")
-        if variant == "medium":
-            # Verify against an isolated Settings copy. The active global
-            # variant must remain unchanged until validation succeeds, or
-            # concurrent jobs and status requests can observe a half-switched
-            # model while the child process is still compiling.
-            self.speech.verify_variant_acceleration_isolated(variant)
-        self.settings.audio_model_variant = variant
-        self.speech.reset()
-        manifest = self._manifest()
-        components = dict(manifest.get("components") or {})
-        component = dict(components.get("audio") or {})
-        metadata = dict((component.get("variants") or {}).get(variant) or {})
-        component.update(metadata)
-        component["active_variant"] = variant
-        components["audio"] = component
-        manifest["components"] = components
-        self._write_manifest(manifest)
-        return self.audio_variants()[variant]
+            logger.warning("failed to clean up audio model artifacts", exc_info=True)
 
     def _install_official_component(
         self,
         component: str,
         progress: ProgressCallback | None,
-        *,
-        variant: str | None = None,
     ) -> dict:
-        if component not in {"visual", "ocr", "faces", "audio"}:
-            raise ValueError("模型组件必须是 visual、ocr、faces 或 audio")
+        if component not in {"visual", "ocr", "faces"}:
+            raise ValueError("模型组件必须是 visual、ocr 或 faces")
         original_progress = progress
         self.ensure_runtime(
             component,
@@ -1391,40 +1098,11 @@ class ModelManager:
                     self._report(progress, 0.08 + index * 0.2, f"下载人物识别文件 {index + 1}/4")
                     self._download_file(url, staged / name)
                 metadata = {"version": f"open-model-zoo-{MODEL_ZOO_VERSION}", "source": self.settings.model_zoo_url}
-            else:
-                audio_variant = variant or "small"
-                if audio_variant not in {"small", "medium"}:
-                    raise ValueError("音频模型变体必须是 small 或 medium")
-                repository = (
-                    self.settings.audio_medium_model if audio_variant == "medium" else self.settings.audio_model
-                )
-                audio_source = temporary / "audio-source"
-                self._report(progress, 0.05, f"下载 OpenVINO Whisper {audio_variant} 音频模型")
-                self._snapshot_with_retries(
-                    repository,
-                    audio_source,
-                    progress=progress,
-                    progress_value=0.08,
-                    label=f"Whisper {audio_variant.title()} 音频模型",
-                )
-                preexported = self._activate_downloaded_audio(audio_source, staged)
-                if not preexported:
-                    self._report(progress, 0.7, f"转换 Whisper {audio_variant} OpenVINO FP16")
-                    self._export_audio_model(audio_source, staged)
-                metadata = {
-                    "version": self._audio_version(repository, preexported=preexported),
-                    "source": f"{self.settings.model_hf_endpoint.rstrip('/')}/{repository}",
-                }
             self._report(progress, 0.9, f"校验并启用 {component} 模型")
-            manifest = (
-                self._activate_audio_variant(variant or "small", staged, metadata)
-                if component == "audio"
-                else self._activate_component(component, staged, metadata)
-            )
-            if component in {"visual", "audio"}:
+            manifest = self._activate_component(component, staged, metadata)
+            if component == "visual":
                 self._report(progress, 0.96, f"验证 {component} 推理设备")
-                if component != "audio" or (variant or "small") == self.settings.audio_model_variant:
-                    self.repair_component(component, progress)
+                self.repair_component(component, progress)
             self._report(progress, 0.99, f"{component} 模型已启用")
             return {"sha256": None, "manifest": manifest, "component": component}
         except (ValueError, RuntimeError):
@@ -1480,27 +1158,6 @@ class ModelManager:
                         raise RuntimeError("Hugging Face 多语言模型下载阶段失败，请检查镜像或代理") from exc
                     self._report(progress, 0.42, f"多语言模型下载失败，准备重试（{attempt}/3）")
                     time.sleep(0.25 * attempt)
-            self._report(progress, 0.58, "下载 OpenVINO Whisper small 音频模型")
-            audio_source = temporary / "audio-source"
-            for attempt in range(1, 4):
-                try:
-                    snapshot_download(
-                        self.settings.audio_model,
-                        local_dir=audio_source,
-                        endpoint=self.settings.model_hf_endpoint,
-                        proxies=self._hf_proxies(),
-                    )
-                    break
-                except Exception as exc:
-                    if attempt == 3:
-                        raise RuntimeError("Hugging Face 音频模型下载阶段失败，请检查镜像或代理") from exc
-                    self._report(progress, 0.58, f"音频模型下载失败，准备重试（{attempt}/3）")
-                    time.sleep(0.25 * attempt)
-            audio_target = extracted / "audio"
-            preexported_audio = self._activate_downloaded_audio(audio_source, audio_target)
-            if not preexported_audio:
-                self._report(progress, 0.68, "转换 Whisper small OpenVINO FP16")
-                self._export_audio_model(audio_source, audio_target)
             self._report(progress, 0.72, "安装 OCR 模型")
             rapid_root = Path(rapidocr_onnxruntime.__file__).parent / "models"
             ocr_target = extracted / "ocr"
@@ -1537,13 +1194,6 @@ class ModelManager:
                     ],
                 },
                 "ocr": {"version": "RapidOCR-PP-OCRv4", "source": RAPIDOCR_SOURCE},
-                "audio": {
-                    "version": self._audio_version(
-                        self.settings.audio_model,
-                        preexported=preexported_audio,
-                    ),
-                    "source": f"https://huggingface.co/{self.settings.audio_model}",
-                },
             }
             if faces.exists():
                 components["faces"] = {
@@ -1568,9 +1218,8 @@ class ModelManager:
             )
             self._report(progress, 0.94, "启用官方模型")
             self._activate(extracted)
-            self._report(progress, 0.97, "验证画面与音频推理设备")
+            self._report(progress, 0.97, "验证画面语义推理设备")
             self.repair_component("visual", progress)
-            self.repair_component("audio", progress)
             return {"sha256": None, "manifest": manifest}
         except (httpx.HTTPError, OSError) as exc:
             raise RuntimeError(self.friendly_download_error(exc)) from exc
@@ -1589,10 +1238,9 @@ class ModelManager:
         archive_path: Path | None = None,
         progress: ProgressCallback | None = None,
         component: str = "all",
-        variant: str | None = None,
     ) -> dict:
-        if component not in {"visual", "ocr", "faces", "audio", "all"}:
-            raise ValueError("模型组件必须是 visual、ocr、faces、audio 或 all")
+        if component not in {"visual", "ocr", "faces", "all"}:
+            raise ValueError("模型组件必须是 visual、ocr、faces 或 all")
         if component != "all" and (archive_path is not None or url):
             raise ValueError("自定义模型包只支持完整安装")
         if not self._mutation_lock.acquire(blocking=False):
@@ -1600,7 +1248,7 @@ class ModelManager:
         try:
             if component == "all":
                 original_progress = progress
-                components = ("visual", "ocr", "faces", "audio")
+                components = ("visual", "ocr", "faces")
                 for index, runtime_component in enumerate(components):
                     self.ensure_runtime(
                         runtime_component,
@@ -1618,7 +1266,7 @@ class ModelManager:
             if archive_path is not None:
                 return self._install_archive(archive_path, expected_sha256, progress)
             if component != "all":
-                return self._install_official_component(component, progress, variant=variant)
+                return self._install_official_component(component, progress)
             url = url or self.settings.model_bundle_url
             expected_sha256 = expected_sha256 or self.settings.model_bundle_sha256
             if url:
@@ -1721,12 +1369,10 @@ class ModelManager:
             self.ocr.reset()
         if component in {"faces", "all"}:
             self.faces.reset()
-        if component in {"audio", "all"} and self.speech is not None:
-            self.speech.reset()
 
     def uninstall(self, component: str) -> dict:
-        if component not in {"visual", "ocr", "faces", "audio", "all"}:
-            raise ValueError("模型组件必须是 visual、ocr、faces、audio 或 all")
+        if component not in {"visual", "ocr", "faces", "all"}:
+            raise ValueError("模型组件必须是 visual、ocr、faces 或 all")
         if not self._mutation_lock.acquire(blocking=False):
             raise ModelBusyError("已有模型安装或删除任务正在进行")
         try:
@@ -1773,45 +1419,6 @@ class ModelManager:
             self._invalidate_component_sizes()
             freed = max(0, before_size - self._directory_size(target))
             return {"component": component, "freed_bytes": freed, "component_versions": self.component_versions()}
-        finally:
-            self._mutation_lock.release()
-
-    def uninstall_audio_variant(self, variant: str) -> dict:
-        if variant not in {"small", "medium"}:
-            raise ValueError("音频模型变体必须是 small 或 medium")
-        if variant == self.settings.audio_model_variant:
-            raise ValueError("不能删除正在使用的音频模型，请先切换到另一个模型")
-        if not self._mutation_lock.acquire(blocking=False):
-            raise ModelBusyError("已有模型安装或删除任务正在进行")
-        try:
-            self._migrate_legacy_audio_layout()
-            path = self.settings.models_dir / "audio" / variant
-            before = self._directory_size(path)
-            quarantine = self.settings.models_dir / "audio" / f".{variant}.uninstall-{time.time_ns()}"
-            if path.exists():
-                path.rename(quarantine)
-            manifest = self._manifest()
-            component = dict((manifest.get("components") or {}).get("audio") or {})
-            variants = dict(component.get("variants") or {})
-            variants.pop(variant, None)
-            component["variants"] = variants
-            components = dict(manifest.get("components") or {})
-            components["audio"] = component
-            manifest["components"] = components
-            manifest["files"] = {
-                name: digest
-                for name, digest in dict(manifest.get("files") or {}).items()
-                if not str(name).startswith(f"audio/{variant}/")
-            }
-            try:
-                self._write_manifest(manifest)
-            except Exception:
-                if quarantine.exists() and not path.exists():
-                    quarantine.rename(path)
-                raise
-            shutil.rmtree(quarantine, ignore_errors=True)
-            self._invalidate_component_sizes()
-            return {"component": "audio", "variant": variant, "freed_bytes": before}
         finally:
             self._mutation_lock.release()
 

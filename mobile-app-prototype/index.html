@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23c93665'/%3E%3Cpath d='M18 18h8v28h-8zm13 0h17v7h-9v5h8v7h-8v9h-8z' fill='white'/%3E%3C/svg%3E">
+  <title>ImageFind Mobile Prototype</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!--
+    THESIS: 让私人影库拥有成熟移动视频产品的紧凑浏览节奏，同时把“根据证据找到准确时刻”放在所有机器分数之前。
+    OWN-WORLD: 近边缘双列内容、粉色主要操作、蓝色搜索与选择、暖白日常画布、深灰管理模式，以及两套克制的本地封面。
+    STORY: 用户快速浏览最近内容，用一句画面或字幕找到命中证据，从结果无缝回到播放器中的准确时间点；系统维护退到独立工作台。
+    FIRST VIEWPORT: 安全区内头像、胶囊搜索和资料库健康状态形成一行；横向频道、单一继续观看入口与近边缘双列最近内容紧随其后。
+    FORM: 用户明确指定的 Bilibili-like 紧凑结构，保留移动端熟悉度但不复制品牌资产、社区关系或公共指标；平板采用主从工作区。
+    FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, and DESIGN.md
+  -->
+  <svg class="icon-library" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.8 12 3l9 7.8v9.1a1.1 1.1 0 0 1-1.1 1.1h-5.4v-6.2h-5V21H4.1A1.1 1.1 0 0 1 3 19.9z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="7.3"/><path d="m16.3 16.3 4.4 4.4"/></symbol>
+    <symbol id="i-library" viewBox="0 0 24 24"><path d="M4 4.5h4v15H4zM10 4.5h4v15h-4zM16.2 5.2l3.6-.9 3.4 14.4-3.6.9z"/></symbol>
+    <symbol id="i-tools" viewBox="0 0 24 24"><path d="M13.9 6.2a5 5 0 0 0-6.1 6.1L3 17.1 6.9 21l4.8-4.8a5 5 0 0 0 6.1-6.1l-3 3-3.9-3.9z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3v14H7zM14 5h3v14h-3z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M20.8 5.8a5.5 5.5 0 0 0-7.8 0L12 6.9l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 22l8.8-8.4a5.5 5.5 0 0 0 0-7.8Z"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 2-2 5 4"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M5 17h14l-1.5-2.2V10a5.5 5.5 0 0 0-11 0v4.8zM10 20h4"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12m0 0 5-5m-5 5-5-5M4 20h16"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h7M11 17h7"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-7 7z"/><circle cx="8" cy="8" r="1"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M14 15.5a4.5 4.5 0 0 1 6.5 4"/></symbol>
+    <symbol id="i-collection" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 3v4m8-4v4M4 10h16"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.7 3 7.8 7.5 9.5 4.5-1.7 7.5-4.8 7.5-9.5V6z"/><path d="m9 12 2 2 4-5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 13.5v-3l-2.2-.7-.7-1.7 1.1-2-2.1-2.1-2 1.1-1.7-.7L10.5 2h-3l-.7 2.2-1.7.7-2-1.1L1 5.9l1.1 2-.7 1.7L0 10.5v3l2.2.7.7 1.7-1.1 2L3.9 20l2-1.1 1.7.7.9 2.4h3l.7-2.2 1.7-.7 2 1.1 2.1-2.1-1.1-2 .7-1.7z" transform="translate(2) scale(.84)"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8.2A7 7 0 0 1 18.8 9M17.9 15.8A7 7 0 0 1 5.2 15"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  </svg>
+
+  <div class="prototype-lab" id="prototypeLab">
+    <div class="lab-bar" aria-label="原型控制台">
+      <div class="lab-brand"><span class="lab-mark">IF</span><span><b>ImageFind</b><small>Mobile Prototype</small></span></div>
+      <div class="lab-controls">
+        <label>设备<select id="deviceSelect"><option value="iphone">iPhone 15 Pro</option><option value="android-phone">Pixel 9</option><option value="ipad">iPad Pro</option><option value="android-tablet">Android Tablet</option></select></label>
+        <label>平台<select id="platformSelect"><option value="ios">iOS</option><option value="android">Android</option></select></label>
+        <label>主题<select id="themeSelect"><option value="light">亮色</option><option value="dark">暗色</option></select></label>
+        <label>场景<select id="scenarioSelect"><option value="default">完整媒体库</option><option value="empty">首次空库</option><option value="offline">服务离线</option><option value="model-missing">模型缺失</option><option value="transfer-error">传输失败</option><option value="transfer-empty">没有传输任务</option><option value="transfer-downloads">下载任务</option><option value="transfer-filtered">筛选无结果</option><option value="transfer-scale">大量历史与失败</option><option value="jobs-empty">没有后台任务</option><option value="jobs-filtered">任务筛选无结果</option><option value="privacy">隐私遮罩</option></select></label>
+        <button class="lab-reset" id="resetButton" type="button">重置状态</button>
+      </div>
+    </div>
+    <main class="stage" id="stage">
+      <section class="device-frame" id="deviceFrame" aria-label="ImageFind 移动端原型">
+        <div class="device-sensor" aria-hidden="true"></div>
+        <div class="app-viewport" id="appViewport">
+          <div id="app"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast-region" id="toastRegion" role="status" aria-live="polite"></div>
+  <div class="sheet-layer" id="sheetLayer"></div>
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>

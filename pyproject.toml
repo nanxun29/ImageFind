@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "imagefind"
-version = "0.5.45"
+version = "0.5.50"
 description = "Private, local-first AI media library for fnOS"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

@@ -40,7 +40,8 @@ def _app(tmp_path: Path):
     return app, media, source_id, {"Authorization": f"Bearer {token}"}
 
 
-def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path):
+@pytest.mark.parametrize("cleanup", ["discard", "purge"])
+def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path, cleanup: str):
     app, media, source_id, headers = _app(tmp_path)
     payload = b"private-video-data" * 4096
 
@@ -86,6 +87,15 @@ def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path):
             download = await client.get(videos[0]["download_url"], headers=headers)
             assert download.content == payload
             assert "ABC-123.mp4" in download.headers["content-disposition"]
+            if cleanup == "discard":
+                app.state.services.uploads.discard(upload["id"])
+            else:
+                result = app.state.services.uploads.purge(scope="completed", older_than_days=0)
+                assert result["removed"] == 1
+            assert (media / "imports" / "ABC-123.mp4").read_bytes() == payload
+            remaining = (await client.get("/api/v1/videos", headers=headers)).json()
+            assert [video["id"] for video in remaining] == [video["id"] for video in videos]
+
 
     asyncio.run(scenario())
 
@@ -173,6 +183,60 @@ def test_upload_history_pagination_is_stable_and_keeps_global_status(tmp_path: P
         assert {item["id"] for item in first["status_items"]} == set(upload_ids[:3])
         assert isinstance(legacy, list) and len(legacy) == 4
         assert uploads.cached_paginate(1, 10) == first
+
+    asyncio.run(scenario())
+
+
+def test_upload_single_task_lookup_returns_public_state(tmp_path: Path):
+    app, _, source_id, headers = _app(tmp_path)
+    payload = b"resume-me" * 1024
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            upload = (
+                await client.post(
+                    "/api/v1/uploads",
+                    headers=headers,
+                    json={
+                        "source_id": source_id,
+                        "relative_path": "imports",
+                        "filename": "ABC-124.mp4",
+                        "size_bytes": len(payload),
+                    },
+                )
+            ).json()
+            created = await client.get(f"/api/v1/uploads/{upload['id']}", headers=headers)
+            assert created.status_code == 200
+            body = created.json()
+            assert body["id"] == upload["id"]
+            assert body["status"] == "receiving"
+            assert body["received_chunks"] == []
+            assert body["chunk_size"] == upload["chunk_size"]
+            assert body["total_chunks"] == upload["total_chunks"]
+            assert "temp_path" not in body and "target_key" not in body
+
+            chunk = await client.put(
+                f"/api/v1/uploads/{upload['id']}/chunks/0",
+                headers=headers,
+                content=payload,
+            )
+            assert chunk.status_code == 200
+            resumed = (await client.get(f"/api/v1/uploads/{upload['id']}", headers=headers)).json()
+            assert resumed["received_chunks"] == [0]
+            assert resumed["bytes_received"] == len(payload)
+
+            renamed = await client.patch(
+                f"/api/v1/uploads/{upload['id']}", headers=headers, json={"title": "续传标题"}
+            )
+            assert renamed.status_code == 200
+            assert (await client.get(f"/api/v1/uploads/{upload['id']}", headers=headers)).json()[
+                "title"
+            ] == "续传标题"
+
+            missing = await client.get("/api/v1/uploads/does-not-exist", headers=headers)
+            assert missing.status_code == 404
+            assert missing.json()["detail"] == "上传任务不存在"
 
     asyncio.run(scenario())
 
@@ -1069,3 +1133,195 @@ def test_single_worker_claims_heavy_jobs_in_queue_order(tmp_path: Path):
 
     assert transfer and transfer[0] == transfer_id
     assert general and general[0] == scan_id
+
+
+def test_upload_exposes_cover_from_cataloged_video(tmp_path: Path):
+    """入库完成的上传要能给出产出影片与首帧封面，界面才能显示真封面。"""
+
+    app, media, source_id, headers = _app(tmp_path)
+    payload = b"cover-me" * 1024
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            upload = (
+                await client.post(
+                    "/api/v1/uploads",
+                    headers=headers,
+                    json={
+                        "source_id": source_id,
+                        "relative_path": "imports",
+                        "filename": "cover-check.mp4",
+                        "size_bytes": len(payload),
+                    },
+                )
+            ).json()
+            upload_id = upload["id"]
+
+            # 尚未入库：没有产出影片，界面应回退到阶段序号块
+            created = (await client.get(f"/api/v1/uploads/{upload_id}", headers=headers)).json()
+            assert created["video_id"] is None
+            assert created["thumbnail_url"] is None
+            assert created["stage_label"] == "正在接收浏览器上传"
+
+            # 模拟入库完成：写入影片与两帧（乱序插入，取时间最早的一帧），并回填 video_id
+            video_id = "video-cover-check"
+            first_frame = "frame-cover-early"
+            later_frame = "frame-cover-late"
+            now = utcnow()
+            services = app.state.services
+            with services.db.transaction() as conn:
+                conn.execute(
+                    "INSERT INTO videos(id,source_id,source_key,display_name,location,fingerprint,"
+                    "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        video_id,
+                        source_id,
+                        "cover-check.mp4",
+                        "cover-check",
+                        str(media / "cover-check.mp4"),
+                        "fp-cover-check",
+                        now,
+                        now,
+                    ),
+                )
+                for frame_id, timestamp in ((later_frame, 9_000), (first_frame, 1_000)):
+                    conn.execute(
+                        "INSERT INTO frames(id,video_id,timestamp_ms,segment_start_ms,segment_end_ms,"
+                        "thumbnail_path,created_at) VALUES(?,?,?,?,?,?,?)",
+                        (frame_id, video_id, timestamp, 0, timestamp, f"{frame_id}.jpg", now),
+                    )
+                conn.execute(
+                    "UPDATE uploads SET video_id=?,status='completed',phase='ai_queued' WHERE id=?",
+                    (video_id, upload_id),
+                )
+
+            one = (await client.get(f"/api/v1/uploads/{upload_id}", headers=headers)).json()
+            assert one["video_id"] == video_id
+            assert one["thumbnail_url"] == f"/api/v1/frames/{first_frame}/thumbnail"
+            assert one["stage_label"] == "已加入媒体库，AI 已排队"
+
+            # 分页（列表批量取封面）也要带上
+            page = (await client.get("/api/v1/uploads?page=1&page_size=10", headers=headers)).json()
+            entry = next(item for item in page["items"] if item["id"] == upload_id)
+            assert entry["video_id"] == video_id
+            assert entry["thumbnail_url"] == f"/api/v1/frames/{first_frame}/thumbnail"
+
+            # 影片被删除后不得抛错，只是退化为没有封面
+            with services.db.transaction() as conn:
+                conn.execute("DELETE FROM videos WHERE id=?", (video_id,))
+            gone = (await client.get(f"/api/v1/uploads/{upload_id}", headers=headers)).json()
+            assert gone["video_id"] == video_id
+            assert gone["thumbnail_url"] is None
+
+    asyncio.run(scenario())
+
+
+def test_cancel_with_staging_cleanup_removes_copy_but_keeps_record(tmp_path: Path):
+    """新版「取消并清理暂存」：删除恢复副本，但保留已取消的任务记录。"""
+
+    app, _, source_id, headers = _app(tmp_path)
+    uploads = app.state.services.uploads
+    upload = uploads.create(source_id, "", "cleanup.mp4", 4)
+    uploads.receive_chunk(upload["id"], 0, b"data")
+    with uploads.db.read() as conn:
+        staging = Path(conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0])
+    assert staging.is_file()
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.delete(
+                f"/api/v1/uploads/{upload['id']}?purge_staging=true", headers=headers
+            )
+            assert response.status_code == 200
+            body = response.json()
+            assert body["status"] == "cancelled"
+            assert body["cleanup_state"] == "done"
+            assert body["freed_bytes"] >= 4
+            # 旧客户端不带 purge_staging 时仍是 204 语义。
+            legacy = await client.delete(f"/api/v1/uploads/{upload['id']}", headers=headers)
+            assert legacy.status_code == 204
+
+    asyncio.run(scenario())
+    assert not staging.exists()
+    with uploads.db.read() as conn:
+        row = conn.execute("SELECT status,cleanup_state FROM uploads WHERE id=?", (upload["id"],)).fetchone()
+    assert row is not None and row["status"] == "cancelled" and row["cleanup_state"] == "done"
+
+
+def test_staging_cleanup_waits_for_active_job_then_finishes(tmp_path: Path):
+    """在途转存还没退出时清理保持 pending，任务退出后由维护清理收尾。"""
+
+    app, _, source_id, _ = _app(tmp_path)
+    uploads = app.state.services.uploads
+    upload = uploads.create(source_id, "", "pending.mp4", 4)
+    uploads.receive_chunk(upload["id"], 0, b"data")
+    job_id = uploads.complete(upload["id"])["job_id"]
+    with uploads.db.transaction() as conn:
+        conn.execute("UPDATE jobs SET status='running' WHERE id=?", (job_id,))
+
+    status = uploads.cancel(upload["id"], purge_staging=True)
+    assert status["cleanup_state"] == "pending"
+    with uploads.db.read() as conn:
+        staging = Path(conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0])
+    assert staging.is_file()
+
+    uploads.cleanup()
+    assert staging.is_file()
+
+    with uploads.db.transaction() as conn:
+        conn.execute("UPDATE jobs SET status='cancelled' WHERE id=?", (job_id,))
+    uploads.cleanup()
+    assert not staging.exists()
+    with uploads.db.read() as conn:
+        assert conn.execute("SELECT cleanup_state FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0] == "done"
+
+
+def test_cleanup_staging_is_retryable_and_rejects_unfinished_tasks(tmp_path: Path):
+    app, _, source_id, headers = _app(tmp_path)
+    uploads = app.state.services.uploads
+    upload = uploads.create(source_id, "", "retry.mp4", 4)
+    uploads.receive_chunk(upload["id"], 0, b"data")
+    with uploads.db.read() as conn:
+        staging = Path(conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0])
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # 还没取消的任务不能清理暂存。
+            rejected = await client.post(f"/api/v1/uploads/{upload['id']}/cleanup", headers=headers)
+            assert rejected.status_code == 409
+            await client.delete(f"/api/v1/uploads/{upload['id']}", headers=headers)
+            retried = await client.post(f"/api/v1/uploads/{upload['id']}/cleanup", headers=headers)
+            assert retried.status_code == 200
+            assert retried.json()["cleanup_state"] == "done"
+
+    asyncio.run(scenario())
+    assert not staging.exists()
+
+
+def test_bulk_cancel_can_purge_staging(tmp_path: Path):
+    app, _, source_id, headers = _app(tmp_path)
+    uploads = app.state.services.uploads
+    upload = uploads.create(source_id, "", "bulk.mp4", 4)
+    uploads.receive_chunk(upload["id"], 0, b"data")
+    with uploads.db.read() as conn:
+        staging = Path(conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0])
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(
+                "/api/v1/uploads/bulk-actions",
+                headers=headers,
+                json={"upload_ids": [upload["id"]], "action": "cancel", "purge_staging": True},
+            )
+            assert response.status_code == 200
+            assert response.json()["results"] == [{"id": upload["id"], "ok": True}]
+
+    asyncio.run(scenario())
+    assert not staging.exists()
+    with uploads.db.read() as conn:
+        row = conn.execute("SELECT status,cleanup_state FROM uploads WHERE id=?", (upload["id"],)).fetchone()
+    assert row["status"] == "cancelled" and row["cleanup_state"] == "done"

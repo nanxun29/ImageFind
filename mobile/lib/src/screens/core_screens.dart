@@ -9,6 +9,7 @@ import '../api.dart';
 import '../models.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../video_actions.dart';
 import '../widgets.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -79,7 +80,7 @@ class HomeScreen extends ConsumerWidget {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                '搜画面、对白或人物',
+                                '搜画面、字幕或人物',
                                 overflow: TextOverflow.ellipsis,
                                 style: context.text.bodySmall?.copyWith(
                                   color: context.colors.onSurfaceVariant,
@@ -146,6 +147,8 @@ class HomeScreen extends ConsumerWidget {
                             items: value.continueWatching,
                             api: api,
                             maxItems: 6,
+                            onLongPress: (video) =>
+                                showVideoActions(context, ref, video),
                           ),
                         ],
                         SectionHeading(
@@ -154,7 +157,13 @@ class HomeScreen extends ConsumerWidget {
                           action: '查看全部',
                           onAction: () => context.go('/library'),
                         ),
-                        MediaGrid(items: value.recent, api: api, maxItems: 10),
+                        MediaGrid(
+                          items: value.recent,
+                          api: api,
+                          maxItems: 10,
+                          onLongPress: (video) =>
+                              showVideoActions(context, ref, video),
+                        ),
                         if (value.collections.isNotEmpty) ...[
                           const SectionHeading(title: '合集'),
                           _CollectionStrip(items: value.collections, api: api),
@@ -172,6 +181,8 @@ class HomeScreen extends ConsumerWidget {
                             items: value.unorganized,
                             api: api,
                             maxItems: 6,
+                            onLongPress: (video) =>
+                                showVideoActions(context, ref, video),
                           ),
                         ],
                       ],
@@ -279,7 +290,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     autofocus: false,
                     textInputAction: TextInputAction.search,
                     decoration: InputDecoration(
-                      hintText: '搜视频、对白或画面',
+                      hintText: '搜视频、字幕或画面',
                       prefixIcon: const Icon(Icons.search_rounded),
                       suffixIcon: IconButton(
                         onPressed: _pickImage,
@@ -309,7 +320,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 ('all', '综合'),
                 ('videos', '视频'),
                 ('visual', '画面'),
-                ('audio', '对白'),
                 ('ocr', '文字'),
                 ('person', '人物'),
               ])
@@ -341,7 +351,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ? const EmptyState(
                   icon: Icons.manage_search_rounded,
                   title: '找到记忆里的那一刻',
-                  message: '可以描述画面、输入对白、人物或片名；结果会告诉你为什么命中。',
+                  message: '可以描述画面、输入字幕文字、人物或片名；结果会告诉你为什么命中。',
                 )
               : filtered.isEmpty
               ? const EmptyState(
@@ -353,8 +363,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   padding: const EdgeInsets.fromLTRB(6, 4, 6, 22),
                   itemCount: filtered.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) =>
-                      _SearchHitCard(hit: filtered[index], api: api),
+                  itemBuilder: (context, index) => _SearchHitCard(
+                    hit: filtered[index],
+                    api: api,
+                    onLongPress: () =>
+                        showVideoActions(context, ref, filtered[index].video),
+                  ),
                 ),
         ),
       ],
@@ -452,15 +466,21 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 }
 
 class _SearchHitCard extends StatelessWidget {
-  const _SearchHitCard({required this.hit, required this.api});
+  const _SearchHitCard({
+    required this.hit,
+    required this.api,
+    required this.onLongPress,
+  });
   final SearchHit hit;
   final ImageFindApi api;
+  final VoidCallback onLongPress;
   @override
   Widget build(BuildContext context) => Material(
     color: context.colors.surface,
     borderRadius: BorderRadius.circular(14),
     child: InkWell(
       borderRadius: BorderRadius.circular(14),
+      onLongPress: onLongPress,
       onTap: () => context.push(
         '/player/${hit.video.id}?t=${hit.positionMs}',
         extra: hit.video,
@@ -591,7 +611,6 @@ class _SearchPreview extends StatelessWidget {
 
 String _kindLabel(String kind) => switch (kind) {
   'visual' => '画面语义',
-  'audio' => '对白',
   'subtitle' => '字幕',
   'ocr' => '画面文字',
   'person' => '人物',
@@ -599,13 +618,28 @@ String _kindLabel(String kind) => switch (kind) {
 };
 
 class LibraryScreen extends ConsumerStatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({super.key, this.initialTab});
+  final String? initialTab;
   @override
   ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
-  String tab = 'videos';
+  late String tab = _libraryTab(widget.initialTab);
+
+  @override
+  void didUpdateWidget(covariant LibraryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTab != null &&
+        widget.initialTab != oldWidget.initialTab) {
+      setState(() => tab = _libraryTab(widget.initialTab));
+    }
+  }
+
+  String _libraryTab(String? value) =>
+      {'videos', 'collections', 'series', 'people', 'tags'}.contains(value)
+      ? value!
+      : 'videos';
   @override
   Widget build(BuildContext context) {
     final api = ref.watch(apiProvider);
@@ -643,7 +677,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                 title: '资料库还是空的',
                 message: '先添加数据源并完成一次扫描。',
               )
-            : MediaGrid(items: items, api: api),
+            : MediaGrid(
+                items: items,
+                api: api,
+                onLongPress: (video) => showVideoActions(context, ref, video),
+              ),
       ),
     };
     return Scaffold(
@@ -911,7 +949,13 @@ class ProfileScreen extends ConsumerWidget {
                 AppListTile(
                   icon: Icons.dns_outlined,
                   title: ref.watch(apiProvider).serverRoot ?? '服务器',
-                  subtitle: 'ImageFind 直连模式',
+                  subtitle:
+                      Uri.tryParse(
+                            ref.watch(apiProvider).serverRoot ?? '',
+                          )?.scheme ==
+                          'http'
+                      ? 'HTTP 连接：加密直连密钥会在局域网明文传输'
+                      : 'ImageFind 直连模式',
                   onTap: () => showMessage(context, '服务器连接正常'),
                 ),
                 AppListTile(
@@ -1288,57 +1332,64 @@ class CollectionDetailScreen extends ConsumerWidget {
   final String id;
   final CollectionRecord? initial;
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    appBar: InlinePageHeader(
-      title: initial?.name ?? '合集',
-      actions: [
-        IconButton(
-          onPressed: () => showMessage(context, '合集操作'),
-          icon: const Icon(Icons.more_horiz_rounded),
-        ),
-      ],
-    ),
-    body: FutureBuilder<Map<String, dynamic>>(
-      future: ref.read(apiProvider).getMap('collections/$id'),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done)
-          return const Center(child: CircularProgressIndicator());
-        if (snapshot.hasError)
-          return EmptyState(
-            icon: Icons.cloud_off_outlined,
-            title: '无法载入合集',
-            message: '${snapshot.error}',
-          );
-        final data = snapshot.data ?? const {};
-        final collection = CollectionRecord.fromJson(data);
-        final videos = asJsonList(
-          data['videos'],
-        ).map(VideoRecord.fromJson).toList();
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-            12,
-            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-            24,
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(eventRevisionProvider);
+    return Scaffold(
+      appBar: InlinePageHeader(
+        title: initial?.name ?? '合集',
+        actions: [
+          IconButton(
+            onPressed: () => showMessage(context, '合集操作'),
+            icon: const Icon(Icons.more_horiz_rounded),
           ),
-          children: [
-            Text(collection.name, style: context.text.headlineMedium),
-            if (collection.description.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                collection.description,
-                style: context.text.bodyMedium?.copyWith(
-                  color: context.colors.onSurfaceVariant,
+        ],
+      ),
+      body: FutureBuilder<Map<String, dynamic>>(
+        future: ref.read(apiProvider).getMap('collections/$id'),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return EmptyState(
+              icon: Icons.cloud_off_outlined,
+              title: '无法载入合集',
+              message: '${snapshot.error}',
+            );
+          final data = snapshot.data ?? const {};
+          final collection = CollectionRecord.fromJson(data);
+          final videos = asJsonList(
+            data['videos'],
+          ).map(VideoRecord.fromJson).toList();
+          return ListView(
+            padding: EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+              12,
+              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+              24,
+            ),
+            children: [
+              Text(collection.name, style: context.text.headlineMedium),
+              if (collection.description.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  collection.description,
+                  style: context.text.bodyMedium?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
                 ),
+              ],
+              const SizedBox(height: 18),
+              MediaGrid(
+                items: videos,
+                api: ref.read(apiProvider),
+                onLongPress: (video) => showVideoActions(context, ref, video),
               ),
             ],
-            const SizedBox(height: 18),
-            MediaGrid(items: videos, api: ref.read(apiProvider)),
-          ],
-        );
-      },
-    ),
-  );
+          );
+        },
+      ),
+    );
+  }
 }
 
 class PersonDetailScreen extends ConsumerWidget {
@@ -1346,81 +1397,85 @@ class PersonDetailScreen extends ConsumerWidget {
   final String id;
   final PersonRecord? initial;
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    appBar: InlinePageHeader(
-      title: initial?.name ?? '人物',
-      actions: [
-        IconButton(
-          onPressed: () => showMessage(context, '人物编辑入口'),
-          icon: const Icon(Icons.more_horiz_rounded),
-        ),
-      ],
-    ),
-    body: FutureBuilder<List<VideoRecord>>(
-      future: ref.read(apiProvider).videos(query: {'has_people': true}),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done)
-          return const Center(child: CircularProgressIndicator());
-        if (snapshot.hasError)
-          return EmptyState(
-            icon: Icons.cloud_off_outlined,
-            title: '无法载入人物',
-            message: '${snapshot.error}',
-          );
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-            12,
-            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-            24,
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(eventRevisionProvider);
+    return Scaffold(
+      appBar: InlinePageHeader(
+        title: initial?.name ?? '人物',
+        actions: [
+          IconButton(
+            onPressed: () => showMessage(context, '人物编辑入口'),
+            icon: const Icon(Icons.more_horiz_rounded),
           ),
-          children: [
-            Row(
-              children: [
-                ClipOval(
-                  child: SizedBox(
-                    width: 72,
-                    height: 72,
-                    child: MediaCover(
-                      api: ref.read(apiProvider),
-                      url: initial?.thumbnailUrl,
-                      treatment: 1,
-                      borderRadius: 0,
+        ],
+      ),
+      body: FutureBuilder<List<VideoRecord>>(
+        future: ref.read(apiProvider).videos(query: {'has_people': true}),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done)
+            return const Center(child: CircularProgressIndicator());
+          if (snapshot.hasError)
+            return EmptyState(
+              icon: Icons.cloud_off_outlined,
+              title: '无法载入人物',
+              message: '${snapshot.error}',
+            );
+          return ListView(
+            padding: EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+              12,
+              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+              24,
+            ),
+            children: [
+              Row(
+                children: [
+                  ClipOval(
+                    child: SizedBox(
+                      width: 72,
+                      height: 72,
+                      child: MediaCover(
+                        api: ref.read(apiProvider),
+                        url: initial?.thumbnailUrl,
+                        treatment: 1,
+                        borderRadius: 0,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        initial?.name ?? '待命名人物',
-                        style: context.text.titleLarge,
-                      ),
-                      Text(
-                        '${initial?.faceCount ?? 0} 张人脸',
-                        style: context.text.bodySmall?.copyWith(
-                          color: context.colors.onSurfaceVariant,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          initial?.name ?? '待命名人物',
+                          style: context.text.titleLarge,
                         ),
-                      ),
-                    ],
+                        Text(
+                          '${initial?.faceCount ?? 0} 张人脸',
+                          style: context.text.bodySmall?.copyWith(
+                            color: context.colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                OutlinedButton(
-                  onPressed: () => showMessage(context, '人物重命名'),
-                  child: const Text('编辑'),
-                ),
-              ],
-            ),
-            const SectionHeading(title: '出现的视频'),
-            MediaGrid(
-              items: snapshot.data ?? const [],
-              api: ref.read(apiProvider),
-            ),
-          ],
-        );
-      },
-    ),
-  );
+                  OutlinedButton(
+                    onPressed: () => showMessage(context, '人物重命名'),
+                    child: const Text('编辑'),
+                  ),
+                ],
+              ),
+              const SectionHeading(title: '出现的视频'),
+              MediaGrid(
+                items: snapshot.data ?? const [],
+                api: ref.read(apiProvider),
+                onLongPress: (video) => showVideoActions(context, ref, video),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }

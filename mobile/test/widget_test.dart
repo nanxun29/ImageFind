@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:go_router/go_router.dart';
+import 'package:imagefind_mobile/src/api.dart';
 import 'package:imagefind_mobile/src/models.dart';
 import 'package:imagefind_mobile/src/screens/core_screens.dart';
 import 'package:imagefind_mobile/src/screens/shell.dart';
 import 'package:imagefind_mobile/src/theme.dart';
+import 'package:imagefind_mobile/src/widgets.dart';
 
 void main() {
   test('formats media duration', () {
@@ -46,7 +50,7 @@ void main() {
       ProviderScope(
         child: MaterialApp(
           theme: buildTheme(Brightness.light, TargetPlatform.android),
-          home: const AppShell(index: 1, child: SearchScreen()),
+          home: const AppShell.preview(index: 1, child: SearchScreen()),
         ),
       ),
     );
@@ -60,5 +64,117 @@ void main() {
     final navigation = tester.getRect(find.byType(NavigationBar));
     expect(navigation.left, 0);
     expect(navigation.right, 390);
+  });
+
+  testWidgets('primary navigation stays mounted while branches switch', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final router = GoRouter(
+      initialLocation: '/home',
+      routes: [
+        StatefulShellRoute.indexedStack(
+          builder: (_, _, shell) => AppShell(navigationShell: shell),
+          branches: [
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/home',
+                  builder: (_, _) => const Scaffold(body: Text('HOME')),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/search',
+                  builder: (_, _) => const Scaffold(body: Text('SEARCH')),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/library',
+                  builder: (_, _) => const Scaffold(body: Text('LIBRARY')),
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/profile',
+                  builder: (_, _) => const Scaffold(body: Text('PROFILE')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp.router(
+          theme: buildTheme(Brightness.light, TargetPlatform.android),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final navigationBefore = tester.element(
+      find.byKey(const ValueKey('primary-navigation-bar')),
+    );
+
+    await tester.tap(find.text('搜索').last);
+    await tester.pump();
+
+    final navigationAfter = tester.element(
+      find.byKey(const ValueKey('primary-navigation-bar')),
+    );
+    expect(identical(navigationBefore, navigationAfter), isTrue);
+    expect(find.text('SEARCH'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('video grid fits long titles at common widths and 200% text', (
+    tester,
+  ) async {
+    final api = ImageFindApi(const FlutterSecureStorage());
+    final videos = List.generate(
+      6,
+      (index) => VideoRecord(
+        id: 'video-$index',
+        title: '这是一个非常非常长的视频标题 Long video title number $index',
+        durationMs: 120000,
+      ),
+    );
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final width in [320.0, 390.0, 768.0]) {
+      tester.view.physicalSize = Size(width, 1200);
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light, TargetPlatform.android),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 1200),
+              textScaler: const TextScaler.linear(2),
+            ),
+            child: Scaffold(
+              body: SingleChildScrollView(
+                child: MediaGrid(items: videos, api: api),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'width=$width');
+    }
   });
 }

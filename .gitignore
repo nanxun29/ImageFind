@@ -28,6 +28,9 @@ vendor/
 .smoke-*/
 test-results/
 playwright-report/
+# 本地视觉快照基线与宿主平台强相关（字体渲染、抗锯齿）。
+# 仓库提交的是 CI 在 Linux 上生成的基线；本地生成的基线不入库。
+frontend/tests/__screenshots__/
 mytest/
 imagefind-frames-*/
 sshpass_*.deb

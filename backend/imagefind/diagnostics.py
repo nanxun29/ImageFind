@@ -10,6 +10,14 @@ from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from .database import utcnow
+
+
+def _is_streaming_path(path: str) -> bool:
+    """长连接端点（SSE）：不纳入慢请求统计。"""
+
+    return ("/v1/events" in path) or path.endswith("/events")
+
 
 class Diagnostics:
     def __init__(self) -> None:
@@ -69,9 +77,51 @@ class Diagnostics:
             "event_loop_max_lag_ms": round(max_lag, 2),
             "request_count_window": len(requests),
             "request_p95_ms": durations[p95_index] if durations else 0,
-            "slow_requests": [item for item in requests if item["duration_ms"] >= 1000][-30:],
+            # /v1/events 是长连接 SSE：它的"耗时"等于连接存活时间，会把慢请求指标彻底带偏。
+            # 这类流单独分类，不参与 slow_requests。
+            "slow_requests": [
+                item
+                for item in requests
+                if item["duration_ms"] >= 1000 and not _is_streaming_path(str(item["path"]))
+            ][-30:],
             "recent_errors": [item for item in requests if item["status"] >= 500][-20:],
         }
+
+
+class MaintenanceState:
+    """定时清理/清理最近一次运行的时间与数量（/v1/system/diagnostics 直接读它）。"""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._state: dict[str, Any] = {
+            "last_upload_cleanup_at": None,
+            "last_upload_cleanup_removed": 0,
+            "last_job_purge_at": None,
+            "last_job_purge_removed": 0,
+            "last_lost_process_recovery_at": None,
+            "last_lost_process_requeued": 0,
+            "last_lost_process_failed": 0,
+        }
+
+    def record_upload_cleanup(self, removed: int) -> None:
+        with self._guard:
+            self._state["last_upload_cleanup_at"] = utcnow()
+            self._state["last_upload_cleanup_removed"] = int(removed)
+
+    def record_job_purge(self, removed: int) -> None:
+        with self._guard:
+            self._state["last_job_purge_at"] = utcnow()
+            self._state["last_job_purge_removed"] = int(removed)
+
+    def record_lost_process_recovery(self, requeued: int, failed: int) -> None:
+        with self._guard:
+            self._state["last_lost_process_recovery_at"] = utcnow()
+            self._state["last_lost_process_requeued"] = int(requeued)
+            self._state["last_lost_process_failed"] = int(failed)
+
+    def status(self) -> dict[str, Any]:
+        with self._guard:
+            return dict(self._state)
 
 
 class ObservabilityMiddleware:

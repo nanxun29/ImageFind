@@ -326,24 +326,39 @@ class StorageUsageService:
 
     def _calculate(self) -> dict:
         disk = shutil.disk_usage(self.settings.data_dir)
-        data_total = _path_size(self.settings.data_dir)
+        all_roots = _dedupe_roots(
+            [
+                self.settings.data_dir,
+                self.settings.thumbnails_dir,
+                self.settings.covers_dir,
+                self.settings.uploads_dir,
+                self.settings.upload_staging_dir,
+                self.settings.upload_recovery_dir,
+                self.settings.download_staging_dir,
+                self.settings.remote_media_cache_dir,
+                self.settings.preview_dir,
+                self.settings.models_dir,
+                self.settings.model_downloads_dir,
+                self.settings.rclone_cache_dir,
+            ]
+        )
         postgres_total, ai_index_bytes = self._postgres_relation_bytes()
         database_bytes = max(0, postgres_total - ai_index_bytes)
 
         models, models_ok, models_reason = _root_size(self.settings.models_dir, missing_available=True)
-        thumbnails, thumbnails_ok, thumbnails_reason = _root_size(
-            self.settings.thumbnails_dir, missing_available=True
-        )
+        if not self.settings.model_downloads_dir.resolve().is_relative_to(self.settings.models_dir.resolve()):
+            models += _path_size(self.settings.model_downloads_dir)
+        thumbnails, thumbnails_ok, thumbnails_reason = _root_size(self.settings.thumbnails_dir, missing_available=True)
+        covers, covers_ok, covers_reason = _root_size(self.settings.covers_dir, missing_available=True)
+        thumbnails += covers
+        thumbnails_ok = thumbnails_ok and covers_ok
+        thumbnails_reason = thumbnails_reason or covers_reason
         preview, preview_ok, preview_reason = _root_size(self.settings.preview_dir, missing_available=True)
-        query_images, query_ok, query_reason = _root_size(
-            self.settings.uploads_dir, missing_available=True
-        )
+        query_images, query_ok, query_reason = _root_size(self.settings.uploads_dir, missing_available=True)
         remote_media, remote_media_ok, remote_media_reason = _root_size(
             self.settings.remote_media_cache_dir, missing_available=True
         )
-        upload_receive, upload_ok, upload_reason = _root_size(
-            self.settings.upload_staging_dir, missing_available=True
-        )
+        upload_receive, upload_ok, upload_reason = _root_size(self.settings.upload_staging_dir, missing_available=True)
         download_staging, download_ok, download_reason = _root_size(
             self.settings.download_staging_dir, missing_available=True
         )
@@ -395,9 +410,7 @@ class StorageUsageService:
         staging_size = sum(_path_size(path) for path in unique_staging)
         upload_children["openlist_local_staging"] = _entry(
             staging_size,
-            available=all(item.get("available", False) for item in staging_details)
-            if staging_details
-            else True,
+            available=all(item.get("available", False) for item in staging_details) if staging_details else True,
             reason="部分 OpenList 中转目录当前不可访问"
             if any(not item.get("available", False) for item in staging_details)
             else None,
@@ -413,6 +426,37 @@ class StorageUsageService:
         remote_total, remote_active, remote_reclaimable = self._child_total(remote_children)
         upload_total, upload_active, upload_reclaimable = self._child_total(upload_children)
 
+        recovery_bytes, recovery_missing, recovery_outside_data = self._recovery_usage()
+        # A terminal recovery file may share the receiving directory. Attribute
+        # its physical bytes once, according to the task rather than the folder.
+        with self.db.read() as conn:
+            recovery_rows = conn.execute(
+                "SELECT temp_path,external_local_path FROM uploads WHERE status IN ('failed','cancelled') OR recovery_state='available'"
+            ).fetchall()
+        recovery_paths = {
+            Path(row[column]).resolve()
+            for row in recovery_rows
+            for column in ("temp_path", "external_local_path")
+            if row[column]
+        }
+        attributed_roots = []
+        attributed_bytes = attributed_recovery = 0
+        for key, roots in (
+            ("upload_receive", [self.settings.upload_staging_dir]),
+            ("download_staging", [self.settings.download_staging_dir]),
+            ("encryption_work", [self.settings.rclone_dir / "local-encryption"]),
+            ("openlist_local_staging", unique_staging),
+        ):
+            attributed_roots = _dedupe_roots(attributed_roots + roots)
+            physical = sum(_path_size(root) for root in attributed_roots)
+            recovery = sum(
+                path.stat().st_size
+                for path in recovery_paths
+                if path.is_file() and any(path.is_relative_to(root) for root in attributed_roots)
+            )
+            upload_children[key]["bytes"] = max(0, physical - attributed_bytes - recovery + attributed_recovery)
+            attributed_bytes, attributed_recovery = physical, recovery
+        upload_total = max(0, attributed_bytes - attributed_recovery)
         categories: dict[str, dict] = {
             "database": _entry(database_bytes),
             "ai_index": _entry(ai_index_bytes, mode="pgvector"),
@@ -441,40 +485,98 @@ class StorageUsageService:
                 reclaimable_bytes=upload_reclaimable,
                 children=upload_children,
             ),
+            # 失败/取消上传保留的"恢复副本"（uploads.temp_path）。它们不落在来源子目录里，
+            # 过去没有任何分类统计它们 —— 线上 1.339 GB 的差额就是这些文件。
+            "upload_recovery": _entry(
+                recovery_bytes,
+                available=recovery_missing == 0,
+                reason="部分恢复副本文件已不存在" if recovery_missing else None,
+                reclaimable_bytes=recovery_bytes,
+            ),
         }
 
         managed_roots = _dedupe_roots(
             [
                 self.settings.models_dir,
+                self.settings.model_downloads_dir,
                 self.settings.thumbnails_dir,
+                self.settings.covers_dir,
                 self.settings.preview_dir,
                 self.settings.uploads_dir,
                 self.settings.remote_media_cache_dir,
                 self.settings.rclone_dir,
+                self.settings.rclone_cache_dir,
                 self.settings.upload_staging_dir,
+                self.settings.upload_recovery_dir,
                 self.settings.download_staging_dir,
             ]
         )
-        known_in_data = sum(
-            _path_size(path)
-            for path in managed_roots
-            if self.settings.data_dir in path.parents or path == self.settings.data_dir
+        physical_roots = _dedupe_roots(all_roots + unique_staging)
+        outside_copies = sum(
+            path.stat().st_size
+            for path in recovery_paths
+            if path.is_file() and not any(path.is_relative_to(root) for root in physical_roots)
         )
-        categories["other"] = _entry(max(0, data_total - known_in_data))
-        external_staging = sum(
-            _path_size(path)
-            for path in unique_staging
-            if self.settings.data_dir not in path.parents and path != self.settings.data_dir
-        )
-        app_bytes = data_total + postgres_total + external_staging
+        app_bytes = sum(_path_size(root) for root in physical_roots) + postgres_total + outside_copies
+        categories["other"] = _entry(max(0, app_bytes - sum(value["bytes"] for value in categories.values())))
         return {
             "schema_version": 2,
             "collected_at": datetime.now(UTC).isoformat(),
             "disk": {"total_bytes": disk.total, "used_bytes": disk.used, "available_bytes": disk.free},
             "app_bytes": app_bytes,
+            "disks": [
+                {
+                    "path": str(root),
+                    "total_bytes": shutil.disk_usage(root).total,
+                    "used_bytes": shutil.disk_usage(root).used,
+                    "available_bytes": shutil.disk_usage(root).free,
+                }
+                for root in managed_roots
+                if root.exists()
+            ],
             "categories": categories,
             "cached_seconds": self.cache_seconds,
         }
+
+    def _recovery_usage(self) -> tuple[int, int, int]:
+        """保留的恢复副本：返回（总字节, 文件缺失数, 位于 data_dir 之外的字节）。
+
+        统计口径 = "磁盘上真实存在的保留副本"：失败/取消的记录，或任何被标记为 available 的记录。
+        （历史行可能带着过期的 recovery_state，所以不能只看这个字段，否则又会漏统计。）
+        """
+
+        try:
+            with self.db.read() as conn:
+                rows = conn.execute(
+                    "SELECT temp_path,external_local_path FROM uploads WHERE (coalesce(temp_path,'')<>'' OR coalesce(external_local_path,'')<>'') "
+                    "AND (status IN ('failed','cancelled') OR recovery_state='available')"
+                ).fetchall()
+        except Exception:  # pragma: no cover - 统计失败不应该让整个端点 500
+            return 0, 0, 0
+        total = 0
+        missing = 0
+        outside = 0
+        paths = {
+            Path(str(row[column])).resolve()
+            for row in rows
+            for column in ("temp_path", "external_local_path")
+            if row[column]
+        }
+        for path in paths:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                missing += 1
+                continue
+            total += size
+            if self.settings.data_dir not in path.parents and path != self.settings.data_dir:
+                outside += size
+        return total, missing, outside
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._cached_at = 0
+            self._cached = None
 
     def usage(self, *, refresh: bool = False) -> dict:
         now = time.monotonic()

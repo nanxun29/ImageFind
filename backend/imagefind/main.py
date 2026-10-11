@@ -28,6 +28,7 @@ def create_app(settings=None):
     from .config import get_settings
     from .container import Services
     from .diagnostics import ObservabilityMiddleware
+    from .storage_locations import StorageGateMiddleware
     from .gateway import GatewayMountMiddleware
     from .webdav import api_router as webdav_api_router
     from .webdav import router as webdav_router
@@ -56,6 +57,7 @@ def create_app(settings=None):
     app.include_router(router)
     app.include_router(webdav_api_router)
     app.include_router(webdav_router)
+    app.add_middleware(StorageGateMiddleware, gate=services.storage_gate)
     app.add_middleware(
         GatewayMountMiddleware,
         socket_path=settings.gateway_socket,

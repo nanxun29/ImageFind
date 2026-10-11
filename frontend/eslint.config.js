@@ -4,7 +4,9 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", "tests/**/*.spec.ts"] },
+  // tools/ 是可选的设计核对脚本（Playwright + Node 环境，不在 src 的浏览器 globals 下），
+  // 不参与构建与交付产物，因此从 lint 范围排除。
+  { ignores: ["dist/**", "node_modules/**", "tests/**/*.spec.ts", "tools/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

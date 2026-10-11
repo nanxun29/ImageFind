@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -42,7 +43,15 @@ def _isolated_postgres_database(monkeypatch):
                 return existing[1]
             database_name = f"imagefind_test_{uuid.uuid4().hex[:24]}"
             with psycopg.connect(**admin_parameters, autocommit=True) as admin:
-                admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
+                template = os.environ.get("IMAGEFIND_TEST_POSTGRES_TEMPLATE", "").strip()
+                if template:
+                    admin.execute(
+                        sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+                            sql.Identifier(database_name), sql.Identifier(template)
+                        )
+                    )
+                else:
+                    admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
             conf_path = data_dir / ".postgres-client.conf"
             conf_path.parent.mkdir(parents=True, exist_ok=True)
             conf_path.write_text(
@@ -68,11 +77,18 @@ def _isolated_postgres_database(monkeypatch):
     finally:
         for database_name, _ in configurations.values():
             with psycopg.connect(**admin_parameters, autocommit=True) as admin:
-                admin.execute(
-                    sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(
-                        sql.Identifier(database_name)
-                    )
-                )
+                for attempt in range(50):
+                    try:
+                        admin.execute(
+                            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(database_name))
+                        )
+                        break
+                    except psycopg.errors.InsufficientPrivilege:
+                        # A limited CREATEDB role cannot terminate PostgreSQL's
+                        # autovacuum worker. Let that short-lived worker finish.
+                        if attempt == 49:
+                            raise
+                        time.sleep(0.1)
 
 
 @pytest.fixture(autouse=True)

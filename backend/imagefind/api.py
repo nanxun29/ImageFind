@@ -8,6 +8,8 @@ import os
 import secrets
 import shutil
 import sqlite3
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,14 +42,14 @@ from .collections import (
 )
 from .container import Services
 from .database import DEFAULT_TAG_GROUP_ID, utcnow
+from .direct_access import DirectAccessUnavailable
 from .downloads import Aria2Unavailable
 from .gateway import is_gateway_scope
 from .models import ModelBusyError
+from .recognition import recognition_config
 from .offline_helper import offline_helper_script
 from .remote import safe_relative_path
 from .security import LoginRateLimitError
-from .speech import SPEECH_INDEX_REVISION, SpeechStageError
-from .speech_quality import transcript_quality_state
 
 router = APIRouter(prefix="/api")
 API_READ_DEADLINE_SECONDS = 2.0
@@ -276,6 +278,7 @@ class SourceCapacityOverrideBody(BaseModel):
 
 
 class UploadCreateBody(BaseModel):
+    client_task_id: str | None = Field(default=None, min_length=1, max_length=128)
     source_id: str
     relative_path: str = Field(default="", max_length=4096)
     filename: str = Field(min_length=1, max_length=1024)
@@ -297,6 +300,26 @@ class UploadUpdateBody(BaseModel):
 
 class UploadBulkActionBody(BaseModel):
     upload_ids: list[str] = Field(min_length=1, max_length=200)
+    action: Literal["cancel", "retry", "discard"]
+    # 仅对 action="cancel" 生效：连同暂存与恢复副本一起清理，保留已取消的任务记录。
+    purge_staging: bool = False
+
+
+class UploadPurgeBody(BaseModel):
+    scope: Literal["failed", "cancelled", "completed", "terminal"] = "terminal"
+    older_than_days: int | None = Field(default=None, ge=0, le=3650)
+    include_recovery: bool = True
+    dry_run: bool = False
+
+
+class JobsPurgeBody(BaseModel):
+    scope: Literal["failed", "completed", "terminal"] = "terminal"
+    older_than_days: int | None = Field(default=None, ge=0, le=3650)
+    dry_run: bool = False
+
+
+class JobsBulkActionBody(BaseModel):
+    job_ids: list[str] = Field(min_length=1, max_length=200)
     action: Literal["cancel", "retry"]
 
 
@@ -347,7 +370,7 @@ class SearchBody(BaseModel):
     sort: Literal["relevance", "newest", "duration"] = "relevance"
     limit: int = Field(default=50, ge=1, le=100)
     cursor: str | None = None
-    recognition_types: list[Literal["visual", "ocr", "person", "audio", "subtitle", "metadata"]] | None = None
+    recognition_types: list[Literal["visual", "ocr", "person", "subtitle", "metadata"]] | None = None
 
 
 class PersonBody(BaseModel):
@@ -370,13 +393,19 @@ class TokenBody(BaseModel):
 
 
 class ModelInstallBody(BaseModel):
-    component: Literal["visual", "ocr", "faces", "audio", "all"] = "all"
-    variant: Literal["small", "medium"] | None = None
+    component: Literal["visual", "ocr", "faces", "all"] = "all"
     url: str | None = None
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
 
 
+class RecognitionConfigBody(BaseModel):
+    visual: bool | None = None
+    ocr: bool | None = None
+    faces: bool | None = None
+
+
 class ModelConfigBody(BaseModel):
+    recognition_enabled: RecognitionConfigBody | None = None
     hf_endpoint: str | None = Field(default=None, min_length=8, max_length=2048)
     pip_index_url: str | None = Field(default=None, min_length=8, max_length=2048)
     pytorch_index_url: str | None = Field(default=None, max_length=2048)
@@ -385,16 +414,6 @@ class ModelConfigBody(BaseModel):
     proxy_username: str | None = Field(default=None, max_length=500)
     proxy_password: str | None = Field(default=None, max_length=2000)
     clear_proxy_password: bool = False
-
-
-class SpeechConfigBody(BaseModel):
-    language_policy: Literal["zh_priority", "auto", "zh"] | None = None
-    quality_profile: Literal["speed", "balanced", "accuracy"] | None = None
-    model_variant: Literal["small", "medium"] | None = None
-
-
-class TranscriptReindexBody(BaseModel):
-    language: Literal["auto", "zh", "en", "ja", "ko"] | None = None
 
 
 class ResourcePolicyBody(BaseModel):
@@ -484,6 +503,10 @@ class MarkerUpdateBody(BaseModel):
 
 class PreviewBody(BaseModel):
     start_ms: int = Field(default=0, ge=0)
+
+
+class DirectAccessBody(BaseModel):
+    purpose: Literal["playback", "download"]
 
 
 class TagGroupCreateBody(BaseModel):
@@ -1155,9 +1178,13 @@ def videos(
     sort: Literal["updated", "added", "last_played", "collection"] = "updated",
     limit: int = 100,
     offset: int = 0,
+    video_id: str | None = None,
 ):
     args: list[object] = []
     filters: list[str] = ["v.available=1"]
+    if video_id:
+        filters.append("v.id=?")
+        args.append(video_id)
     if source_id:
         filters.append("v.source_id=?")
         args.append(source_id)
@@ -1215,13 +1242,24 @@ def videos(
         filters.append("s.kind='webdav' AND coalesce(s.config_json::jsonb ->> 'driver','webdav')='webdav'")
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
     ordering = {
-        "updated": "v.updated_at DESC",
-        "added": "v.created_at DESC",
-        "last_played": "vs.last_played_at DESC",
+        "updated": "v.updated_at DESC,v.id",
+        "added": "v.created_at DESC,v.id",
+        "last_played": "vs.last_played_at DESC,v.id",
         "collection": "cv.position,cv.added_at,v.id",
     }[sort]
     if sort == "collection" and collection_id is None:
         raise HTTPException(422, "sort=collection 需要 collection_id")
+    collection_filter = ""
+    if collection_id is not None:
+        collection_filter = " AND cv0.collection_id=?"
+        args.insert(0, collection_id)
+    elif series and series.strip():
+        collection_filter = " AND lower(c0.name)=lower(?)"
+        args.insert(0, series.strip())
+    collection_join = ("LEFT JOIN LATERAL (SELECT cv0.* FROM collection_videos cv0 "
+        "JOIN collections c0 ON c0.id=cv0.collection_id WHERE cv0.video_id=v.id"
+        + collection_filter + " ORDER BY cv0.added_at,cv0.collection_id LIMIT 1) cv ON true "
+        "LEFT JOIN collections c ON c.id=cv.collection_id ")
     args.extend([min(max(limit, 1), 500), max(offset, 0)])
     tag_items_by_video: dict[str, list[dict]] = {}
     with app.db.read() as conn:
@@ -1229,7 +1267,7 @@ def videos(
             "SELECT v.id,v.source_id,v.display_name,v.source_key,v.size_bytes,v.modified_at,v.duration_ms,"
             "v.width,v.height,v.codec,v.container,v.status,v.available,v.error,v.created_at,v.updated_at,"
             "v.fingerprint,v.basic_fingerprint,v.visual_model_version,v.ocr_model_version,v.faces_model_version,"
-            "s.name AS source_name,"
+            "(SELECT version FROM video_covers WHERE video_id=v.id) AS cover_version,s.name AS source_name,"
             "s.kind AS source_kind,s.config_json,vm.title,vm.catalog_code,vm.studio,"
             "coalesce(c.name,vm.series) AS series,c.id AS collection_id,c.name AS collection_name,"
             "cv.position AS collection_position,vm.release_date,"
@@ -1241,7 +1279,7 @@ def videos(
             "coalesce(vs.liked,0) AS liked,coalesce(vs.favorited,0) AS favorited,"
             "coalesce(vs.progress_ms,0) AS progress_ms,coalesce(vs.completed,0) AS completed,vs.last_played_at "
             "FROM videos v JOIN sources s ON s.id=v.source_id LEFT JOIN video_metadata vm ON vm.video_id=v.id "
-            "LEFT JOIN collection_videos cv ON cv.video_id=v.id LEFT JOIN collections c ON c.id=cv.collection_id "
+            f"{collection_join}"
             "LEFT JOIN video_state vs ON vs.video_id=v.id "
             f"{where} ORDER BY {ordering} LIMIT ? OFFSET ?",
             args,
@@ -1272,7 +1310,7 @@ def videos(
         item["tags"] = tag_names.split("||") if tag_names else []
         item["tag_items"] = tag_items_by_video.get(item["id"], [])
         frame_id = item.pop("frame_id")
-        item["thumbnail_url"] = f"/api/v1/frames/{frame_id}/thumbnail" if frame_id else None
+        item["thumbnail_url"] = (f"/api/v1/videos/{item['id']}/cover?v={item['cover_version']}" if item["cover_version"] else f"/api/v1/frames/{frame_id}/thumbnail" if frame_id else None)
         item["playback_url"] = f"/api/v1/videos/{item['id']}/stream"
         item["download_url"] = f"/api/v1/videos/{item['id']}/download"
         item["source_driver"] = config.get("driver", item["source_kind"])
@@ -1296,8 +1334,21 @@ def videos(
     return result
 
 
+@router.get("/v1/videos/{video_id}")
+def video_detail(
+    video_id: str,
+    app: Annotated[Services, Depends(services)],
+    current_user: Annotated[dict, Depends(require_auth)],
+):
+    items = videos(app, current_user, video_id=video_id, limit=1)
+    if not items:
+        raise HTTPException(404, "视频不存在")
+    return items[0]
+
+
 COLLECTION_SELECT = (
     "SELECT c.id,c.name,c.description,c.cover_video_id,c.created_at,c.updated_at,"
+    "(SELECT '/api/v1/videos/' || vc.video_id || '/cover?v=' || vc.version FROM video_covers vc WHERE vc.video_id=coalesce(c.cover_video_id,(SELECT ordered.video_id FROM collection_videos ordered WHERE ordered.collection_id=c.id ORDER BY ordered.position,ordered.added_at LIMIT 1))) AS custom_cover_url,"
     "count(cv.video_id) AS video_count,coalesce(sum(CASE WHEN v.available=1 THEN v.duration_ms ELSE 0 END),0) "
     "AS duration_ms,(SELECT f.id FROM frames f WHERE f.video_id=coalesce(c.cover_video_id,"
     "(SELECT ordered.video_id FROM collection_videos ordered WHERE ordered.collection_id=c.id "
@@ -1315,7 +1366,7 @@ def _collection_payload(row: sqlite3.Row) -> dict:
         "cover_video_id": row["cover_video_id"],
         "video_count": int(row["video_count"] or 0),
         "duration_ms": int(row["duration_ms"] or 0),
-        "thumbnail_url": f"/api/v1/frames/{row['frame_id']}/thumbnail" if row["frame_id"] else None,
+        "thumbnail_url": row["custom_cover_url"] or (f"/api/v1/frames/{row['frame_id']}/thumbnail" if row["frame_id"] else None),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -1769,6 +1820,65 @@ def bulk_video_series(
     return {"updated": updated, "series": series, "collection_id": collection_id}
 
 
+_TTL_STATUS_LOCK = threading.Lock()
+_TTL_STATUS_CACHE: dict[str, tuple[float, object]] = {}
+
+
+def _ttl_status(app, key: str, ttl: float, producer):
+    """昂贵的只读状态端点的极短 TTL 缓存（空 key = 强制刷新，不进缓存）。
+
+    缓存按 app 实例分键：同一个进程里可能存在多个 Services（测试、多配置实例），
+    用同一个键会把上一个实例的快照喂给下一个实例。
+    """
+
+    if not key:
+        return producer()
+    cache_key = f"{id(app)}:{key}"
+    now = time.monotonic()
+    with _TTL_STATUS_LOCK:
+        hit = _TTL_STATUS_CACHE.get(cache_key)
+        if hit is not None and now - hit[0] < ttl:
+            return hit[1]
+    value = producer()
+    with _TTL_STATUS_LOCK:
+        _TTL_STATUS_CACHE[cache_key] = (now, value)
+        while len(_TTL_STATUS_CACHE) > 16:
+            _TTL_STATUS_CACHE.pop(next(iter(_TTL_STATUS_CACHE)))
+    return value
+
+
+_JOB_LANES = ("ai", "transfer", "download", "scan")
+
+
+def _parse_csv(value: str | None, allowed: tuple[str, ...], label: str) -> tuple[str, ...]:
+    """把逗号分隔的查询参数解析成去重元组；未知取值直接 422。"""
+
+    if not value:
+        return ()
+    names = tuple(dict.fromkeys(name.strip() for name in value.split(",") if name.strip()))
+    unknown = [name for name in names if name not in allowed]
+    if unknown:
+        raise HTTPException(422, f"未知的{label}：{'、'.join(unknown)}")
+    return names
+
+
+_JOB_STATUSES = ("queued", "running", "completed", "failed", "cancelled")
+
+
+def _parse_job_statuses(value: str | None) -> tuple[str, ...]:
+    return _parse_csv(value, _JOB_STATUSES, "任务状态")
+
+
+def _parse_job_lanes(value: str | None) -> tuple[str, ...]:
+    """把 ``lanes=ai,scan`` 解析成通道元组；未知通道直接 422。
+
+    任务中心只拥有部分通道（上传与下载归上传中心），所以它按多通道取数，
+    这样 total 与 retryable_failed_count 天然只覆盖页面上真正拥有的行。
+    """
+
+    return _parse_csv(value, _JOB_LANES, "任务通道")
+
+
 @router.get("/v1/jobs")
 async def jobs(
     app: Annotated[Services, Depends(services)],
@@ -1777,13 +1887,102 @@ async def jobs(
     page: int | None = None,
     page_size: int = 10,
     lane: Literal["ai", "transfer", "download", "scan"] | None = None,
+    lanes: str | None = None,
     status: Literal["queued", "running", "completed", "failed", "cancelled"] | None = None,
+    statuses: str | None = None,
+    q: str | None = None,
+    sort: Literal["recent", "oldest", "failed_first"] | None = None,
 ):
+    selected = _parse_job_lanes(lanes)
+    selected_statuses = _parse_job_statuses(statuses)
     if page is not None:
         if page < 1 or page_size < 1 or page_size > 50:
             raise HTTPException(422, "page 必须大于 0，page_size 必须在 1–50 之间")
-        return await _background_api(app.jobs.paginate, page, page_size, lane=lane, status=status)
-    return await _background_api(app.jobs.list, limit, lane=lane, status=status)
+        return await _background_api(
+            app.jobs.paginate,
+            page,
+            page_size,
+            lane=lane,
+            lanes=selected,
+            status=status,
+            statuses=selected_statuses,
+            query=q,
+            sort=sort,
+        )
+    return await _background_api(
+        app.jobs.list,
+        limit,
+        lane=lane,
+        lanes=selected,
+        status=status,
+        statuses=selected_statuses,
+        query=q,
+        sort=sort,
+    )
+
+
+@router.get("/v1/jobs/{job_id}")
+def job_status(job_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    with app.db.read() as conn:
+        row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "任务不存在")
+        return app.jobs._public(row)
+
+
+@router.post("/v1/jobs/purge")
+def purge_jobs(
+    body: JobsPurgeBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """按范围清理终态后台任务；dry_run=true 时只预览（job_ids 最多 50 条）。"""
+
+    try:
+        return app.jobs.purge(
+            scope=body.scope,
+            older_than_days=body.older_than_days,
+            dry_run=body.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/v1/jobs/bulk-actions")
+def bulk_job_actions(
+    body: JobsBulkActionBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """批量取消/重试后台任务：单条失败不影响其余（与上传批量动作同形状）。"""
+
+    results = []
+    for job_id in dict.fromkeys(body.job_ids):
+        try:
+            if body.action == "cancel":
+                app.jobs.request_cancel(job_id)
+            else:
+                app.jobs.retry(job_id)
+            results.append({"id": job_id, "ok": True})
+        except (KeyError, ValueError) as exc:
+            results.append({"id": job_id, "ok": False, "error": str(exc) or "后台任务不存在"})
+    return {"results": results}
+
+
+@router.delete("/v1/jobs/{job_id}", status_code=204)
+def delete_job(
+    job_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """删除一条终态任务；未结束的任务必须先取消（409）。"""
+
+    try:
+        app.jobs.delete(job_id)
+    except KeyError as exc:
+        raise HTTPException(404, "后台任务不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.post("/v1/jobs/retry-failed", status_code=202)
@@ -1791,8 +1990,10 @@ async def retry_failed_jobs(
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
     lane: Literal["ai", "transfer", "download", "scan"] | None = None,
+    lanes: str | None = None,
 ):
-    return await _background_api(app.jobs.retry_failed, lane=lane)
+    selected = _parse_job_lanes(lanes)
+    return await _background_api(app.jobs.retry_failed, lane=lane, lanes=selected)
 
 
 @router.post("/v1/jobs/{job_id}/retry", status_code=202)
@@ -1893,50 +2094,6 @@ async def events(
 async def search(
     body: SearchBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
 ):
-    rebuild = app.db.setting("audio_rebuild", {})
-    if isinstance(rebuild, dict) and rebuild.get("status") in {"running", "failed"}:
-        if rebuild.get("status") == "running":
-            with app.db.read() as conn:
-                remaining = int(
-                    conn.execute(
-                        "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision<?",
-                        (SPEECH_INDEX_REVISION,),
-                    ).fetchone()[0]
-                )
-                active = int(
-                    conn.execute(
-                        "SELECT count(*) FROM jobs WHERE kind='transcribe_audio' AND status IN ('queued','running')"
-                    ).fetchone()[0]
-                )
-                failed = int(
-                    conn.execute(
-                        "SELECT count(*) FROM jobs WHERE kind='transcribe_audio' AND status='failed' AND finished_at>=?",  # noqa: E501
-                        (rebuild.get("started_at") or "",),
-                    ).fetchone()[0]
-                )
-            if active == 0:
-                status = "completed" if remaining == 0 else "failed"
-                rebuild = {
-                    **rebuild,
-                    "status": status,
-                    "remaining": remaining,
-                    "failed_jobs": failed,
-                    "finished_at": utcnow(),
-                }
-                app.db.set_setting("audio_rebuild", rebuild)
-        if rebuild.get("status") == "completed":
-            rebuild = {}
-        else:
-            requested = set(body.recognition_types or [])
-            if "audio" in requested:
-                message = (
-                    "音频索引全库重建存在失败任务，修复前音频搜索保持暂停"
-                    if rebuild.get("status") == "failed"
-                    else "音频索引正在全库重建，音频搜索暂时不可用"
-                )
-                raise HTTPException(409, message)
-            if body.recognition_types is None:
-                body.recognition_types = ["visual", "ocr", "person", "subtitle", "metadata"]
     image_path = None
     if body.image_id:
         if not app.embeddings.status()["visual_ready"]:
@@ -1977,7 +2134,7 @@ async def search(
         cjk = sum("\u3400" <= character <= "\u9fff" for character in compact)
         if compact and ((cjk == len(compact) and cjk < 2) or (cjk == 0 and len(compact) < 3)):
             result["query_notice"] = (
-                "关键词过短，仅进行精确人物、标签和标题匹配；搜索语音/OCR 至少输入 2 个汉字或 3 个拉丁字符。"
+                "关键词过短，仅进行精确人物、标签和标题匹配；搜索文字/OCR 至少输入 2 个汉字或 3 个拉丁字符。"
             )
         return result
     except ValueError as exc:
@@ -1986,320 +2143,47 @@ async def search(
         raise HTTPException(409, "以图搜图需要画面语义模型，请先在设置中安装模型包") from exc
 
 
-def _audio_job_for_video(conn, video_id: str):
-    return conn.execute(
-        "SELECT j.id,j.status,j.progress,j.message,j.error,j.created_at,j.started_at,j.finished_at "
-        "FROM jobs j JOIN job_resources r ON r.job_id=j.id "
-        "WHERE r.resource_type='video' AND r.resource_id=? AND j.kind='transcribe_audio' "
-        "ORDER BY CASE j.status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,j.created_at DESC LIMIT 1",
-        (video_id,),
-    ).fetchone()
-
-
-@router.get("/v1/search/coverage")
-def search_coverage(
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-):
-    version = app.models.runnable_component_versions().get("audio")
-    with app.db.read() as conn:
-        total = int(conn.execute("SELECT count(*) FROM videos WHERE available=1").fetchone()[0])
-        indexed = int(
-            conn.execute(
-                "SELECT count(*) FROM videos WHERE available=1 AND audio_model_version=?",
-                (version or "",),
-            ).fetchone()[0]
-        )
-        searchable = int(
-            conn.execute(
-                "SELECT count(*) FROM videos v WHERE v.available=1 "
-                "AND EXISTS(SELECT 1 FROM text_entries e WHERE e.video_id=v.id AND e.kind='audio' "
-                "AND coalesce(e.quality_score,1)>=0.55)"
-            ).fetchone()[0]
-        )
-        empty = int(
-            conn.execute(
-                "SELECT count(*) FROM videos v WHERE v.available=1 AND v.audio_model_version=? "
-                "AND NOT EXISTS(SELECT 1 FROM text_entries e WHERE e.video_id=v.id AND e.kind='audio')",
-                (version or "",),
-            ).fetchone()[0]
-        )
-        states = {
-            row["status"]: int(row["amount"])
-            for row in conn.execute(
-                "SELECT j.status,count(DISTINCT r.resource_id) AS amount FROM jobs j "
-                "JOIN job_resources r ON r.job_id=j.id AND r.resource_type='video' "
-                "JOIN videos v ON v.id=r.resource_id AND v.available=1 "
-                "WHERE j.kind='transcribe_audio' AND j.status IN ('queued','running') GROUP BY j.status"
-            ).fetchall()
-        }
-        failed = int(
-            conn.execute(
-                "SELECT count(DISTINCT r.resource_id) FROM jobs j "
-                "JOIN job_resources r ON r.job_id=j.id AND r.resource_type='video' "
-                "JOIN videos v ON v.id=r.resource_id AND v.available=1 "
-                "WHERE j.kind='transcribe_audio' AND j.status='failed' "
-                "AND NOT EXISTS(SELECT 1 FROM jobs active JOIN job_resources ar ON ar.job_id=active.id "
-                "WHERE ar.resource_type='video' AND ar.resource_id=r.resource_id "
-                "AND active.kind='transcribe_audio' AND active.status IN ('queued','running')) "
-                "AND coalesce(v.audio_model_version,'')<>?",
-                (version or "",),
-            ).fetchone()[0]
-        )
-        low_quality = int(
-            conn.execute(
-                "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision<? "
-                "AND (audio_rejected_segments>0 OR audio_quality_score<0.55)",
-                (SPEECH_INDEX_REVISION,),
-            ).fetchone()[0]
-        )
-    return {
-        "available": bool(version),
-        "model_version": version,
-        "total": total,
-        "indexed": indexed,
-        "searchable": searchable,
-        "empty": empty,
-        "queued": states.get("queued", 0),
-        "running": states.get("running", 0),
-        "failed": failed,
-        "low_quality": low_quality,
-        "pending": max(0, total - indexed - states.get("queued", 0) - states.get("running", 0) - failed),
-        "percent": round(searchable / total * 100, 1) if total else 100.0,
-        "current_model_percent": round(indexed / total * 100, 1) if total else 100.0,
-    }
-
-
-@router.get("/v1/speech/config")
-def speech_config(
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-):
-    return {
-        "language_policy": app.settings.audio_language_policy,
-        "quality_profile": app.settings.audio_quality_profile,
-        "model_variant": app.settings.audio_model_variant,
-        "index_revision": SPEECH_INDEX_REVISION,
-    }
-
-
-@router.patch("/v1/speech/config")
-def update_speech_config(
-    body: SpeechConfigBody,
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-):
-    if body.language_policy is not None:
-        app.settings.audio_language_policy = body.language_policy
-    if body.quality_profile is not None:
-        app.settings.audio_quality_profile = body.quality_profile
-    variant_changed = body.model_variant is not None and body.model_variant != app.settings.audio_model_variant
-    if variant_changed:
-        try:
-            app.models.set_audio_variant(body.model_variant)
-        except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except ModelUnavailable as exc:
-            raise HTTPException(409, str(exc)) from exc
-        except SpeechStageError as exc:
-            detail = " ".join(str(exc).split())[:500]
-            stage = f"{exc.stage} · " if exc.stage else ""
-            raise HTTPException(409, f"音频模型 GPU 验证失败：{stage}{detail}") from exc
-        except TimeoutError as exc:
-            raise HTTPException(409, f"音频模型 GPU 验证超时：{' '.join(str(exc).split())[:500]}") from exc
-        except Exception as exc:
-            raise HTTPException(409, f"音频模型 GPU 验证失败：{type(exc).__name__}") from exc
-    value = {
-        "language_policy": app.settings.audio_language_policy,
-        "quality_profile": app.settings.audio_quality_profile,
-        "model_variant": app.settings.audio_model_variant,
-        "index_revision": SPEECH_INDEX_REVISION,
-    }
-    app.db.set_setting("speech_config", value)
-    if variant_changed:
-        app.reconcile_ai()
-    return value
-
-
-@router.post("/v1/speech/reconcile", status_code=202)
-def reconcile_speech_quality(
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-):
-    result = app.reconcile_audio_quality()
-    queued = app.reconcile_ai()
-    return {**result, "queued": len(queued)}
-
-
-@router.post("/v1/speech/rebuild", status_code=202)
-def rebuild_all_speech(
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-):
-    if not app.models.runnable_component_versions().get("audio"):
-        raise HTTPException(409, "Small 音频模型尚未安装")
-    if app.settings.audio_model_variant != "small":
-        try:
-            app.models.set_audio_variant("small")
-        except (ValueError, ModelUnavailable, SpeechStageError) as exc:
-            raise HTTPException(409, str(exc)) from exc
-    cancelled = app.jobs.cancel_by_kind("transcribe_audio")
-    with app.db.transaction() as conn:
-        total = int(conn.execute("SELECT count(*) FROM videos WHERE available=1").fetchone()[0])
-        conn.execute("UPDATE videos SET audio_model_version=NULL,audio_index_revision=0 WHERE available=1")
-    state = {
-        "status": "running",
-        "model_variant": "small",
-        "index_revision": SPEECH_INDEX_REVISION,
-        "total": total,
-        "started_at": utcnow(),
-    }
-    app.db.set_setting("audio_rebuild", state)
-    queued = app.reconcile_ai()
-    return {**state, "cancelled": len(cancelled), "queued": len(queued)}
-
-
-@router.get("/v1/speech/rebuild")
-def speech_rebuild_status(
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-):
-    state = app.db.setting("audio_rebuild", {"status": "idle"})
-    if not isinstance(state, dict) or state.get("status") != "running":
-        return state
-    with app.db.read() as conn:
-        completed = int(
-            conn.execute(
-                "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision>=?",
-                (SPEECH_INDEX_REVISION,),
-            ).fetchone()[0]
-        )
-        remaining = int(
-            conn.execute(
-                "SELECT count(*) FROM videos WHERE available=1 AND audio_index_revision<?",
-                (SPEECH_INDEX_REVISION,),
-            ).fetchone()[0]
-        )
-        active = int(
-            conn.execute(
-                "SELECT count(*) FROM jobs WHERE kind='transcribe_audio' AND status IN ('queued','running')"
-            ).fetchone()[0]
-        )
-    state = {**state, "completed": completed, "remaining": remaining, "active_jobs": active}
-    if remaining == 0 and active == 0:
-        state = {**state, "status": "completed", "finished_at": utcnow()}
-        app.db.set_setting("audio_rebuild", state)
-    return state
-
-
-@router.get("/v1/videos/{video_id}/transcript")
-def video_transcript(
-    video_id: str,
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-    page: int = 1,
-    page_size: int = 50,
-):
-    page = max(1, page)
-    page_size = min(100, max(1, page_size))
-    version = app.models.runnable_component_versions().get("audio")
-    with app.db.read() as conn:
-        video = conn.execute(
-            "SELECT id,audio_model_version,audio_detected_language,audio_quality_score,"
-            "audio_rejected_segments,audio_quality_flags_json,audio_index_revision "
-            "FROM videos WHERE id=? AND available=1",
-            (video_id,),
-        ).fetchone()
-        if not video:
-            raise HTTPException(404, "视频不存在")
-        total = int(
-            conn.execute(
-                "SELECT count(*) FROM text_entries WHERE video_id=? AND kind='audio' "
-                "AND coalesce(quality_score,1)>=0.55",
-                (video_id,),
-            ).fetchone()[0]
-        )
-        rows = conn.execute(
-            "SELECT id,start_ms,end_ms,raw_text,language,quality_score FROM text_entries "
-            "WHERE video_id=? AND kind='audio' AND coalesce(quality_score,1)>=0.55 "
-            "ORDER BY start_ms,id LIMIT ? OFFSET ?",
-            (video_id, page_size, (page - 1) * page_size),
-        ).fetchall()
-        job = _audio_job_for_video(conn, video_id)
-    current = bool(version and video["audio_model_version"] == version)
+@router.post("/v1/videos/{video_id}/cover", status_code=202)
+async def set_video_cover(video_id: str, app: Annotated[Services, Depends(services)],
+                          _: Annotated[dict, Depends(require_auth)],
+                          file: UploadFile | None = File(default=None), timestamp_ms: int | None = Form(default=None)):
+    from .covers import MAX_COVER_BYTES
     try:
-        quality_flags = json.loads(video["audio_quality_flags_json"] or "[]")
-        if not isinstance(quality_flags, list):
-            quality_flags = []
-    except (TypeError, json.JSONDecodeError):
-        quality_flags = []
-    quality_state = transcript_quality_state(
-        video["audio_quality_score"],
-        total,
-        int(video["audio_rejected_segments"] or 0),
-        quality_flags,
-    )
-    repeated_phrases = []
-    for flag in quality_flags:
-        if not isinstance(flag, str) or not flag.startswith("repeated_phrase:"):
-            continue
-        try:
-            phrase, count = flag.removeprefix("repeated_phrase:").rsplit(":", 1)
-            repeated_phrases.append({"text": phrase, "count": int(count)})
-        except (TypeError, ValueError):
-            continue
-    if job and job["status"] in {"queued", "running"}:
-        status = job["status"]
-    elif current:
-        status = quality_state
-    elif job and job["status"] == "failed":
-        status = "failed"
-    elif not version:
-        status = "unavailable"
-    else:
-        status = "pending"
-    return {
-        "status": status,
-        "model_version": version,
-        "indexed_version": video["audio_model_version"],
-        "detected_language": video["audio_detected_language"],
-        "quality_score": video["audio_quality_score"],
-        "quality_state": quality_state
-        if int(video["audio_index_revision"] or 0) >= SPEECH_INDEX_REVISION
-        else "legacy",
-        "rejected_segments": int(video["audio_rejected_segments"] or 0),
-        "quality_flags": quality_flags,
-        "aggregate_risk": quality_state == "low_quality",
-        "repeated_phrases": repeated_phrases,
-        "quality_score_semantics": "rule_check",
-        "items": [dict(row) for row in rows],
-        "page": page,
-        "page_size": page_size,
-        "total": total,
-        "pages": max(1, (total + page_size - 1) // page_size),
-        "job": dict(job) if job else None,
-    }
+        data = await file.read(MAX_COVER_BYTES + 1) if file else None
+        return await asyncio.to_thread(app.covers.submit, video_id, data, timestamp_ms)
+    except KeyError as exc:
+        raise HTTPException(404, "视频不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
-@router.post("/v1/videos/{video_id}/transcript/reindex", status_code=202)
-def reindex_video_transcript(
-    video_id: str,
-    app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_auth)],
-    body: TranscriptReindexBody | None = None,
-):
-    if not app.models.runnable_component_versions().get("audio"):
-        raise HTTPException(409, "音频识别模型尚未安装")
-    with app.db.read() as conn:
-        if not conn.execute("SELECT 1 FROM videos WHERE id=? AND available=1", (video_id,)).fetchone():
-            raise HTTPException(404, "视频不存在")
-    payload = {"video_id": video_id}
-    if body and body.language and body.language != "auto":
-        payload["language"] = body.language
-    job_id = app.jobs.enqueue("transcribe_audio", payload, dedupe_key=f"audio:{video_id}", priority=0)
-    with app.db.read() as conn:
-        row = conn.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
-    return {"job_id": job_id, "status": row["status"] if row else "queued"}
+@router.post("/v1/videos/{video_id}/cover/preview")
+async def preview_video_cover(video_id: str, timestamp_ms: Annotated[int, Form()], app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    try:
+        data = await asyncio.to_thread(app.covers.preview, video_id, timestamp_ms)
+        return Response(content=data, media_type="image/webp", headers={"Cache-Control": "no-store"})
+    except KeyError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, "无法截取当前画面，请重试或上传图片") from exc
+
+
+@router.delete("/v1/videos/{video_id}/cover", status_code=204)
+def restore_video_cover(video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    try:
+        app.covers.restore(video_id)
+    except KeyError as exc:
+        raise HTTPException(404, "视频不存在") from exc
+
+
+@router.get("/v1/videos/{video_id}/cover")
+def video_cover(video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_media_auth)]):
+    path = app.covers.read(video_id)
+    if path is None or not path.is_file():
+        raise HTTPException(404, "自定义封面不存在")
+    return Response(content=path.read_bytes(), media_type="image/webp", headers={"Cache-Control": "private, max-age=0, must-revalidate"})
 
 
 @router.get("/v1/frames/{frame_id}/thumbnail")
@@ -2550,6 +2434,53 @@ async def stream_video(
     return StreamingResponse(local_stream(), status_code=status_code, headers=headers)
 
 
+async def _direct_video_access(
+    video_id: str,
+    purpose: Literal["playback", "download"],
+    response: Response,
+    app: Services,
+):
+    try:
+        result = await asyncio.to_thread(app.direct_access.resolve, video_id, purpose)
+    except KeyError as exc:
+        raise HTTPException(404, "视频不存在") from exc
+    except DirectAccessUnavailable as exc:
+        raise HTTPException(
+            409,
+            {"code": "direct_access_unavailable", "message": str(exc)},
+        ) from exc
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        raise HTTPException(
+            502,
+            {"code": "direct_access_failed", "message": str(exc)},
+        ) from exc
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return result
+
+
+@router.get("/v1/videos/{video_id}/direct-access")
+async def get_direct_video_access(
+    video_id: str,
+    response: Response,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    purpose: Literal["playback", "download"],
+):
+    return await _direct_video_access(video_id, purpose, response, app)
+
+
+@router.post("/v1/videos/{video_id}/direct-access")
+async def post_direct_video_access(
+    video_id: str,
+    body: DirectAccessBody,
+    response: Response,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    return await _direct_video_access(video_id, body.purpose, response, app)
+
+
 @router.get("/v1/videos/{video_id}/download")
 async def download_video(
     video_id: str,
@@ -2674,6 +2605,18 @@ async def list_uploads(
     return await _background_api_with_fallback(app.uploads.list, app.uploads.cached_list, limit)
 
 
+@router.get("/v1/uploads/{upload_id}")
+def get_upload(
+    upload_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    try:
+        return app.uploads.get_public(upload_id)
+    except KeyError as exc:
+        raise HTTPException(404, "上传任务不存在") from exc
+
+
 @router.post("/v1/uploads", status_code=201)
 def create_upload(
     body: UploadCreateBody,
@@ -2692,6 +2635,7 @@ def create_upload(
             body.collection_parent_id,
             body.tag_ids,
             content_sha256=body.sha256,
+            client_task_id=body.client_task_id,
         )
     except KeyError as exc:
         raise HTTPException(404, "数据源不存在") from exc
@@ -2754,14 +2698,40 @@ def complete_upload(
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.delete("/v1/uploads/{upload_id}", status_code=204)
+@router.delete("/v1/uploads/{upload_id}")
 def cancel_upload(
     upload_id: str,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    purge_staging: bool = False,
 ):
+    """取消上传。
+
+    旧客户端不传 ``purge_staging``，得到原来的 204 语义（恢复副本保留）；
+    新版界面传 ``purge_staging=true``，返回可查询的清理状态。
+    """
+
     try:
-        app.uploads.cancel(upload_id)
+        result = app.uploads.cancel(upload_id, purge_staging=purge_staging)
+    except KeyError as exc:
+        raise HTTPException(404, "上传任务不存在") from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if purge_staging:
+        return result
+    return Response(status_code=204)
+
+
+@router.post("/v1/uploads/{upload_id}/cleanup")
+def cleanup_upload_staging(
+    upload_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """重试「取消并清理暂存」；失败时界面用它带着原因为用户提供重试入口。"""
+
+    try:
+        return app.uploads.cleanup_staging(upload_id)
     except KeyError as exc:
         raise HTTPException(404, "上传任务不存在") from exc
     except ValueError as exc:
@@ -2792,13 +2762,34 @@ def bulk_upload_actions(
     for upload_id in dict.fromkeys(body.upload_ids):
         try:
             if body.action == "cancel":
-                app.uploads.cancel(upload_id)
+                app.uploads.cancel(upload_id, purge_staging=body.purge_staging)
+            elif body.action == "discard":
+                app.uploads.discard(upload_id)
             else:
                 app.uploads.retry(upload_id)
             results.append({"id": upload_id, "ok": True})
         except (KeyError, ValueError) as exc:
             results.append({"id": upload_id, "ok": False, "error": str(exc) or "上传任务不存在"})
     return {"results": results}
+
+
+@router.post("/v1/uploads/purge")
+def purge_uploads(
+    body: UploadPurgeBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """按范围清理上传记录；include_recovery 时同时删除保留的恢复副本文件。"""
+
+    try:
+        return app.uploads.purge(
+            scope=body.scope,
+            older_than_days=body.older_than_days,
+            include_recovery=body.include_recovery,
+            dry_run=body.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/v1/downloads/runtime")
@@ -4175,6 +4166,43 @@ def revoke_token(
     app.auth.revoke_api_token(token_id)
 
 
+class StorageMigrationBody(BaseModel):
+    target: str = Field(min_length=1, max_length=4096)
+    categories: list[str] = Field(min_length=1, max_length=10)
+    retry: bool = False
+
+
+@router.get("/v1/storage/locations")
+def storage_locations(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    return app.storage_locations.status()
+
+
+@router.post("/v1/storage/locations/migrate", status_code=202)
+def migrate_storage(body: StorageMigrationBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    try:
+        return app.storage_locations.start(body.target, list(dict.fromkeys(body.categories)), retry=body.retry)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.post("/v1/storage/locations/cleanup")
+def cleanup_storage_copies(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    try:
+        return app.storage_locations.cleanup()
+    except (ValueError, OSError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get("/v1/storage/content-hashes")
+def content_hash_status(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    return app.content_hashes.status()
+
+
+@router.post("/v1/storage/content-hashes/{action}")
+def content_hash_action(action: Literal["start", "pause", "resume"], app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    return app.content_hashes.action(action)
+
+
 @router.get("/v1/storage/usage")
 def storage_usage(
     app: Annotated[Services, Depends(services)],
@@ -4182,7 +4210,9 @@ def storage_usage(
     refresh: bool = False,
 ):
     try:
-        return app.storage_usage.usage(refresh=refresh)
+        # 30 秒 TTL：/v1/storage/usage 本身就很贵（实时统计目录），快照语义足够。
+        producer = lambda: app.storage_usage.usage(refresh=refresh)  # noqa: E731
+        return _ttl_status(app, "storage_usage" if not refresh else "", 30.0, producer)
     except OSError as exc:
         raise HTTPException(500, "无法统计应用存储占用") from exc
 
@@ -4286,6 +4316,30 @@ def configure_system_resources(
         raise HTTPException(400, str(exc)) from exc
 
 
+@router.post("/v1/system/resources/pause")
+def pause_system_resources(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """手动暂停后台任务（等价于 PATCH /v1/system/resources {"manual_pause": true}）。"""
+
+    app.resources.set_manual_pause(True)
+    status = app.resources.status()
+    return {"manual_pause": bool(status.get("manual_pause")), "pressure_reason": status.get("pressure_reason")}
+
+
+@router.post("/v1/system/resources/resume")
+def resume_system_resources(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    """恢复被手动暂停的后台任务（清除 manual_pause）。"""
+
+    app.resources.set_manual_pause(False)
+    status = app.resources.status()
+    return {"manual_pause": bool(status.get("manual_pause")), "pressure_reason": status.get("pressure_reason")}
+
+
 @router.post("/v1/system/resources/cache/cleanup")
 def cleanup_remote_cache(
     app: Annotated[Services, Depends(services)],
@@ -4314,6 +4368,7 @@ def system_diagnostics(
         "database": {**app.db.status(), "activity": app.db.activity()},
         "inference": app.inference.status(),
         "events": app.events.status(),
+        **app.maintenance.status(),
     }
 
 
@@ -4323,7 +4378,8 @@ def model_status(
     _: Annotated[dict, Depends(require_auth)],
     summary: bool = True,
 ):
-    return app.models.status(summary=summary)
+    # 30 秒 TTL：/v1/models 需要探测运行时组件，逐次探活会把 P95 拉到秒级。
+    return {**_ttl_status(app, f"models:{summary}", 30.0, lambda: app.models.status(summary=summary)), "recognition_enabled": recognition_config(app.db)}
 
 
 @router.get("/v1/models/offline-helper")
@@ -4353,6 +4409,16 @@ def configure_models(
         if parsed.query or parsed.fragment:
             raise HTTPException(400, f"{label}不能包含查询参数或片段")
         return normalized
+
+    if body.recognition_enabled is not None:
+        flags = recognition_config(app.db)
+        updates = body.recognition_enabled.model_dump(exclude_none=True)
+        manual = set(app.db.setting("recognition_manual_pending", []))
+        manual.update(key for key, value in updates.items() if value and not flags[key])
+        manual.difference_update(key for key, value in updates.items() if not value)
+        flags.update(body.recognition_enabled.model_dump(exclude_none=True))
+        app.db.set_setting("recognition_enabled", flags)
+        app.db.set_setting("recognition_manual_pending", sorted(manual))
 
     endpoint = app.settings.model_hf_endpoint
     if body.hf_endpoint is not None:
@@ -4406,6 +4472,7 @@ def configure_models(
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     return {
+        "recognition_enabled": recognition_config(app.db),
         "hf_endpoint": endpoint,
         "pip": {"index_url": pip_index, "pytorch_index_url": pytorch_index},
         "proxy": app.models.proxy_config(),
@@ -4422,10 +4489,9 @@ def test_model_proxy(
 
 @router.delete("/v1/models/{component}")
 def uninstall_models(
-    component: Literal["visual", "ocr", "faces", "audio", "all"],
+    component: Literal["visual", "ocr", "faces", "all"],
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
-    variant: Literal["small", "medium"] | None = None,
 ):
     with app.db.read() as conn:
         active = conn.execute(
@@ -4434,14 +4500,7 @@ def uninstall_models(
     if active:
         raise HTTPException(409, "模型正在安装，暂时不能删除")
     try:
-        if variant and component != "audio":
-            raise HTTPException(400, "模型变体只适用于音频模型")
-        if component == "audio" and variant:
-            return app.models.uninstall_audio_variant(variant)
-        cancelled_audio_jobs = app.jobs.cancel_by_kind("transcribe_audio") if component in {"audio", "all"} else []
-        result = app.models.uninstall(component)
-        result["cancelled_audio_jobs"] = len(cancelled_audio_jobs)
-        return result
+        return app.models.uninstall(component)
     except ModelBusyError as exc:
         raise HTTPException(409, str(exc)) from exc
     except (ValueError, OSError) as exc:
@@ -4481,43 +4540,24 @@ def reconcile_index(
 def install_models(
     body: ModelInstallBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
 ):
-    if body.variant and body.component != "audio":
-        raise HTTPException(400, "模型变体只适用于音频模型")
     if body.component != "all" and (body.url or body.sha256):
         raise HTTPException(400, "自定义地址或校验值只支持完整模型包安装")
     custom_bundle = bool(body.url or app.settings.model_bundle_url)
     if body.component == "all" and custom_bundle:
-        cancelled_audio_jobs = app.jobs.cancel_by_kind("transcribe_audio")
         job_id = app.jobs.enqueue("install_models", body.model_dump(), dedupe_key="install-models")
-        return {"job_id": job_id, "job_ids": {"all": job_id}, "cancelled_audio_jobs": len(cancelled_audio_jobs)}
+        return {"job_id": job_id, "job_ids": {"all": job_id}}
 
     status = app.models.status()
     ready = {
         "visual": bool(status["visual_ready"]),
         "ocr": bool(status["ocr_ready"]),
         "faces": bool(status["faces_ready"]),
-        "audio": bool(status["audio_ready"]),
     }
     operational = status.get("operational_components") or {}
     health = status.get("component_health") or {}
-    components = list(("visual", "ocr", "faces", "audio")) if body.component == "all" else [body.component]
-    cancelled_audio_jobs = (
-        app.jobs.cancel_by_kind("transcribe_audio")
-        if "audio" in components and (body.variant is None or body.variant == app.settings.audio_model_variant)
-        else []
-    )
+    components = list(("visual", "ocr", "faces")) if body.component == "all" else [body.component]
     job_ids = {}
     for component in components:
-        if component == "audio" and body.variant:
-            variant_status = (status.get("audio_variants") or {}).get(body.variant) or {}
-            if variant_status.get("installed"):
-                continue
-            job_ids[f"audio:{body.variant}"] = app.jobs.enqueue(
-                "install_models",
-                {"component": "audio", "variant": body.variant},
-                dedupe_key=f"install-model:audio:{body.variant}",
-            )
-            continue
         if ready[component] and operational.get(component):
             continue
         if not ready[component] or health.get(component, {}).get("state") in {"outdated", "damaged"}:
@@ -4535,7 +4575,6 @@ def install_models(
     return {
         "job_id": next(iter(job_ids.values()), None),
         "job_ids": job_ids,
-        "cancelled_audio_jobs": len(cancelled_audio_jobs),
     }
 
 
@@ -4562,7 +4601,7 @@ async def upload_model_bundle(
         raise HTTPException(400, "Content-Length 无效") from exc
     if declared > maximum:
         raise HTTPException(413, f"模型包不能超过 {app.settings.model_upload_gb:g} GiB")
-    downloads = app.settings.data_dir / "downloads"
+    downloads = app.settings.model_downloads_dir
     downloads.mkdir(parents=True, exist_ok=True)
     reserve = int(app.settings.upload_reserve_gb * 1024**3)
     if declared and declared + reserve > shutil.disk_usage(downloads).free:
@@ -4591,7 +4630,6 @@ async def upload_model_bundle(
             {"archive_path": str(final_path), "sha256": actual},
             dedupe_key="install-models",
         )
-        cancelled_audio_jobs = app.jobs.cancel_by_kind("transcribe_audio")
         with app.db.read() as conn:
             queued = conn.execute("SELECT payload_json FROM jobs WHERE id=?", (job_id,)).fetchone()
         queued_payload = json.loads(queued["payload_json"]) if queued else {}
@@ -4603,7 +4641,6 @@ async def upload_model_bundle(
             "filename": filename,
             "size_bytes": total,
             "sha256": actual,
-            "cancelled_audio_jobs": len(cancelled_audio_jobs),
         }
     except Exception:
         path.unlink(missing_ok=True)

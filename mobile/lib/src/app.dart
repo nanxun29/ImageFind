@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -10,6 +11,8 @@ import 'screens/shell.dart';
 import 'screens/workbench_screens.dart';
 import 'state.dart';
 import 'theme.dart';
+import 'upload_engine.dart';
+import 'transfer_host.dart';
 
 class ImageFindApp extends ConsumerStatefulWidget {
   const ImageFindApp({super.key});
@@ -18,27 +21,73 @@ class ImageFindApp extends ConsumerStatefulWidget {
 }
 
 class _ImageFindAppState extends ConsumerState<ImageFindApp> {
+  StreamSubscription<void>? _transferOpens;
+  bool _pendingTransferOpen = false;
+  @override
+  void initState() {
+    super.initState();
+    if (AndroidTransferHost.supported) {
+      _transferOpens = AndroidTransferHost.instance.opens.stream.listen((_) {
+        _pendingTransferOpen = true;
+        _openTransferCenter();
+      });
+    }
+  }
+
+  void _openTransferCenter() {
+    if (_pendingTransferOpen &&
+        mounted &&
+        ref.read(sessionProvider).stage == SessionStage.authenticated) {
+      _pendingTransferOpen = false;
+      _router.go('/manage/transfers');
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_transferOpens?.cancel());
+    _router.dispose();
+    super.dispose();
+  }
+
   late final GoRouter _router = GoRouter(
     initialLocation: '/splash',
     routes: [
       GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
       GoRoute(path: '/connect', builder: (_, _) => const ConnectScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
-      GoRoute(
-        path: '/home',
-        builder: (_, _) => const AppShell(index: 0, child: HomeScreen()),
-      ),
-      GoRoute(
-        path: '/search',
-        builder: (_, _) => const AppShell(index: 1, child: SearchScreen()),
-      ),
-      GoRoute(
-        path: '/library',
-        builder: (_, _) => const AppShell(index: 2, child: LibraryScreen()),
-      ),
-      GoRoute(
-        path: '/profile',
-        builder: (_, _) => const AppShell(index: 3, child: ProfileScreen()),
+      StatefulShellRoute.indexedStack(
+        builder: (_, _, navigationShell) =>
+            AppShell(navigationShell: navigationShell),
+        branches: [
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/home', builder: (_, _) => const HomeScreen()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/library',
+                builder: (_, state) =>
+                    LibraryScreen(initialTab: state.uri.queryParameters['tab']),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: '/profile',
+                builder: (_, _) => const ProfileScreen(),
+              ),
+            ],
+          ),
+        ],
       ),
       GoRoute(
         path: '/player/:id',
@@ -96,8 +145,14 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<SessionState>(sessionProvider, (_, _) => _router.refresh());
+    ref.listen<SessionState>(sessionProvider, (_, _) {
+      _router.refresh();
+      _openTransferCenter();
+    });
     ref.watch(eventSyncProvider);
+    // Kept alive app-wide so a cold start reconnects interrupted uploads
+    // instead of leaving them on the server until their staging space expires.
+    ref.watch(deviceUploadProvider);
     final themeMode = ref.watch(themeModeProvider);
     return MaterialApp.router(
       title: 'ImageFind',

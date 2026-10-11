@@ -2,12 +2,16 @@
 
 ImageFind 是面向 fnOS/NAS 的私有 AI 媒体库。它提供类似视频网站的浏览、在线播放、上传、
 下载和资料管理体验，可索引本地目录、通用 WebDAV、AList 直连库与 AList 加密库，并通过
-中英文关键词、番号/演员/标签、OCR/字幕/音频语音、查询图片和已命名人物定位到视频中的具体时间片段。
+中英文关键词、番号/演员/标签、OCR/字幕、查询图片和已命名人物定位到视频中的具体时间片段。
 
-> 当前版本为可侧载验证的 `0.5.45`。应用声明 fnOS Python 3.12 和 PostgreSQL 依赖，核心运行环境离线安装，
+> 当前版本为可侧载验证的 `0.5.50`。应用声明 fnOS Python 3.12 和 PostgreSQL 依赖，核心运行环境离线安装，
 > PyTorch、OpenVINO 和各类 AI 依赖在安装对应模型时按需下载；AI 模型权重可在“设置”中
 > 按组件下载、通过离线脚本准备或上传完整模型包。
 > 上传、移动和回收站操作只会对明确启用写入的资料库生效。
+
+## Web 界面设计迁移
+
+正式前端已接入已确认的蓝色媒体库设计；手机采用顶部导航、轻量视频流与按需展开的管理面板。实施范围、截图和测试边界见 [迁移清单](docs/redesign/migration-checklist.md) 与 [验证报告](docs/redesign/verification.md)。独立 HTML 原型仍位于 `prototype/web-redesign/`，不会连接真实后端。
 
 ## 本地开发
 
@@ -184,14 +188,8 @@ fnOS 全新安装时必须输入两次 ImageFind 管理员密码。升级向导�
 fnOS 安装包包含 Web 服务与 PostgreSQL 客户端运行依赖，数据库和 pgvector 由声明的
 `nxsir.postgresql` fnOS 依赖应用提供；OpenVINO、PyTorch 等**推理运行时**
 与体积更大的**模型权重**不随包发布，而是在首次安装对应 AI 组件时按需下载。设置页的在线安装
-会从 Hugging Face 下载画面/多语言模型及 Whisper small，从 Open Model Zoo 下载人物模型。Whisper
-会导出为 OpenVINO FP16；安装后以单任务串行方式自动补齐旧影片的带时间轴语音索引。应用启动
+会从 Hugging Face 下载画面/多语言模型，从 Open Model Zoo 下载人物模型。应用启动
 和状态检查都不会加载模型到内存，只有搜索或索引实际需要时才延迟初始化。
-
-语音识别默认采用“中文优先 + 准确率优先”：先读取音轨语言，再从最多 3 个高语音占比片段检测，
-无法判断时使用中文，并以 5-beam 解码。每个时间片段会经过字符损坏、异常文字脚本、重复输出、
-无语音幻觉和文本密度校验，低质量片段不会进入搜索。设置页可切换智能检测、固定中文和三档质量，
-也可扫描存量旧转写；明显低质量的视频会自动排队重新识别。
 
 “设置 → AI 与网络”可分别配置 Hugging Face、PyPI 和 PyTorch CPU 下载源。PyPI 默认使用已直连
 验证的清华镜像；HTTP/HTTPS 代理有独立开关，关闭后保留加密凭据但所有 AI 下载直接连接，启用后
@@ -209,7 +207,6 @@ visual/image/     # clip-ViT-B-32 SentenceTransformer 模型
 visual/text/      # clip-ViT-B-32-multilingual-v1 文本模型
 ocr/              # 可选：det.onnx、rec.onnx、cls.onnx
 faces/            # 可选：detector.xml/.bin、reidentification.xml/.bin
-audio/            # 可选：Whisper small OpenVINO FP16 模型和处理器配置
 ```
 
 视觉模型变化后需要重建画面向量；应用不会静默切换向量空间。
@@ -238,9 +235,23 @@ python3 -m venv .release-venv
 ./scripts/build-fnos.sh
 ```
 
-默认输出为 `dist/imagefind-0.5.45-x86_64.fpk`。FFmpeg/FFprobe 与 rclone 在运行时优先使用
-兼容的系统版本，缺失时按固定版本和 SHA-256 动态下载。0.5.45 不读取或迁移旧 SQLite 数据库；
+默认输出为 `dist/imagefind-0.5.50-x86_64.fpk`。FFmpeg/FFprobe 与 rclone 在运行时优先使用
+兼容的系统版本，缺失时按固定版本和 SHA-256 动态下载。0.5.50 不读取或迁移旧 SQLite 数据库；
 安装时直接初始化 PostgreSQL schema，升级脚本不会擅自删除用户数据或旧 runtime 目录。
+
+**fnOS 包版本号与应用版本号不是一回事。** `scripts/build-fnos.sh` 把 `PACKAGE_VERSION` 写进包内
+`manifest`，未设置时回退到 `fnos/manifest` 的应用版本；而 CI（`Jenkinsfile`）用
+`patch*100000 + BUILD_NUMBER` 生成它，所以 0.5.45 应用线产出的包版本是 `0.5.4512345` 这种
+七位补丁号。侧载升级时必须显式传入一个**比已安装包更大**的包版本，否则 fnOS 会判定为
+"已安装相同或更高版本"而拒绝安装：
+
+```bash
+PACKAGE_VERSION=0.5.5000000 ./scripts/build-fnos.sh
+```
+
+该值会同时写入包内 `manifest` 与 `app/runtime/VERSION` 的第一行；`app/runtime/VERSION` 第二行
+与核心 wheel 的 `__version__` 仍是应用版本（0.5.50），fnOS 只比较包版本。
+
 当前仓库中的 manifest、权限和资源声明是
 侧载模板；正式发布前必须用目标 fnOS 版本配套的官方 `fnpack` 校验，并在真实 N100 设备上
 验证安装/升级向导、启停、GPU 权限、端口跳转和两种卸载数据行为。
@@ -258,7 +269,7 @@ OpenAPI 文档位于 `/api/docs`，主要入口是：
 
 - `POST /api/v1/query-images`
 - `POST /api/v1/search`
-- `POST /api/v1/uploads` 与 `/api/v1/uploads/{id}/chunks/{index}`
+- `POST /api/v1/uploads` 与 `/api/v1/uploads/{id}/chunks/{index}`、`GET /api/v1/uploads/{id}`
 - `POST /api/v1/models/install`、`POST /api/v1/models/upload`
 - `PATCH /api/v1/models/config`、`POST /api/v1/models/proxy/test`、`DELETE /api/v1/models/{component}`
 - `/api/v1/sources`、`/api/v1/files`、`/api/v1/trash`
@@ -267,8 +278,6 @@ OpenAPI 文档位于 `/api/docs`，主要入口是：
 - `/api/v1/tag-groups`、`/api/v1/tags`、`POST /api/v1/videos/tags/bulk`
 - `/api/v1/tag-suggestions`、`POST /api/v1/tag-suggestions/analyze`、`POST /api/v1/tag-suggestions/decide`
 - `PATCH /api/v1/videos/{video_id}/state`
-- `GET/PATCH /api/v1/speech/config`、`POST /api/v1/speech/reconcile`
-- `GET /api/v1/videos/{video_id}/transcript`、`POST /api/v1/videos/{video_id}/transcript/reindex`
 - `/api/v1/profile`、`/api/v1/series`、`POST /api/v1/videos/series/bulk`
 - `GET /api/v1/storage/usage`
 - `/api/v1/preferences`、`/api/v1/activity`、`GET /api/v1/events`
@@ -281,4 +290,4 @@ OpenAPI 文档位于 `/api/docs`，主要入口是：
 - 视频可位于本机或用户配置的远端；关键帧、人脸特征、文字、向量和密钥只保存在本机。
 - WebDAV 凭据通过应用主密钥加密；主密钥文件权限为 `0600`。
 - 首版只支持管理员；fnOS 提供稳定的用户身份 API 后再接入系统多用户 ACL。
-- 支持文本字幕、烧录在画面内的文字和带时间轴的 Whisper 语音转写；不包含 PGS/VobSub 图片字幕。
+- 支持文本字幕和烧录在画面内的文字；不包含 PGS/VobSub 图片字幕。

@@ -143,11 +143,13 @@ class MediaGrid extends StatelessWidget {
     required this.api,
     this.maxItems,
     this.onTap,
+    this.onLongPress,
   });
   final List<VideoRecord> items;
   final ImageFindApi api;
   final int? maxItems;
   final void Function(VideoRecord video)? onTap;
+  final void Function(VideoRecord video)? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -160,6 +162,16 @@ class MediaGrid extends StatelessWidget {
             : width >= 720
             ? 3
             : 2;
+        const spacing = 8.0;
+        final cardWidth = (width - spacing * (columns - 1)) / columns;
+        final titleStyle = context.text.bodyMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          height: 1.36,
+        );
+        final scaledFontSize = MediaQuery.textScalerOf(
+          context,
+        ).scale(titleStyle?.fontSize ?? 14);
+        final titleHeight = scaledFontSize * (titleStyle?.height ?? 1.36) * 2;
         return GridView.builder(
           padding: EdgeInsets.zero,
           shrinkWrap: true,
@@ -167,9 +179,9 @@ class MediaGrid extends StatelessWidget {
           itemCount: values.length,
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: columns,
-            crossAxisSpacing: 8,
+            crossAxisSpacing: spacing,
             mainAxisSpacing: 15,
-            childAspectRatio: columns >= 3 ? 1.42 : 1.31,
+            mainAxisExtent: cardWidth * 9 / 16 + 7 + titleHeight + 4,
           ),
           itemBuilder: (context, index) => MediaCard(
             video: values[index],
@@ -185,6 +197,9 @@ class MediaGrid extends StatelessWidget {
                 );
               }
             },
+            onLongPress: onLongPress == null
+                ? null
+                : () => onLongPress!(values[index]),
           ),
         );
       },
@@ -199,11 +214,13 @@ class MediaCard extends StatelessWidget {
     required this.api,
     required this.treatment,
     this.onTap,
+    this.onLongPress,
   });
   final VideoRecord video;
   final ImageFindApi api;
   final int treatment;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -211,6 +228,7 @@ class MediaCard extends StatelessWidget {
     label: '播放 ${video.title}',
     child: InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -224,7 +242,9 @@ class MediaCard extends StatelessWidget {
               duration: video.durationLabel,
               progress: video.durationMs <= 0
                   ? 0
-                  : video.progressMs / video.durationMs,
+                  : (video.progressMs / video.durationMs)
+                        .clamp(0.0, 1.0)
+                        .toDouble(),
               tags: video.tags.take(2).toList(),
             ),
           ),
@@ -349,7 +369,7 @@ class MediaCover extends StatelessWidget {
             Align(
               alignment: Alignment.bottomLeft,
               child: FractionallySizedBox(
-                widthFactor: progress.clamp(0, 1),
+                widthFactor: progress.clamp(0.0, 1.0).toDouble(),
                 child: Container(height: 3, color: context.colors.primary),
               ),
             ),
@@ -529,6 +549,8 @@ class AppListTile extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.iconColor,
+    this.progress,
+    this.progressLabel,
   });
   final IconData icon;
   final String title;
@@ -536,6 +558,10 @@ class AppListTile extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final Color? iconColor;
+
+  /// Determinate 0..1 bar under the subtitle, for transfer rows.
+  final double? progress;
+  final String? progressLabel;
   @override
   Widget build(BuildContext context) => ListTile(
     minTileHeight: context.minTouch + 16,
@@ -553,15 +579,43 @@ class AppListTile extends StatelessWidget {
       title,
       style: context.text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
     ),
-    subtitle: subtitle == null
+    subtitle: subtitle == null && progress == null
         ? null
-        : Text(
-            subtitle!,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: context.text.bodySmall?.copyWith(
-              color: context.colors.onSurfaceVariant,
-            ),
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (subtitle != null)
+                Text(
+                  subtitle!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.text.bodySmall?.copyWith(
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                ),
+              if (progress != null) ...[
+                const SizedBox(height: 7),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: progress!.clamp(0.0, 1.0),
+                    minHeight: 4,
+                    backgroundColor: context.colors.surfaceContainerHighest,
+                  ),
+                ),
+                if (progressLabel != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      progressLabel!,
+                      style: context.text.bodySmall?.copyWith(
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ],
           ),
     trailing:
         trailing ??

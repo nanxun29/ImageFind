@@ -38,10 +38,28 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // media_kit's Android package declares android:extractNativeLibs="true"
+            // ("DynamicLibrary.open on Dart side may not work on some ancient devices
+            // unless System.loadLibrary is called first"), while AGP defaults to
+            // loading the shared libraries straight out of the APK. Extract them on
+            // install so libmpv.so / libmediakitandroidhelper.so always resolve.
+            useLegacyPackaging = true
         }
     }
 }
 
 flutter {
     source = "../.."
+}
+
+
+dependencies {
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    testImplementation("junit:junit:4.13.2")
 }

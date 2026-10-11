@@ -1,12 +1,13 @@
 {
   "name": "imagefind-web",
   "private": true,
-  "version": "0.5.45",
+  "version": "0.5.50",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "tsc -b && vite build",
     "test:ui": "playwright test",
+    "test:ui:logic": "playwright test --grep-invert \"visual contract|mobile top navigation replaces\"",
     "test:ui:fnos": "playwright test --config playwright.fnos.config.ts",
     "lint": "eslint ."
   },

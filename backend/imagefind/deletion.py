@@ -65,7 +65,7 @@ class VideoDeletionService:
                 conn.execute(
                     "UPDATE videos SET available=1,status='pending',error='删除回滚后需要重新解析',"
                     "indexed_fingerprint=NULL,basic_fingerprint=NULL,visual_model_version=NULL,"
-                    "ocr_model_version=NULL,faces_model_version=NULL,audio_model_version=NULL,updated_at=? "
+                    "ocr_model_version=NULL,faces_model_version=NULL,updated_at=? "
                     "WHERE id=?",
                     (utcnow(), video_id),
                 )
@@ -167,8 +167,9 @@ class VideoDeletionService:
                         Path(path)
                         for record in conn.execute(
                             "SELECT thumbnail_path FROM frames WHERE video_id=? AND thumbnail_path IS NOT NULL "
-                            "UNION SELECT thumbnail_path FROM faces WHERE video_id=? AND thumbnail_path IS NOT NULL",
-                            (video_id, video_id),
+                            "UNION SELECT thumbnail_path FROM faces WHERE video_id=? AND thumbnail_path IS NOT NULL "
+                            "UNION SELECT path AS thumbnail_path FROM video_covers WHERE video_id=? AND path IS NOT NULL",
+                            (video_id, video_id, video_id),
                         ).fetchall()
                         if (path := record["thumbnail_path"])
                     }

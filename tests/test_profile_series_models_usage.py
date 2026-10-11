@@ -320,27 +320,6 @@ def test_job_diagnostics_are_best_effort_on_transient_database_conflict(
     assert "skipped diagnostics update" in caplog.text
 
 
-def test_model_status_exposes_audio_circuit_breaker_state(tmp_path: Path):
-    app, headers = make_app(tmp_path)
-    accelerator = app.state.services.accelerator
-    accelerator.record_transient_failure("audio", "stall one", stage="inference_stall")
-    accelerator.record_transient_failure("audio", "stall two", stage="inference_stall")
-    accelerator.record_transient_failure("audio", "stall three", stage="inference_stall")
-
-    async def scenario() -> None:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.get("/api/v1/models", headers=headers)
-            assert response.status_code == 200
-            audio = response.json()["accelerator"]["components"]["audio"]
-            assert audio["circuit_state"] == "open"
-            assert audio["fallback_scope"] == "component"
-            assert audio["failure_count"] == 3
-            assert audio["retry_at"]
-
-    asyncio.run(scenario())
-
-
 def test_upload_list_returns_last_snapshot_when_refresh_exceeds_budget(tmp_path: Path, monkeypatch):
     app, headers = make_app(tmp_path)
     cached = {"id": "cached-upload", "status": "receiving", "stage": "receiving"}
@@ -377,7 +356,7 @@ def test_upload_page_returns_matching_snapshot_when_refresh_exceeds_budget(tmp_p
         "total": 11,
         "pages": 2,
     }
-    app.state.services.uploads._page_cache[(2, 10)] = cached
+    app.state.services.uploads._page_cache[(2, 10, "all", "", "")] = cached
     monkeypatch.setattr(api_module, "API_READ_DEADLINE_SECONDS", 0.01)
 
     async def delayed(function, /, *args, **kwargs):
@@ -447,17 +426,14 @@ def test_failed_jobs_can_be_retried_in_bulk_by_lane_without_replaying_superseded
     scan_failed = jobs.enqueue(
         "scan_source", {"source_id": "source-bulk"}, dedupe_key="scan:source-bulk"
     )
-    audio_failed = jobs.enqueue(
-        "transcribe_audio", {"video_id": "video-bulk"}, dedupe_key="audio:video-bulk"
-    )
     superseded_failed = jobs.enqueue(
         "index_video", {"video_id": "video-superseded"}, dedupe_key="index:video-superseded"
     )
     with app.state.services.db.transaction() as connection:
         connection.execute(
             "UPDATE jobs SET status='failed',error='temporary failure',finished_at=? "
-            "WHERE id IN (?,?,?)",
-            (utcnow(), scan_failed, audio_failed, superseded_failed),
+            "WHERE id IN (?,?)",
+            (utcnow(), scan_failed, superseded_failed),
         )
     superseding_job = jobs.enqueue(
         "index_video", {"video_id": "video-superseded"}, dedupe_key="index:video-superseded"
@@ -486,17 +462,15 @@ def test_failed_jobs_can_be_retried_in_bulk_by_lane_without_replaying_superseded
             assert duplicate.json()["retried"] == 0
 
             all_page = await client.get("/api/v1/jobs?page=1&page_size=10", headers=headers)
-            assert all_page.json()["retryable_failed_count"] == 1
-            retried_audio = await client.post("/api/v1/jobs/retry-failed", headers=headers, json={})
-            assert retried_audio.status_code == 202
-            assert retried_audio.json()["retried"] == 1
+            # Superseded failures are never offered for retry.
+            assert all_page.json()["retryable_failed_count"] == 0
 
         with app.state.services.db.read() as connection:
             old_statuses = {
                 row["id"]: row["status"]
                 for row in connection.execute(
-                    "SELECT id,status FROM jobs WHERE id IN (?,?,?)",
-                    (scan_failed, audio_failed, superseded_failed),
+                    "SELECT id,status FROM jobs WHERE id IN (?,?)",
+                    (scan_failed, superseded_failed),
                 ).fetchall()
             }
             active = connection.execute(
@@ -504,13 +478,11 @@ def test_failed_jobs_can_be_retried_in_bulk_by_lane_without_replaying_superseded
             ).fetchall()
         assert old_statuses == {
             scan_failed: "failed",
-            audio_failed: "failed",
             superseded_failed: "failed",
         }
         assert [row["dedupe_key"] for row in active].count("index:video-superseded") == 1
         assert {row["kind"] for row in active} >= {
             "scan_source",
-            "transcribe_audio",
             "index_video",
         }
         assert superseding_job in {row["id"] for row in active}
@@ -645,7 +617,7 @@ def test_proxy_is_encrypted_redacted_and_excluded_from_model_status(tmp_path: Pa
             assert "password" not in status["proxy"]
             assert status["accelerator"]["policy"] == "gpu_preferred"
             assert status["accelerator"]["cpu_threads"] == 1
-            assert set(status["accelerator"]["components"]) == {"visual", "ocr", "faces", "audio"}
+            assert set(status["accelerator"]["components"]) == {"visual", "ocr", "faces"}
             assert status["pip"]["index_url"] == "https://pypi.tuna.tsinghua.edu.cn/simple"
 
             disabled = await client.patch(
@@ -778,6 +750,8 @@ def test_model_uninstall_preserves_indexes_and_reports_usage(tmp_path: Path):
                 "models",
                 "thumbnails",
                 "preview_cache",
+                # 失败/取消上传保留的恢复副本（线上 1.339 GB 的缺口曾经不属于任何分类）
+                "upload_recovery",
                 "remote_cache",
                 "upload_staging",
                 "other",

@@ -1,14 +1,25 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../api.dart';
+import 'storage_locations.dart';
 import '../models.dart';
+import '../offline_actions.dart';
+import '../transfer_host.dart';
+import '../transfer_policy.dart';
 import '../state.dart';
 import '../theme.dart';
+import '../transfer_feed.dart';
+import '../transfer_cover.dart';
+import '../transfer_tile.dart';
 import '../transfer_services.dart';
+import '../upload_engine.dart';
+import '../video_actions.dart';
 import '../widgets.dart';
 
 class WorkbenchScreen extends ConsumerWidget {
@@ -18,9 +29,9 @@ class WorkbenchScreen extends ConsumerWidget {
     _Section('files', '文件', '浏览媒体来源中的文件', Icons.folder_outlined),
     _Section('sources', '数据源', '本地目录、WebDAV 与 AList', Icons.dns_outlined),
     _Section('jobs', '后台任务', '扫描、索引和维护任务', Icons.schedule_rounded),
-    _Section('models', 'AI 模型', '画面、文字、人物和语音模型', Icons.memory_rounded),
-    _Section('speech', '语音与诊断', '逐字稿覆盖与识别策略', Icons.graphic_eq_rounded),
+    _Section('models', 'AI 模型', '画面、文字、人物模型', Icons.memory_rounded),
     _Section('resources', '资源控制', '性能档位、缓存与后台服务', Icons.speed_rounded),
+    _Section('storage', '存储位置', '程序数据目录、分类迁移与内容指纹', Icons.storage_rounded),
     _Section(
       'diagnostics',
       '系统诊断',
@@ -253,19 +264,12 @@ class _ManagementSectionScreenState
   Future<dynamic> _load() {
     final api = ref.read(apiProvider);
     return switch (widget.section) {
-      'transfers' => Future.wait([
-        api.getDynamic('uploads'),
-        api.getDynamic('downloads'),
-      ]),
+      'transfers' => _loadTransfers(api),
       'files' => api.getDynamic('files'),
       'trash' => api.getDynamic('trash'),
       'sources' => api.getDynamic('sources'),
       'jobs' => api.getDynamic('jobs'),
       'models' => api.getDynamic('models'),
-      'speech' => Future.wait([
-        api.getDynamic('speech/config'),
-        api.getDynamic('search/coverage'),
-      ]),
       'resources' => api.getDynamic('system/resources'),
       'diagnostics' => api.getDynamic('system/diagnostics'),
       'backups' => Future.wait([
@@ -280,6 +284,25 @@ class _ManagementSectionScreenState
         query: {'played_only': true, 'sort': 'last_played'},
       ),
       _ => Future.value(<String, dynamic>{}),
+    };
+  }
+
+  /// Uploads come from the live [transferFeedProvider]; only the background
+  /// downloads still need a one-shot load from this screen.
+  Future<Map<String, dynamic>> _loadTransfers(ImageFindApi api) async {
+    await ref
+        .read(offlineDownloadControllerProvider.notifier)
+        .reconcileMissingFiles();
+    dynamic downloads = const <dynamic>[];
+    String? downloadError;
+    try {
+      downloads = await api.getDynamic('downloads');
+    } on ApiException catch (error) {
+      downloadError = error.message;
+    }
+    return {
+      'downloads': asJsonList(downloads),
+      'download_error': downloadError,
     };
   }
 
@@ -336,6 +359,15 @@ class _ManagementSectionScreenState
   };
 
   Widget _body(BuildContext context, dynamic data) {
+    if (widget.section == 'storage') return const StorageLocationsControls();
+    if (widget.section == 'transfers') {
+      final groups = asJsonMap(data);
+      return TransferCenter(
+        serverDownloads: asJsonList(groups['downloads']),
+        downloadError: groups['download_error']?.toString(),
+        onReload: _reload,
+      );
+    }
     if (widget.section == 'history') {
       final videos = asJsonList(data).map(VideoRecord.fromJson).toList();
       return ListView(
@@ -360,14 +392,16 @@ class _ManagementSectionScreenState
               message: '播放过的视频会出现在这里。',
             )
           else
-            MediaGrid(items: videos, api: ref.read(apiProvider)),
+            MediaGrid(
+              items: videos,
+              api: ref.read(apiProvider),
+              onLongPress: (video) => showVideoActions(context, ref, video),
+            ),
         ],
       );
     }
     if (widget.section == 'resources')
       return _ResourceBody(data: asJsonMap(data), onChanged: _updateResources);
-    if (widget.section == 'speech')
-      return _SpeechBody(data: data is List ? data : const []);
     if (widget.section == 'diagnostics')
       return _DiagnosticsBody(data: asJsonMap(data));
     if (widget.section == 'backups')
@@ -376,28 +410,6 @@ class _ManagementSectionScreenState
         onCreate: _newBackup,
       );
     final rows = [..._flattenRows(data)];
-    if (widget.section == 'transfers') {
-      rows.insertAll(
-        0,
-        ref.watch(deviceUploadProvider).map((item) => item.toJson()),
-      );
-      final offline =
-          ref.watch(offlineDownloadsProvider).valueOrNull ?? const [];
-      rows.addAll(
-        offline.map(
-          (item) => {
-            'id': item.videoId,
-            'type': 'offline_download',
-            'name': item.title,
-            'status': item.status,
-            'progress': item.totalBytes == null || item.totalBytes == 0
-                ? 0.0
-                : item.bytesDownloaded / item.totalBytes!,
-            'error': item.error,
-          },
-        ),
-      );
-    }
     if (rows.isEmpty)
       return EmptyState(
         icon: spec.icon,
@@ -527,18 +539,6 @@ class _ManagementSectionScreenState
                     _retryJob(row);
                   },
                 ),
-              if (widget.section == 'transfers' &&
-                  row['type'] == 'device_upload' &&
-                  row['can_retry'] == true)
-                AppListTile(
-                  icon: Icons.restart_alt_rounded,
-                  title: '继续上传',
-                  subtitle: '跳过服务器已经收到的分块',
-                  onTap: () {
-                    Navigator.pop(context);
-                    _retryDeviceUpload('${row['local_key']}');
-                  },
-                ),
               if (widget.section == 'tokens')
                 AppListTile(
                   icon: Icons.delete_outline_rounded,
@@ -586,8 +586,6 @@ class _ManagementSectionScreenState
     ref.read(apiProvider).postMap('jobs/${row['id']}/retry'),
     '任务已重新排队',
   );
-  Future<void> _retryDeviceUpload(String key) =>
-      _call(ref.read(deviceUploadProvider.notifier).retry(key), '上传已继续');
   Future<void> _restore(Map<String, dynamic> row) => _call(
     ref.read(apiProvider).postMap('trash/${row['id']}/restore'),
     '项目已恢复',
@@ -860,76 +858,6 @@ class _MiniMetric extends StatelessWidget {
   );
 }
 
-class _SpeechBody extends StatelessWidget {
-  const _SpeechBody({required this.data});
-  final List<dynamic> data;
-  @override
-  Widget build(BuildContext context) {
-    final config = data.isNotEmpty
-        ? asJsonMap(data[0])
-        : const <String, dynamic>{};
-    final coverage = data.length > 1
-        ? asJsonMap(data[1])
-        : const <String, dynamic>{};
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-        12,
-        MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-        24,
-      ),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: context.colors.primaryContainer,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '语音搜索覆盖 ${coverage['coverage_percent'] ?? coverage['percent'] ?? 0}%',
-                style: context.text.titleLarge,
-              ),
-              const SizedBox(height: 5),
-              Text(
-                '${coverage['ready'] ?? 0} / ${coverage['total'] ?? 0} 个视频可搜索',
-                style: context.text.bodySmall?.copyWith(
-                  color: context.colors.onPrimaryContainer,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SectionHeading(title: '识别策略'),
-        GroupSurface(
-          children: [
-            AppListTile(
-              icon: Icons.language_rounded,
-              title: '语言策略',
-              subtitle: '${config['language_policy'] ?? 'zh_priority'}',
-              onTap: () {},
-            ),
-            AppListTile(
-              icon: Icons.tune_rounded,
-              title: '质量档位',
-              subtitle: '${config['quality_profile'] ?? 'balanced'}',
-              onTap: () {},
-            ),
-            AppListTile(
-              icon: Icons.refresh_rounded,
-              title: '修复低质量逐字稿',
-              subtitle: '重新处理风险视频',
-              onTap: () {},
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
 class _DiagnosticsBody extends StatelessWidget {
   const _DiagnosticsBody({required this.data});
   final Map<String, dynamic> data;
@@ -1068,6 +996,919 @@ class _BackupsBody extends StatelessWidget {
   }
 }
 
+class TransferCenter extends ConsumerStatefulWidget {
+  const TransferCenter({
+    super.key,
+    required this.serverDownloads,
+    required this.downloadError,
+    required this.onReload,
+  });
+
+  final List<Map<String, dynamic>> serverDownloads;
+  final String? downloadError;
+  final VoidCallback onReload;
+
+  @override
+  ConsumerState<TransferCenter> createState() => _TransferCenterState();
+}
+
+class _TransferCenterState extends ConsumerState<TransferCenter> {
+  String _tab = 'uploads';
+  String _filter = 'all';
+  bool _picking = false, _selecting = false, _busy = false;
+  final _selected = <String>{};
+  List<UploadRow> _visibleUploads = [];
+  List<Map<String, dynamic>> _visibleDownloads = [];
+
+  String _downloadKey(Map<String, dynamic> row) =>
+      '${row['type']}:${row['id']}';
+  bool _matches(String status) => switch (_filter) {
+    'failed' => {
+      'failed',
+      'schedule_failed',
+      'error',
+      'missing',
+    }.contains(status),
+    'history' => {'completed', 'cancelled'}.contains(status),
+    'active' => !{
+      'failed',
+      'schedule_failed',
+      'error',
+      'missing',
+      'completed',
+      'cancelled',
+    }.contains(status),
+    _ => true,
+  };
+  void _select(String id) => setState(() {
+    _selecting = true;
+    if (!_selected.add(id)) _selected.remove(id);
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final feed = ref.watch(transferFeedProvider);
+    final offline = ref.watch(offlineDownloadsProvider).valueOrNull ?? const [];
+    final downloads = <Map<String, dynamic>>[
+      for (final row in widget.serverDownloads)
+        {...row, 'type': 'nas_download'},
+      for (final item in offline)
+        {
+          'id': item.videoId,
+          'video_id': item.videoId,
+          'type': 'offline_download',
+          'name': item.title,
+          'status': item.status,
+          'progress': item.totalBytes == null || item.totalBytes == 0
+              ? 0.0
+              : (item.bytesDownloaded / item.totalBytes!).clamp(0.0, 1.0),
+          'size_bytes': item.totalBytes,
+          'bytes_downloaded': item.bytesDownloaded,
+          'error': item.error,
+          'local_path': item.status == 'completed' ? item.localPath : null,
+        },
+    ];
+    _visibleUploads = feed.uploads
+        .where((row) => _matches(row.status))
+        .toList();
+    _visibleDownloads = downloads
+        .where((row) => _matches('${row['status'] ?? row['phase']}'))
+        .toList();
+    final error = _tab == 'uploads'
+        ? (feed.error ?? feed.engineError)
+        : widget.downloadError;
+    final count = _tab == 'uploads'
+        ? _visibleUploads.length
+        : _visibleDownloads.length;
+    final failed = feed.uploads.any((row) => row.failed);
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              children: [
+                SegmentedButton<String>(
+                  segments: [
+                    ButtonSegment(
+                      value: 'uploads',
+                      icon: const Icon(Icons.upload),
+                      label: Text('上传 ${feed.uploads.length}'),
+                    ),
+                    ButtonSegment(
+                      value: 'downloads',
+                      icon: const Icon(Icons.download),
+                      label: Text('下载 ${downloads.length}'),
+                    ),
+                  ],
+                  selected: {_tab},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (value) => setState(() {
+                    _tab = value.first;
+                    _selected.clear();
+                    _selecting = false;
+                  }),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final entry in {
+                              'all': '全部',
+                              'active': '进行中',
+                              'failed': '失败',
+                              'history': '历史',
+                            }.entries)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: ChoiceChip(
+                                  label: Text(entry.value),
+                                  selected: _filter == entry.key,
+                                  onSelected: (_) => setState(() {
+                                    _filter = entry.key;
+                                    _selected.clear();
+                                  }),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (AndroidTransferHost.supported)
+                      IconButton(
+                        tooltip: '传输网络设置',
+                        icon: const Icon(Icons.wifi),
+                        onPressed: () => showModalBottomSheet<void>(
+                          context: context,
+                          useSafeArea: true,
+                          isScrollControlled: true,
+                          builder: (_) => const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: TransferNetworkPolicy(),
+                          ),
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _selecting = !_selecting;
+                        _selected.clear();
+                      }),
+                      child: Text(_selecting ? '完成' : '多选'),
+                    ),
+                  ],
+                ),
+                if (_selecting)
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _selected.clear();
+                          _selected.addAll(
+                            _tab == 'uploads'
+                                ? _visibleUploads.map((row) => row.key)
+                                : _visibleDownloads.map(_downloadKey),
+                          );
+                        }),
+                        child: const Text('全选'),
+                      ),
+                      Expanded(child: Text('已选 ${_selected.length} 项')),
+                      PopupMenuButton<String>(
+                        enabled: !_busy && _selected.isNotEmpty,
+                        tooltip: '批量操作',
+                        onSelected: _bulkAction,
+                        itemBuilder: (_) => [
+                          for (final entry in {
+                            'pause': '暂停',
+                            'resume': '继续',
+                            'retry': '重试',
+                            'cancel': '取消',
+                            'delete': '删除',
+                          }.entries)
+                            PopupMenuItem(
+                              value: entry.key,
+                              child: Text(entry.value),
+                            ),
+                        ],
+                        child: const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Text('批量操作'),
+                        ),
+                      ),
+                    ],
+                  ),
+                if (_tab == 'uploads' && failed && !_selecting)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: PopupMenuButton<String>(
+                      tooltip: '失败任务操作',
+                      onSelected: (action) async {
+                        if (action == 'retry') await _retryFailures(feed);
+                        if (action == 'reselect') await _reselectFailures();
+                        if (action == 'copy') {
+                          await Clipboard.setData(
+                            ClipboardData(
+                              text: feed.uploads
+                                  .where((row) => row.failed)
+                                  .map(
+                                    (row) =>
+                                        '${row.filename}\t${row.error ?? "失败"}',
+                                  )
+                                  .join('\n'),
+                            ),
+                          );
+                          if (context.mounted) showMessage(context, '失败清单已复制');
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: 'retry', child: Text('重试失败项')),
+                        PopupMenuItem(value: 'reselect', child: Text('批量重新选择')),
+                        PopupMenuItem(value: 'copy', child: Text('复制失败清单')),
+                      ],
+                      child: const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text('处理失败任务'),
+                      ),
+                    ),
+                  ),
+                if (error?.isNotEmpty == true)
+                  ListTile(
+                    leading: const Icon(Icons.cloud_off),
+                    title: const Text('刷新失败'),
+                    subtitle: Text(error!, maxLines: 2),
+                    trailing: IconButton(
+                      onPressed: _reload,
+                      icon: const Icon(Icons.refresh),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (count == 0)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyState(
+              icon: Icons.swap_vert,
+              title: '没有符合条件的任务',
+              message: '切换分类，或添加视频开始传输。',
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            sliver: SliverList.builder(
+              itemCount: count,
+              itemBuilder: (context, index) => _tab == 'uploads'
+                  ? _uploadTile(_visibleUploads[index])
+                  : _downloadTile(_visibleDownloads[index]),
+            ),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 24)),
+      ],
+    );
+  }
+
+  Widget _uploadTile(UploadRow row) {
+    final label = row.deduplicated
+        ? '已存在'
+        : row.status == 'hashing'
+        ? '查重中'
+        : _uploadStatusLabel(row);
+    final summary = <String>[
+      if (row.sizeBytes > 0) _formatSize(row.sizeBytes),
+      label,
+      if (row.bytesPerSecond > 0)
+        '${_formatSize(row.bytesPerSecond.round())}/s',
+    ];
+    final quick = row.canPause
+        ? 'pause'
+        : row.canResume && !row.requiresReselect
+        ? 'resume'
+        : row.canRetry
+        ? 'retry'
+        : null;
+    return TransferTile(
+      key: ValueKey(row.key),
+      title: row.displayName,
+      subtitle: summary.join(' · '),
+      cover: TransferCover(
+        api: ref.read(apiProvider),
+        url: row.thumbnailUrl,
+        videoId: row.videoId,
+        localPath: row.localPath?.isNotEmpty == true
+            ? row.localPath
+            : row.sourcePath,
+      ),
+      selecting: _selecting,
+      selected: _selected.contains(row.key),
+      onSelect: () => _select(row.key),
+      progress: row.active && row.status != 'hashing' ? row.progress : null,
+      action: quick == null ? null : () => _runUploadAction(row, quick),
+      actionIcon: quick == 'pause'
+          ? Icons.pause
+          : quick == 'retry'
+          ? Icons.refresh
+          : quick == 'resume'
+          ? Icons.play_arrow
+          : null,
+      actionLabel: quick == 'pause'
+          ? '暂停上传'
+          : quick == 'retry'
+          ? '重试上传'
+          : quick == 'resume'
+          ? '继续上传'
+          : null,
+      onTap: () => _openUploadActions(row),
+    );
+  }
+
+  Set<String> _downloadActions(Map<String, dynamic> row) {
+    final status = '${row['status'] ?? row['phase']}';
+    final active = {
+      'queued',
+      'waiting',
+      'active',
+      'running',
+      'downloading',
+      'waiting_wifi',
+      'offline',
+      'system_interrupted',
+      'waiting_system',
+      'schedule_failed',
+      'login_required',
+    }.contains(status);
+    return {
+      if (active) 'pause',
+      if ({
+        'paused',
+        'system_interrupted',
+        'waiting_system',
+        'schedule_failed',
+        'login_required',
+      }.contains(status))
+        'resume',
+      if ({
+        'failed',
+        'schedule_failed',
+        'error',
+        'missing',
+        'cancelled',
+      }.contains(status))
+        'retry',
+      if (active || status == 'paused') 'cancel',
+      'delete',
+    };
+  }
+
+  Widget _downloadTile(Map<String, dynamic> row) {
+    final status = '${row['status'] ?? row['phase']}';
+    final actions = _downloadActions(row);
+    final quick = actions.contains('pause')
+        ? 'pause'
+        : actions.contains('resume')
+        ? 'resume'
+        : actions.contains('retry')
+        ? 'retry'
+        : null;
+    final size = row['size_bytes'] ?? row['total_bytes'];
+    final progress = row['progress'] is num
+        ? (row['progress'] as num).toDouble().clamp(0.0, 1.0)
+        : null;
+    final key = _downloadKey(row);
+    return TransferTile(
+      key: ValueKey(key),
+      title:
+          '${row['name'] ?? row['filename'] ?? row['display_name'] ?? '下载任务'}',
+      subtitle: [
+        if (size is num && size > 0) _formatSize(size.toInt()),
+        _statusLabel(status),
+        row['type'] == 'offline_download' ? '本机' : 'NAS',
+      ].join(' · '),
+      cover: TransferCover(
+        api: ref.read(apiProvider),
+        url: row['thumbnail_url']?.toString(),
+        videoId: row['video_id']?.toString(),
+        localPath: row['local_path']?.toString(),
+      ),
+      selecting: _selecting,
+      selected: _selected.contains(key),
+      onSelect: () => _select(key),
+      progress: actions.contains('pause') ? progress : null,
+      action: quick == null ? null : () => _runDownloadAction(row, quick),
+      actionIcon: quick == 'pause'
+          ? Icons.pause
+          : quick == 'retry'
+          ? Icons.refresh
+          : quick == 'resume'
+          ? Icons.play_arrow
+          : null,
+      actionLabel: quick == 'pause'
+          ? '暂停下载'
+          : quick == 'retry'
+          ? '重试下载'
+          : quick == 'resume'
+          ? '继续下载'
+          : null,
+      onTap: () => _openDownloadActions(row),
+    );
+  }
+
+  void _reload() {
+    ref.read(transferFeedProvider.notifier).refreshNow();
+    widget.onReload();
+  }
+
+  Future<void> _openUploadActions(UploadRow row) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppListTile(
+                  icon: row.isDevice
+                      ? Icons.phone_iphone_rounded
+                      : Icons.dns_outlined,
+                  title: row.displayName,
+                  subtitle: [
+                    if (row.sizeBytes > 0) _formatSize(row.sizeBytes),
+                    _uploadStatusLabel(row),
+                    if (row.stageLabel?.isNotEmpty == true) row.stageLabel!,
+                    if (row.error?.isNotEmpty == true) row.error!,
+                  ].join(' · '),
+                ),
+                if (row.failed)
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: SelectableText(
+                      '原文件：${row.filename}\n${row.sourcePath.isNotEmpty ? "路径：${row.sourcePath}\n" : ""}${row.error ?? ""}',
+                    ),
+                  ),
+                if (AndroidTransferHost.supported && row.isDevice)
+                  TransferNetworkPolicy(kind: 'upload', taskKey: row.deviceKey),
+                if (row.stages.isNotEmpty) _stageBreakdown(row),
+                if (row.deduplicated)
+                  const AppListTile(
+                    icon: Icons.bolt_rounded,
+                    title: 'SHA-256 安全秒传',
+                    subtitle: '服务器已存在相同内容，未重复传输',
+                  ),
+                if (!row.active && !row.received)
+                  AppListTile(
+                    icon: Icons.delete_outline,
+                    title: '删除任务',
+                    subtitle: '清理任务与暂存副本，保留已入库媒体',
+                    onTap: () => Navigator.pop(sheetContext, 'delete'),
+                  ),
+                if (row.isDevice && row.canPause)
+                  AppListTile(
+                    icon: Icons.pause_rounded,
+                    title: '暂停上传',
+                    subtitle: '保留本机副本与服务器已接收的分块',
+                    onTap: () => Navigator.pop(sheetContext, 'pause'),
+                  ),
+                if (row.isDevice && row.canResume && !row.requiresReselect)
+                  AppListTile(
+                    icon: Icons.play_arrow_rounded,
+                    title: row.failed ? '重试上传' : '继续上传',
+                    subtitle: '跳过服务器已收到的分块',
+                    onTap: () => Navigator.pop(sheetContext, 'resume'),
+                  ),
+                if (row.isDevice && row.requiresReselect)
+                  AppListTile(
+                    icon: Icons.folder_open_rounded,
+                    title: '重新选择文件',
+                    subtitle: '重新核验原文件并继续上传',
+                    onTap: () => Navigator.pop(sheetContext, 'reselect'),
+                  ),
+                if (row.isDevice && row.canCancel)
+                  AppListTile(
+                    icon: Icons.delete_outline_rounded,
+                    iconColor: sheetContext.colors.error,
+                    title: '取消并清理',
+                    subtitle: '删除服务器已接收的分块，释放暂存空间',
+                    onTap: () => Navigator.pop(sheetContext, 'cancel'),
+                  ),
+                if (!row.isDevice && row.canRetry)
+                  AppListTile(
+                    icon: Icons.restart_alt_rounded,
+                    title: '重试转存',
+                    subtitle: '服务器已保留完整文件，无需重新上传',
+                    onTap: () => Navigator.pop(sheetContext, 'retry_server'),
+                  ),
+                if (!row.isDevice && row.requiresReselect)
+                  const AppListTile(
+                    icon: Icons.error_outline_rounded,
+                    title: '需要重新上传源文件',
+                    subtitle: '服务器上的暂存副本已不可用',
+                  ),
+                if (!row.isDevice && row.canCancel)
+                  AppListTile(
+                    icon: Icons.delete_outline_rounded,
+                    iconColor: sheetContext.colors.error,
+                    title: '取消服务器任务',
+                    onTap: () => Navigator.pop(sheetContext, 'cancel_server'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'reselect') {
+      if (row.deviceKey != null) await _reselect(row.deviceKey!);
+      return;
+    }
+    await _runUploadAction(
+      row,
+      action == 'retry_server'
+          ? 'retry'
+          : action == 'cancel_server'
+          ? 'cancel'
+          : action,
+    );
+  }
+
+  Widget _stageBreakdown(UploadRow row) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final stage in row.stages)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Text(
+              '${_stageMark('${stage['state']}')} ${stage['label'] ?? ''}'
+              '${stage['state'] == 'active' && stage['progress'] is num ? ' · ${((stage['progress'] as num) * 100).round()}%' : ''}',
+              style: context.text.bodySmall?.copyWith(
+                color: context.colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  static String _stageMark(String state) => switch (state) {
+    'completed' => '✓',
+    'active' => '▶',
+    'failed' => '✕',
+    'cancelled' => '—',
+    _ => '·',
+  };
+
+  Future<void> _retryFailures(TransferFeedState feed) async {
+    final engine = ref.read(deviceUploadProvider.notifier);
+    final errors = <String>[];
+    for (final row in feed.uploads.where((row) => row.failed)) {
+      try {
+        if (row.deviceKey != null && !row.requiresReselect) {
+          await engine.resume(row.deviceKey!);
+        } else if (row.canRetry && row.uploadId != null) {
+          await engine.retryServerTask(row.uploadId!);
+        }
+      } on Object catch (error) {
+        errors.add('${row.filename}：$error');
+      }
+    }
+    if (mounted && errors.isNotEmpty)
+      showMessage(context, errors.join('；'), error: true);
+    _reload();
+  }
+
+  Future<void> _reselectFailures() async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.video);
+      final errors = await ref
+          .read(deviceUploadProvider.notifier)
+          .reselectFiles(files);
+      if (mounted)
+        showMessage(
+          context,
+          errors.isEmpty ? '匹配文件已重新加入上传队列' : errors.join('；'),
+          error: errors.isNotEmpty,
+        );
+    } on Object catch (error) {
+      if (mounted) showMessage(context, '$error', error: true);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _reselect(String deviceKey) async {
+    if (_picking) return;
+    setState(() => _picking = true);
+    try {
+      final picked = await FilePicker.pickFile(type: FileType.video);
+      if (picked == null || !mounted) return;
+      await ref.read(deviceUploadProvider.notifier).reselect(deviceKey, picked);
+      if (mounted) showMessage(context, '已重新选择文件，继续上传');
+    } on ApiException catch (error) {
+      if (mounted) showMessage(context, error.message, error: true);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _openDownloadActions(Map<String, dynamic> row) async {
+    final status = '${row['status'] ?? row['phase']}';
+    final actions = _downloadActions(row);
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetContext).height * .85,
+        ),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${row['name'] ?? row['filename'] ?? '下载任务'}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  '${_statusLabel(status)}${row['error'] == null ? '' : "\n${row['error']}"}',
+                ),
+                if (AndroidTransferHost.supported &&
+                    row['type'] == 'offline_download')
+                  TransferNetworkPolicy(
+                    kind: 'download',
+                    taskKey: '${row['id']}',
+                  ),
+                if (status == 'completed' && row['video_id'] != null)
+                  ListTile(
+                    leading: const Icon(Icons.play_arrow),
+                    title: const Text('播放视频'),
+                    onTap: () => Navigator.pop(sheetContext, 'play'),
+                  ),
+                for (final entry in {
+                  'pause': '暂停下载',
+                  'resume': '继续下载',
+                  'retry': '重试下载',
+                  'cancel': row['type'] == 'nas_download' ? '取消并移除任务' : '取消下载',
+                  'delete': row['type'] == 'offline_download'
+                      ? '删除本机缓存与任务'
+                      : '删除任务记录',
+                }.entries)
+                  if (actions.contains(entry.key))
+                    ListTile(
+                      title: Text(entry.value),
+                      onTap: () => Navigator.pop(sheetContext, entry.key),
+                    ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+    if (action == 'play') {
+      _playOffline(row);
+      return;
+    }
+    await _runDownloadAction(row, action);
+  }
+
+  Set<String> _uploadActions(UploadRow row) => {
+    if (row.isDevice && row.canPause) 'pause',
+    if (row.isDevice && row.canResume && !row.requiresReselect)
+      row.failed ? 'retry' : 'resume',
+    if (row.canRetry) 'retry',
+    if (row.canCancel) 'cancel',
+    if (!row.active && !row.received) 'delete',
+  };
+  Future<void> _performUpload(UploadRow row, String action) async {
+    final engine = ref.read(deviceUploadProvider.notifier);
+    final key = row.deviceKey;
+    if (row.isDevice && key != null) {
+      switch (action) {
+        case 'pause':
+          await engine.pause(key);
+        case 'resume':
+        case 'retry':
+          await engine.resume(key);
+        case 'cancel':
+        case 'delete':
+          await engine.cancel(key);
+      }
+      return;
+    }
+    final id = row.uploadId;
+    if (id == null) return;
+    switch (action) {
+      case 'retry':
+        await engine.retryServerTask(id);
+      case 'cancel':
+        await engine.cancelServerTask(id);
+      case 'delete':
+        final result = await ref
+            .read(apiProvider)
+            .postMap(
+              'uploads/bulk-actions',
+              data: {
+                'action': 'discard',
+                'upload_ids': [id],
+              },
+            );
+        for (final value in result['results'] as List? ?? const []) {
+          if (value['ok'] != true) throw ApiException('${value['error']}');
+        }
+    }
+  }
+
+  Future<void> _runUploadAction(UploadRow row, String action) async {
+    try {
+      await _performUpload(row, action);
+    } catch (error) {
+      if (mounted) showMessage(context, '$error', error: true);
+    }
+    if (mounted) _reload();
+  }
+
+  Future<void> _performDownload(Map<String, dynamic> row, String action) async {
+    final api = ref.read(apiProvider);
+    final id = '${row['id']}';
+    if (row['type'] == 'offline_download') {
+      final engine = ref.read(offlineDownloadControllerProvider.notifier);
+      switch (action) {
+        case 'pause':
+          await engine.pause(id);
+        case 'cancel':
+          await engine.cancel(id);
+        case 'delete':
+          await engine.remove(id);
+        case 'resume':
+        case 'retry':
+          if (AndroidTransferHost.supported) {
+            await AndroidTransferHost.instance.command(
+              'resume',
+              kind: 'download',
+              key: id,
+            );
+            await AndroidTransferHost.instance.schedule();
+            final entry = await ref
+                .read(offlineDatabaseProvider)
+                .transferContext('download', id);
+            if (entry != null && entry['payload'] != '{}') return;
+          }
+          final video = await api.video(id);
+          if (mounted)
+            unawaited(downloadOfflineWithFallback(context, ref, video));
+      }
+    } else {
+      if (action == 'delete' || action == 'cancel') {
+        await api.delete('downloads/$id');
+      } else {
+        await api.postMap('downloads/$id/$action');
+      }
+    }
+  }
+
+  Future<void> _runDownloadAction(
+    Map<String, dynamic> row,
+    String action,
+  ) async {
+    try {
+      await _performDownload(row, action);
+    } catch (error) {
+      if (mounted) showMessage(context, '$error', error: true);
+    }
+    if (mounted) widget.onReload();
+  }
+
+  Future<void> _bulkAction(String action) async {
+    if (_busy) return;
+    final uploads = _visibleUploads
+        .where((row) => _selected.contains(row.key))
+        .toList();
+    final downloads = _visibleDownloads
+        .where((row) => _selected.contains(_downloadKey(row)))
+        .toList();
+    final uploadTab = _tab == 'uploads';
+    setState(() => _busy = true);
+    var done = 0, skipped = 0;
+    final errors = <String>[];
+    try {
+      if (uploadTab) {
+        for (final row in uploads) {
+          if (!_uploadActions(row).contains(action)) {
+            skipped++;
+            continue;
+          }
+          try {
+            await _performUpload(row, action);
+            done++;
+          } catch (error) {
+            errors.add('${row.filename}：$error');
+          }
+        }
+      } else {
+        for (final row in downloads) {
+          if (!_downloadActions(row).contains(action)) {
+            skipped++;
+            continue;
+          }
+          try {
+            await _performDownload(row, action);
+            done++;
+          } catch (error) {
+            errors.add('${row['name'] ?? row['id']}：$error');
+          }
+        }
+      }
+      if (mounted)
+        showMessage(
+          context,
+          '已处理 $done 项${skipped > 0 ? "，$skipped 项当前状态不支持此操作" : ""}${errors.isEmpty ? "" : "；${errors.join('；')}"}',
+          error: errors.isNotEmpty,
+        );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _selected.clear();
+        });
+        _reload();
+      }
+    }
+  }
+
+  void _playOffline(Map<String, dynamic> row) {
+    final video = VideoRecord(
+      id: '${row['video_id']}',
+      title: '${row['name'] ?? '离线视频'}',
+      durationMs: 0,
+    );
+    context.push('/player/${video.id}', extra: video);
+  }
+}
+
+String _uploadStatusLabel(UploadRow row) => row.deduplicated
+    ? '已存在，已跳过上传'
+    : switch (row.status) {
+        'queued' => row.isDevice ? '排队中' : '等待转存',
+        'preparing' => '准备中',
+        'hashing' => '正在检查重复文件',
+        'creating' => '创建上传会话',
+        'checking-session' => '核对续传会话',
+        'offline' => '等待联网',
+        'waiting_wifi' => '等待 Wi-Fi',
+        'system_interrupted' => '系统中断',
+        'waiting_system' => '等待系统调度',
+        'schedule_failed' => '调度失败',
+        'login_required' => '需要登录',
+        'uploading' => '上传中',
+        'verifying' => '校验中',
+        'receiving' => '接收中',
+        'transferring' => '转存中',
+        'indexing' => '入库中',
+        'received' => '已接收',
+        'paused' => '已暂停',
+        'failed' => '失败',
+        'completed' => '已完成',
+        'cancelled' => '已取消',
+        _ => row.status,
+      };
+
+String _formatSize(int bytes) {
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  final text = unit == 0 || value >= 100
+      ? value.toStringAsFixed(0)
+      : value.toStringAsFixed(1);
+  return '$text ${units[unit]}';
+}
+
 class _Status extends StatelessWidget {
   const _Status({required this.text, this.error = false, this.success = false});
   final String text;
@@ -1122,10 +1963,21 @@ String _emptyTitle(String section) => switch (section) {
   _ => '这里还没有项目',
 };
 String _statusLabel(String value) => switch (value) {
+  'waiting_wifi' => '等待 Wi-Fi',
+  'offline' => '等待联网',
+  'system_interrupted' => '系统中断',
+  'waiting_system' => '等待系统调度',
+  'schedule_failed' => '调度失败',
+  'login_required' => '需要登录',
   'running' => '进行中',
+  'downloading' => '下载中',
   'queued' => '排队中',
   'completed' => '已完成',
   'failed' => '失败',
+  'missing' => '文件丢失',
+  'paused' => '已暂停',
+  'active' => '进行中',
+  'waiting' => '等待中',
   'ready' => '可用',
   'online' => '在线',
   'receiving' => '接收中',

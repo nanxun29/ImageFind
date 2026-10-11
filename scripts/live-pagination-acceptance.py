@@ -51,7 +51,7 @@ def main() -> None:
             raise RuntimeError(f"login -> {login.status_code}: {login.text[:500]}")
 
     status, status_ms = call(client, "/api/v1/status")
-    if status.get("version") != "0.5.45" or not status.get("configured"):
+    if status.get("version") != "0.5.50" or not status.get("configured"):
         raise AssertionError(f"unexpected status: {status}")
 
     legacy, legacy_ms = call(client, "/api/v1/uploads?limit=4")

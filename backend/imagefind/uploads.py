@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import math
@@ -12,7 +13,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .collections import validate_tag_ids
+from .collections import apply_video_tags, assign_videos, validate_tag_ids
 from .config import Settings
 from .database import Database, DatabaseTransientError, utcnow
 from .jobs import JobCancelled, JobQueue, JobRetry
@@ -79,6 +80,36 @@ class UploadService:
         item["content_sha256_verified"] = bool(item.get("content_sha256_verified", False))
         return item
 
+    def _cover_urls(self, conn, items: list[dict]) -> dict[str, str]:
+        """一次查询取回这批上传对应影片的首帧封面（与视频列表同一范式）。"""
+
+        video_ids = sorted({str(item["video_id"]) for item in items if item.get("video_id")})
+        if not video_ids:
+            return {}
+        rows = conn.execute(
+            "SELECT DISTINCT ON (video_id) video_id,id FROM frames WHERE video_id IN ("
+            + ",".join("?" for _ in video_ids)
+            + ") ORDER BY video_id,timestamp_ms,id",
+            video_ids,
+        ).fetchall()
+        return {str(row["video_id"]): f"/api/v1/frames/{row['id']}/thumbnail" for row in rows}
+
+    def _attach_covers(self, items: list[dict]) -> list[dict]:
+        """给上传条目补 video_id 与 thumbnail_url；没有产出影片时两者为 None。"""
+
+        with self.db.read() as conn:
+            covers = self._cover_urls(conn, items)
+        for item in items:
+            video_id = item.get("video_id")
+            item["video_id"] = video_id
+            item["thumbnail_url"] = covers.get(str(video_id)) if video_id else None
+        return items
+
+    def _public_one(self, upload_id: str) -> dict:
+        item = self._public(self._get(upload_id))
+        self._attach_covers([item])
+        return item
+
     @staticmethod
     def _public(item: dict) -> dict:
         result = dict(item)
@@ -94,6 +125,7 @@ class UploadService:
                 "original" if original else "encrypted" if encrypted else "catalog" if catalog else None
             )
         result["deduplicated"] = bool(result.get("deduplicated", False))
+        result["existing_path"] = result.get("target_key") if result["deduplicated"] else None
         result.pop("temp_path", None)
         result.pop("target_key", None)
         result.pop("webdav_path", None)
@@ -175,6 +207,12 @@ class UploadService:
         result["can_retry"] = status == "failed" and recovery_state in {"available", "catalog"}
         result["can_discard"] = status in {"failed", "cancelled", "completed"}
         result["requires_reupload"] = status == "failed" and recovery_state == "missing"
+        result["cleanup_state"] = str(result.get("cleanup_state") or "idle")
+        result["cleanup_error"] = result.get("cleanup_error")
+        # 「取消并清理暂存」只对已结束且仍有恢复副本的任务有意义；已入库的任务不能再清。
+        result["can_cleanup_staging"] = (
+            status in {"failed", "cancelled"} and recovery_state != "missing" and failure_stage != "commit"
+        )
         return result
 
     def list(self, limit: int = 100) -> list[dict]:
@@ -187,6 +225,7 @@ class UploadService:
         for row in rows:
             item = self._decode(dict(row))
             result.append(self._public(item))
+        self._attach_covers(result)
         with self._list_cache_lock:
             self._list_cache = [dict(item) for item in result]
         return result
@@ -197,6 +236,16 @@ class UploadService:
         bounded = min(max(limit, 1), 500)
         with self._list_cache_lock:
             return [dict(item) for item in self._list_cache[:bounded]]
+
+    def get_public(self, upload_id: str) -> dict:
+        """Return one task in the same shape as a list entry.
+
+        Clients resuming a chunked upload need the exact ``received_chunks`` of
+        one task.  Deriving that from the truncated task list used to be wrong
+        once more than a page of history existed.
+        """
+
+        return self._public_one(upload_id)
 
     @staticmethod
     def _copy_page(value: dict) -> dict:
@@ -260,14 +309,16 @@ class UploadService:
             ).fetchall()
 
         result = {
-            "items": [self._public(self._decode(dict(row))) for row in rows],
-            "status_items": [self._public(self._decode(dict(row))) for row in status_rows],
+            "items": self._attach_covers([self._public(self._decode(dict(row))) for row in rows]),
+            "status_items": self._attach_covers([self._public(self._decode(dict(row))) for row in status_rows]),
             "active_count": int(counts["active_count"]),
             "failed_count": int(counts["failed_count"]),
             "page": page,
             "page_size": page_size,
             "total": total,
             "pages": pages,
+            # 让界面能直接说"可清理 N 条 · 约 X"，口径与定时清理完全一致。
+            "purgeable": self.purgeable(),
         }
         with self._list_cache_lock:
             cache_key = (page, page_size, status, source_id or "", query)
@@ -304,7 +355,29 @@ class UploadService:
             "pages": 1,
         }
 
-    def create(
+    def create(self, *args, client_task_id: str | None = None, **kwargs) -> dict:
+        if not client_task_id:
+            return self._create(*args, **kwargs)
+        # Transaction-scoped advisory locks work across API processes, including
+        # the response-lost retry window. The identifier is committed with the row.
+        with self.db.transaction() as conn:
+            lock_key = int.from_bytes(hashlib.sha256(client_task_id.encode()).digest()[:8], "big", signed=True)
+            conn.execute("SELECT pg_advisory_xact_lock(?)", (lock_key,))
+            row = conn.execute("SELECT id FROM uploads WHERE client_task_id=?", (client_task_id,)).fetchone()
+            if row:
+                upload = self._get(row["id"])
+                source_id = args[0] if args else kwargs.get("source_id")
+                filename = args[2] if len(args) > 2 else kwargs.get("filename")
+                size = args[3] if len(args) > 3 else kwargs.get("size_bytes")
+                directory = args[1] if len(args) > 1 else kwargs.get("relative_path", "")
+                if (upload["source_id"], upload["filename"], upload["size_bytes"], upload["relative_path"]) != (source_id, safe_relative_path(filename, allow_empty=False), size, safe_relative_path(directory)):
+                    raise ValueError("客户端任务标识已被不同文件使用")
+                if kwargs.get("content_sha256") and upload.get("content_sha256") != kwargs["content_sha256"].lower():
+                    raise ValueError("客户端任务标识对应的文件内容已变化")
+                return self._public_one(row["id"])
+            return self._create(*args, client_task_id=client_task_id, **kwargs)
+
+    def _create(
         self,
         source_id: str,
         relative_path: str,
@@ -320,6 +393,7 @@ class UploadService:
         content_sha256: str | None = None,
         webdav_path: str | None = None,
         content_sha256_verified: bool = False,
+        client_task_id: str | None = None,
     ) -> dict:
         source = self.storage.require_writable(source_id)
         relative_path = safe_relative_path(relative_path)
@@ -366,6 +440,26 @@ class UploadService:
             else "legacy_webdav"
         )
         encrypted_native = storage_backend == "openlist_native" and source.get("config", {}).get("mode") == "encrypted"
+        if content_sha256:
+            duplicate_key = self.storage.matching_content_key(source_id, relative_path, filename,
+                size_bytes=size_bytes, content_sha256=content_sha256)
+            if duplicate_key:
+                upload_id = str(uuid.uuid4())
+                timestamp = utcnow()
+                with self.db.transaction() as conn:
+                    video = conn.execute("SELECT id FROM videos WHERE source_id=? AND source_key=? AND available=1", (source_id, duplicate_key)).fetchone()
+                    if video:
+                        conn.execute("INSERT INTO uploads(id,client_task_id,source_id,relative_path,filename,title,collection_id,collection_parent_id,tag_ids_json,origin,size_bytes,chunk_size,total_chunks,temp_path,conflict,content_sha256,status,phase,progress,deduplicated,video_id,target_key,storage_backend,message,created_at,updated_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'completed','completed',1,1,?,?,?,'已存在，已跳过上传',?,?,?)",
+                            (upload_id, client_task_id, source_id, relative_path, filename, title, collection_id, collection_parent_id,
+                             json.dumps(selected_tags), origin, size_bytes, self.settings.upload_chunk_mb * 1024**2, 0, "", conflict,
+                             content_sha256, video["id"], duplicate_key, storage_backend, timestamp, timestamp,
+                             (datetime.now(UTC) + timedelta(days=self.settings.upload_incomplete_days)).isoformat()))
+                        if selected_tags:
+                            apply_video_tags(conn, [video["id"]], selected_tags, append=True)
+                        if collection_id:
+                            assign_videos(conn, collection_id, [video["id"]], parent_id=collection_parent_id, append=True)
+                if video:
+                    return self._public_one(upload_id)
         quota = int(self.settings.upload_staging_gb * 1024**3)
         with self.db.read() as conn:
             active_uploads = conn.execute(
@@ -429,14 +523,15 @@ class UploadService:
 
             def insert_upload(conn):
                 conn.execute(
-                    "INSERT INTO uploads(id,source_id,relative_path,filename,title,collection_id,collection_parent_id,"
+                    "INSERT INTO uploads(id,client_task_id,source_id,relative_path,filename,title,collection_id,collection_parent_id,"
                     "tag_ids_json,origin,webdav_path,content_sha256_verified,"
                     "size_bytes,chunk_size,total_chunks,received_json,bytes_received,temp_path,conflict,content_sha256,"
                     "status,phase,storage_backend,progress,"
                     "message,created_at,updated_at,expires_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'receiving','receiving',?,?,?,?,?,?)",
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'receiving','receiving',?,?,?,?,?,?)",
                     (
                         upload_id,
+                        client_task_id,
                         source_id,
                         relative_path,
                         filename,
@@ -471,7 +566,7 @@ class UploadService:
             else:
                 temp_path.unlink(missing_ok=True)
             raise
-        return self._public(self._get(upload_id))
+        return self._public_one(upload_id)
 
     def adopt_staged(
         self,
@@ -502,7 +597,7 @@ class UploadService:
             content_sha256_verified=content_sha256_verified,
         )
         self.complete(item["id"])
-        return self._public(self._get(item["id"]))
+        return self._public_one(item["id"])
 
     def matching_webdav_upload(
         self,
@@ -565,7 +660,7 @@ class UploadService:
                 except KeyError as exc:
                     raise ValueError("包含不存在的标签") from exc
         if not updates:
-            return self._public(self._get(upload_id))
+            return self._public_one(upload_id)
         with self._lock(upload_id):
             upload = current_upload
             if upload["status"] in {"completed", "cancelled"}:
@@ -576,7 +671,7 @@ class UploadService:
                     f"UPDATE uploads SET {fields},updated_at=? WHERE id=?",
                     (*updates.values(), utcnow(), upload_id),
                 )
-        return self._public(self._get(upload_id))
+        return self._public_one(upload_id)
 
     def receive_chunk(self, upload_id: str, index: int, data: bytes, digest: str | None = None) -> dict:
         with self._lock(upload_id):
@@ -627,6 +722,8 @@ class UploadService:
     def complete(self, upload_id: str) -> dict:
         with self._lock(upload_id):
             upload = self._get(upload_id)
+            if upload["status"] in {"queued", "transferring", "indexing", "completed"}:
+                return {"completed": True, "job_id": upload.get("job_id"), "deduplicated": bool(upload.get("deduplicated"))}
             if upload["status"] != "receiving":
                 raise ValueError("上传任务状态不允许完成")
             missing = sorted(set(range(upload["total_chunks"])) - set(upload["received_chunks"]))
@@ -651,37 +748,121 @@ class UploadService:
             job_id = self.db.write_with_retry(queue_transfer)
         return {"completed": True, "job_id": job_id}
 
-    def cancel(self, upload_id: str) -> None:
+    def cancel(self, upload_id: str, *, purge_staging: bool = False) -> dict:
+        """停止上传；``purge_staging`` 时连同暂存与恢复副本一起清理（保留任务记录）。
+
+        旧调用方不传 ``purge_staging``，语义不变：只把任务标记为已取消，恢复副本仍
+        保留到显式删除或保留期结束。新版界面传 ``purge_staging=True``，得到可查询的
+        清理状态（``pending`` 表示在途写入还没退出，由维护清理收尾）。
+        """
+
         with self._lock(upload_id):
             upload = self._get(upload_id)
             if upload["status"] in {"indexing", "completed"} or upload.get("failure_stage") == "commit":
                 raise ValueError("文件已经写入目标媒体库，不能再取消上传")
-            if upload["status"] == "cancelled":
-                return
-            if upload.get("job_id") and upload["status"] in {"queued", "transferring"}:
-                try:
-                    self.jobs.request_cancel(upload["job_id"])
-                except (KeyError, ValueError):
-                    pass
-            if upload.get("storage_backend") == "openlist_native" and self.openlist_native is not None:
-                try:
-                    self.openlist_native.cancel(
-                        upload["source_id"],
-                        upload_id,
-                        upload.get("external_task_id"),
-                        upload.get("external_staged_path"),
+            if upload["status"] != "cancelled":
+                if upload.get("job_id") and upload["status"] in {"queued", "transferring"}:
+                    try:
+                        self.jobs.request_cancel(upload["job_id"])
+                    except (KeyError, ValueError):
+                        pass
+                if upload.get("storage_backend") == "openlist_native" and self.openlist_native is not None:
+                    try:
+                        self.openlist_native.cancel(
+                            upload["source_id"],
+                            upload_id,
+                            upload.get("external_task_id"),
+                            upload.get("external_staged_path"),
+                        )
+                    except Exception:
+                        # Cancellation remains authoritative locally. A later
+                        # OpenList cleanup sweep can remove an unreachable stage.
+                        pass
+                with self.db.transaction() as conn:
+                    conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
+                    conn.execute(
+                        "UPDATE uploads SET status='cancelled',phase='cancelled',message='已取消',"
+                        "updated_at=? WHERE id=?",
+                        (utcnow(), upload_id),
                     )
-                except Exception:
-                    # Cancellation remains authoritative locally. A later
-                    # OpenList cleanup sweep can remove an unreachable stage.
-                    pass
-            with self.db.transaction() as conn:
-                conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
-                conn.execute(
-                    "UPDATE uploads SET status='cancelled',phase='cancelled',message='已取消',updated_at=? WHERE id=?",
-                    (utcnow(), upload_id),
+                self._refresh_recovery_state(upload_id)
+            self._drop_page_cache()
+            if purge_staging:
+                return self._cleanup_staging_locked(upload_id)
+        if self.settings.upload_recovery_dir.resolve() != self.settings.upload_staging_dir.resolve():
+            with contextlib.suppress(OSError, DatabaseTransientError):
+                self.relocate_recovery(upload_id)
+        return self._cleanup_status(upload_id)
+
+    def cleanup_staging(self, upload_id: str) -> dict:
+        """显式清理已取消/失败任务的暂存，供界面在失败后重试。"""
+
+        with self._lock(upload_id):
+            upload = self._get(upload_id)
+            if upload["status"] not in {"failed", "cancelled"}:
+                raise ValueError("只有已取消或失败的任务可以清理暂存")
+            return self._cleanup_staging_locked(upload_id)
+
+    def _cleanup_status(self, upload_id: str) -> dict:
+        upload = self._get(upload_id)
+        return {
+            "id": upload_id,
+            "status": upload["status"],
+            "cleanup_state": str(upload.get("cleanup_state") or "idle"),
+            "cleanup_error": upload.get("cleanup_error"),
+        }
+
+    def _set_cleanup(self, upload_id: str, state: str, error: str | None = None) -> None:
+        self.db.write_with_retry(
+            lambda conn: conn.execute(
+                "UPDATE uploads SET cleanup_state=?,cleanup_error=?,cleanup_updated_at=? WHERE id=?",
+                (state, error, utcnow(), upload_id),
+            )
+        )
+
+    def _has_active_job(self, upload: dict) -> bool:
+        job_id = upload.get("job_id")
+        if not job_id:
+            return False
+        with self.db.read() as conn:
+            row = conn.execute("SELECT status FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return bool(row) and row["status"] in {"queued", "running"}
+
+    def _cleanup_staging_locked(self, upload_id: str) -> dict:
+        """在持有任务锁时删除暂存；调用方必须已确认任务已结束。"""
+
+        upload = self._get(upload_id)
+        if upload["status"] in {"receiving", "queued", "transferring", "indexing"}:
+            raise ValueError("任务仍在执行，请先取消")
+        if upload["status"] == "completed" or upload.get("failure_stage") == "commit":
+            # 已入库：暂存是唯一回退副本，不能在取消流程里删除。
+            self._set_cleanup(upload_id, "not_applicable")
+            return self._cleanup_status(upload_id)
+        if self._has_active_job(upload):
+            # 在途写入/转存还没退出：等维护清理收尾，避免删掉正在写的文件。
+            self._set_cleanup(upload_id, "pending")
+            return self._cleanup_status(upload_id)
+        return self._purge_staging_now(upload_id, upload)
+
+    def _purge_staging_now(self, upload_id: str, upload: dict) -> dict:
+        freed = 0
+        try:
+            if upload.get("storage_backend") == "openlist_native" and self.openlist_native is not None:
+                self.openlist_native.cleanup(
+                    upload["source_id"], upload_id, upload.get("external_staged_path")
                 )
+            temp_path = str(upload.get("temp_path") or "")
+            freed += self._unlink_recovery(temp_path)
+            local_copy = str(upload.get("external_local_path") or "")
+            if local_copy and local_copy != temp_path:
+                freed += self._unlink_recovery(local_copy)
+        except Exception as exc:  # 保留原因，界面据此给出重试入口
+            self._set_cleanup(upload_id, "failed", str(exc) or "暂存清理失败")
             self._refresh_recovery_state(upload_id)
+            return {**self._cleanup_status(upload_id), "freed_bytes": freed}
+        self._set_cleanup(upload_id, "done")
+        self._refresh_recovery_state(upload_id)
+        return {**self._cleanup_status(upload_id), "freed_bytes": freed}
 
     def _refresh_recovery_state(self, upload_id: str) -> str:
         upload = self._get(upload_id)
@@ -710,6 +891,7 @@ class UploadService:
             with self.db.transaction() as conn:
                 conn.execute("DELETE FROM ingest_guards WHERE upload_id=?", (upload_id,))
                 conn.execute("DELETE FROM uploads WHERE id=?", (upload_id,))
+            self._drop_page_cache()
 
     def retry(self, upload_id: str) -> str:
         upload = self._get(upload_id)
@@ -719,6 +901,9 @@ class UploadService:
             raise ValueError("恢复副本不存在，请重新上传源文件")
         upload = self._get(upload_id)
         with self.db.transaction() as conn:
+            row = conn.execute("SELECT status FROM uploads WHERE id=? FOR UPDATE", (upload_id,)).fetchone()
+            if not row or row["status"] != "failed":
+                raise ValueError("该上传任务不能重试")
             if upload.get("failure_stage") == "catalog" and upload.get("target_key"):
                 job_id = self.jobs.enqueue(
                     "refresh_path",
@@ -756,6 +941,7 @@ class UploadService:
                     "message='等待上传转存通道',job_id=?,retry_count=0,next_retry_at=NULL,updated_at=? WHERE id=?",
                     (job_id, utcnow(), upload_id),
                 )
+        self._drop_page_cache()
         return job_id
 
     def _cancelled(self, upload_id: str) -> bool:
@@ -1219,6 +1405,112 @@ class UploadService:
 
     def transfer(self, job_id: str, upload_id: str) -> None:
         upload = self._get(upload_id)
+        if upload["status"] == "cancelled":
+            raise JobCancelled("上传已取消")
+        if upload["status"] in {"completed", "indexing"}:
+            return
+        path = Path(upload["temp_path"])
+        # Calculate/verify before claiming content. Never trust a supplied digest.
+        if path.is_file() and not upload.get("content_sha256_verified"):
+            try:
+                digest = self._content_sha256(upload_id, job_id, path, upload.get("content_sha256"))
+            except (JobCancelled, DatabaseTransientError):
+                raise
+            except Exception as exc:
+                failure_message = str(exc)
+                self.db.write_with_retry(lambda conn: conn.execute(
+                    "UPDATE uploads SET status='failed',phase='failed',error=?,failure_stage='transfer',updated_at=? WHERE id=?",
+                    (failure_message, utcnow(), upload_id)))
+                raise
+            upload["content_sha256"] = digest
+            upload["content_sha256_verified"] = True
+        else:
+            digest = upload.get("content_sha256")
+        if digest:
+            with self.db.transaction() as conn:
+                conn.execute("INSERT INTO upload_content_claims(source_id,size_bytes,sha256,upload_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+                             (upload["source_id"], upload["size_bytes"], digest, upload_id))
+                claim = conn.execute("SELECT c.upload_id,u.status FROM upload_content_claims c JOIN uploads u ON u.id=c.upload_id WHERE c.source_id=? AND c.size_bytes=? AND c.sha256=? FOR UPDATE",
+                                     (upload["source_id"], upload["size_bytes"], digest)).fetchone()
+                if claim["upload_id"] != upload_id:
+                    if claim["status"] in {"receiving", "queued", "transferring", "indexing"}:
+                        raise JobRetry("相同内容正在入库，等待核验已有文件", 3)
+                    conn.execute("UPDATE upload_content_claims SET upload_id=? WHERE source_id=? AND size_bytes=? AND sha256=?",
+                                 (upload_id, upload["source_id"], upload["size_bytes"], digest))
+        try:
+            if upload.get("storage_backend") == "openlist_native" and upload.get("external_source_path"):
+                self._restore_native_staging(upload)
+            self._transfer(job_id, upload_id, upload)
+        finally:
+            if self.settings.upload_recovery_dir.resolve() != self.settings.upload_staging_dir.resolve():
+                # Recovery relocation must never replace the original transfer
+                # error or its retry compensation if the DB is unavailable.
+                with contextlib.suppress(OSError, DatabaseTransientError):
+                    self.relocate_recovery(upload_id)
+
+    def _restore_native_staging(self, upload: dict) -> None:
+        """A retained encrypted copy must return to OpenList's mounted path."""
+        value = upload.get("external_local_path")
+        if not value or not Path(value).is_file():
+            return
+        configuration = self.openlist_native.configuration(self.storage.sources.get(upload["source_id"]))
+        remote = str(upload["external_source_path"]).strip("/")
+        prefix = configuration.source_path.strip("/")
+        if prefix:
+            if not remote.startswith(prefix + "/"):
+                raise ValueError("OpenList 中转路径已变化，请检查来源配置")
+            remote = remote[len(prefix) + 1:]
+        relative = safe_relative_path(remote, allow_empty=False)
+        if relative.split("/")[0] != upload["id"]:
+            raise ValueError("OpenList 恢复副本与上传任务不一致")
+        destination = configuration.local_staging_path / relative
+        source = Path(value)
+        if source.resolve() == destination.resolve():
+            return
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        with source.open("rb") as before, destination.open("rb") as after:
+            if hashlib.file_digest(before, "sha256").digest() != hashlib.file_digest(after, "sha256").digest():
+                raise OSError("OpenList 恢复副本校验失败")
+        self.db.write_with_retry(lambda conn: conn.execute("UPDATE uploads SET external_local_path=? WHERE id=?",
+                                 (str(destination), upload["id"])))
+        upload["external_local_path"] = str(destination)
+
+    def relocate_recovery(self, upload_id: str) -> None:
+        with self._lock(upload_id):
+            upload = self._get(upload_id)
+            if upload["status"] not in {"failed", "cancelled"}:
+                return
+            if self._has_active_job(upload):
+                return
+            root = self.settings.upload_recovery_dir.resolve()
+            relocated = {}
+            for column in ("temp_path", "external_local_path"):
+                value = upload.get(column)
+                if not value:
+                    continue
+                source = Path(value)
+                if not source.is_file() or source.resolve().is_relative_to(root):
+                    continue
+                destination = relocated.get(value)
+                if destination is None:
+                    destination = root / f"{upload_id}-{column}{source.suffix}"
+                    root.mkdir(parents=True, exist_ok=True)
+                    part = destination.with_name(destination.name + ".recovery-part")
+                    shutil.copy2(source, part)
+                    with source.open("rb") as before, part.open("rb") as after:
+                        if hashlib.file_digest(before, "sha256").digest() != hashlib.file_digest(after, "sha256").digest():
+                            raise OSError("恢复副本复制不完整")
+                    part.replace(destination)
+                    relocated[value] = destination
+                self.db.write_with_retry(lambda conn, column=column, destination=destination, value=value: conn.execute(
+                    f"UPDATE uploads SET {column}=? WHERE id=? AND {column}=?", (str(destination), upload_id, value)))
+                with self.db.read() as conn:
+                    shared = conn.execute("SELECT 1 FROM uploads WHERE (temp_path=? OR external_local_path=?) UNION ALL SELECT 1 FROM webdav_staging WHERE temp_path=? LIMIT 1", (value,value,value)).fetchone()
+                if not shared:
+                    source.unlink()
+
+    def _transfer(self, job_id: str, upload_id: str, upload: dict) -> None:
         if upload.get("storage_backend") == "openlist_native":
             self._transfer_openlist_native(job_id, upload)
             return
@@ -1535,24 +1827,220 @@ class UploadService:
     async def handle(self, job_id: str, payload: dict) -> None:
         await asyncio.to_thread(self.transfer, job_id, payload["upload_id"])
 
-    def cleanup(self) -> int:
-        now = utcnow()
+    def _unlink_recovery(self, temp_path: str | None) -> int:
+        """删除一份恢复副本，返回真正释放的字节数。"""
+
+        if not temp_path:
+            return 0
+        path = Path(str(temp_path))
+        try:
+            size = path.stat().st_size
+        except OSError:
+            return 0
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            return 0
+        return int(size)
+
+    def _drop_page_cache(self) -> None:
+        with self._list_cache_lock:
+            self._page_cache.clear()
+
+    def purge(
+        self,
+        *,
+        scope: str = "terminal",
+        older_than_days: int | None = None,
+        include_recovery: bool = True,
+        dry_run: bool = False,
+    ) -> dict:
+        """按范围清理上传记录；``include_recovery`` 时连保留的恢复副本一起删除。
+
+        永不删除 receiving/queued/transferring/indexing 行，也不删除比 ``older_than_days`` 更新的行。
+        dry_run 只预览：``upload_ids``（最多 50 条）与 ``will_free_bytes`` 交给界面做确认。
+        """
+
+        statuses = {
+            "failed": ("failed",),
+            "cancelled": ("cancelled",),
+            "completed": ("completed",),
+            "terminal": ("failed", "cancelled", "completed"),
+        }.get(scope)
+        if statuses is None:
+            raise ValueError(f"未知的清理范围：{scope}")
+        if older_than_days is not None and (isinstance(older_than_days, bool) or not isinstance(older_than_days, int) or not 0 <= older_than_days <= 3650):
+            raise ValueError("保留天数必须是 0–3650 之间的整数")
+        placeholders = ",".join("?" for _ in statuses)
+        clauses = [f"status IN ({placeholders})"]
+        params: list[object] = list(statuses)
+        # Zero explicitly means unlimited, even for timestamps ahead of this host.
+        if older_than_days:
+            cutoff = (datetime.now(UTC) - timedelta(days=older_than_days)).isoformat()
+            clauses.append("coalesce(updated_at,created_at)<?")
+            params.append(cutoff)
         with self.db.read() as conn:
+            eligible = conn.execute(
+                f"SELECT count(*) AS total FROM uploads WHERE status IN ({placeholders})", statuses,
+            ).fetchone()["total"]
             rows = conn.execute(
-                "SELECT id,temp_path FROM uploads WHERE expires_at<? "
-                "AND status='completed' AND recovery_state='released'",
-                (now,),
+                "SELECT id,status,temp_path FROM uploads WHERE " + " AND ".join(clauses), params,
             ).fetchall()
-        for row in rows:
-            Path(row["temp_path"]).unlink(missing_ok=True)
+        will_free = 0
+        if include_recovery:
+            for row in rows:
+                try:
+                    will_free += Path(str(row["temp_path"])).stat().st_size
+                except (OSError, TypeError):
+                    continue
+        ids = [row["id"] for row in rows]
+        freed = 0
+        removed = 0
+        skipped_active = 0
+        if not dry_run:
+            for upload_id in ids:
+                with self._lock(upload_id):
+                    # Recheck under a row lock; a concurrent retry must not lose its files.
+                    with self.db.transaction() as conn:
+                        current = conn.execute("SELECT status,job_id FROM uploads WHERE id=? FOR UPDATE", (upload_id,)).fetchone()
+                        if not current:
+                            continue
+                        active_job = conn.execute("SELECT status FROM jobs WHERE id=?", (current["job_id"],)).fetchone() if current["job_id"] else None
+                        if current["status"] not in statuses or (current["status"] != "completed" and active_job and active_job["status"] in {"queued", "running"}):
+                            skipped_active += 1
+                            continue
+                        deleted = conn.execute(
+                            "DELETE FROM uploads WHERE id=? AND " + " AND ".join(clauses) + " RETURNING temp_path",
+                            [upload_id, *params],
+                        ).fetchone()
+                    if deleted:
+                        removed += 1
+                        if include_recovery:
+                            freed += self._unlink_recovery(deleted["temp_path"])
+            self._drop_page_cache()
+        return {
+            "matched": len(rows),
+            "eligible_terminal_count": int(eligible),
+            "skipped_recent": max(0, int(eligible) - len(rows)),
+            "removed": removed,
+            "skipped_active": skipped_active,
+            "freed_bytes": freed,
+            "will_free_bytes": int(will_free),
+            **({"upload_ids": ids[:50]} if dry_run else {}),
+        }
+
+    def purgeable(self) -> dict:
+        """当前保留策略下可清理的条数与可释放字节（/v1/uploads 的 purgeable 用它）。"""
+
+        history_days = int(getattr(self.settings, "upload_history_days", 0) or 0)
+        failed = 0
+        cancelled = 0
+        will_free = 0
+        with self.db.read() as conn:
+            rows: list = []
+            if history_days > 0:
+                cutoff = (datetime.now(UTC) - timedelta(days=history_days)).isoformat()
+                rows = conn.execute(
+                    "SELECT status,temp_path FROM uploads WHERE status IN ('failed','cancelled') "
+                    "AND coalesce(updated_at,created_at)<?",
+                    (cutoff,),
+                ).fetchall()
+            for row in rows:
+                if row["status"] == "failed":
+                    failed += 1
+                else:
+                    cancelled += 1
+                try:
+                    will_free += Path(str(row["temp_path"])).stat().st_size
+                except (OSError, TypeError):
+                    continue
+            # completed 的清理窗口与 cleanup() 完全一致：只看 expires_at，不看 recovery_state。
+            expiring = conn.execute(
+                "SELECT temp_path FROM uploads WHERE status='completed' AND expires_at<?",
+                (utcnow(),),
+            ).fetchall()
+            for row in expiring:
+                try:
+                    will_free += Path(str(row["temp_path"])).stat().st_size
+                except (OSError, TypeError):
+                    continue
+        return {
+            "failed": failed,
+            "cancelled": cancelled,
+            "completed": len(expiring),
+            "will_free_bytes": int(will_free),
+        }
+
+    def cleanup(self) -> int:
+        """定时清理。
+
+        - 过期的 ``completed`` 行：**不再要求 recovery_state='released'**（线上 48 条 53 天前的
+          记录卡在过期的 'receiving' 上，因此永远匹配不到）。
+        - ``failed`` / ``cancelled`` 行超过 ``upload_history_days``：删除恢复副本与记录。
+        - 保留原有的过期 ``webdav_staging`` 清理。
+        """
+
+        if self.settings.upload_recovery_dir.resolve() != self.settings.upload_staging_dir.resolve():
+            with self.db.read() as conn:
+                retained = conn.execute("SELECT id FROM uploads WHERE status IN ('failed','cancelled') AND cleanup_state<>'pending'").fetchall()
+            for row in retained:
+                with contextlib.suppress(OSError, DatabaseTransientError):
+                    self.relocate_recovery(row["id"])
+        now = utcnow()
+        rows: list = []
+        with self.db.read() as conn:
+            rows = list(
+                conn.execute(
+                    "SELECT id,temp_path,external_local_path FROM uploads WHERE expires_at<? AND status='completed'",
+                    (now,),
+                ).fetchall()
+            )
+            history_days = int(getattr(self.settings, "upload_history_days", 0) or 0)
+            if history_days > 0:
+                history_cutoff = (datetime.now(UTC) - timedelta(days=history_days)).isoformat()
+                rows += list(
+                    conn.execute(
+                        "SELECT id,temp_path,external_local_path FROM uploads WHERE status IN ('failed','cancelled') "
+                        "AND coalesce(updated_at,created_at)<?",
+                        (history_cutoff,),
+                    ).fetchall()
+                )
+        removed = 0
+        if rows:
+            ids = [row["id"] for row in rows]
+            doomed = set(ids)
+            with self.db.read() as conn:
+                retained_paths = {str(Path(row[column]).resolve()) for row in conn.execute("SELECT id,temp_path,external_local_path FROM uploads").fetchall() if row["id"] not in doomed for column in ("temp_path", "external_local_path") if row[column]}
+                retained_paths.update(str(Path(row["temp_path"]).resolve()) for row in conn.execute("SELECT temp_path FROM webdav_staging").fetchall() if row["temp_path"])
+            for row in rows:
+                for column in ("temp_path", "external_local_path"):
+                    if row[column] and str(Path(row[column]).resolve()) not in retained_paths:
+                        Path(row[column]).unlink(missing_ok=True)
+            for start in range(0, len(ids), 200):
+                chunk = ids[start : start + 200]
+                marks = ",".join("?" for _ in chunk)
+                with self.db.transaction() as conn:
+                    removed += conn.execute(f"DELETE FROM uploads WHERE id IN ({marks})", chunk).rowcount
+            self._drop_page_cache()
+        cutoff = (datetime.now(UTC) - timedelta(days=self.settings.upload_incomplete_days)).isoformat()
         with self.db.transaction() as conn:
-            removed = conn.execute(
-                "DELETE FROM uploads WHERE expires_at<? AND status='completed' AND recovery_state='released'",
-                (now,),
-            ).rowcount
-            cutoff = (datetime.now(UTC) - timedelta(days=self.settings.upload_incomplete_days)).isoformat()
             staged = conn.execute("SELECT temp_path FROM webdav_staging WHERE updated_at<?", (cutoff,)).fetchall()
             for row in staged:
                 Path(row["temp_path"]).unlink(missing_ok=True)
             removed += conn.execute("DELETE FROM webdav_staging WHERE updated_at<?", (cutoff,)).rowcount
-            return removed
+        # 收尾「取消并清理暂存」里等待在途写入退出的记录：任务真正退出后才删除，
+        # 因此不会删掉正在写入的文件，也不会提前宣称空间已释放。
+        with self.db.read() as conn:
+            pending = conn.execute(
+                "SELECT id FROM uploads WHERE cleanup_state='pending' AND status IN ('failed','cancelled')"
+            ).fetchall()
+        for row in pending:
+            try:
+                with self._lock(row["id"]):
+                    upload = self._get(row["id"])
+                    if self._has_active_job(upload):
+                        continue
+                    self._purge_staging_now(row["id"], upload)
+            except KeyError:
+                continue
+        return removed

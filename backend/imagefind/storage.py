@@ -138,33 +138,31 @@ class StorageService:
         size_bytes: int,
         content_sha256: str,
     ) -> str | None:
-        """Return an unchanged same-path object with identical trusted content."""
-
-        key = _target_key(directory, filename)
+        """Find identical verified content anywhere in this source."""
         with self.db.read() as conn:
-            row = conn.execute(
-                "SELECT fingerprint,content_fingerprint FROM videos "
-                "WHERE source_id=? AND source_key=? AND available=1 AND size_bytes=? "
-                "AND content_sha256=?",
-                (source_id, key, size_bytes, content_sha256),
-            ).fetchone()
-        if not row or not row["content_fingerprint"] or row["fingerprint"] != row["content_fingerprint"]:
-            return None
+            rows = conn.execute(
+                "SELECT source_key,fingerprint,content_fingerprint FROM videos "
+                "WHERE source_id=? AND available=1 AND size_bytes=? AND content_sha256=? "
+                "ORDER BY source_key",
+                (source_id, size_bytes, content_sha256),
+            ).fetchall()
         source = self.sources.get(source_id)
-        if source["kind"] == "local":
-            try:
-                item = self.sources.connector(source_id).item(key)
-            except (KeyError, OSError):
-                return None
-        else:
-            connector = self.sources.connector(source_id)
-            try:
-                item = connector.item(key)
-            except (KeyError, OSError, RuntimeError):
-                return None
-            finally:
+        connector = self.sources.connector(source_id)
+        try:
+            for row in rows:
+                if not row["content_fingerprint"] or row["fingerprint"] != row["content_fingerprint"]:
+                    continue
+                key = row["source_key"]
+                try:
+                    item = connector.item(key)
+                except (KeyError, OSError, RuntimeError):
+                    continue
+                if item.size_bytes == size_bytes and item.fingerprint == row["content_fingerprint"]:
+                    return key
+        finally:
+            if source["kind"] != "local":
                 connector.close()
-        return key if item.size_bytes == size_bytes and item.fingerprint == row["content_fingerprint"] else None
+        return None
 
     def set_writable(self, source_id: str, writable: bool) -> dict:
         source = self.sources.get(source_id)

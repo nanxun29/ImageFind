@@ -98,7 +98,6 @@ def main() -> None:
         "positive": f"{run_id}-e2e-positive.mp4",
         "negative": f"{run_id}-e2e-negative.mp4",
         "subtitle": f"{run_id}-subtitle-e2e-subtitle.mp4",
-        "audio": f"{run_id}-e2e-speech.mp4",
     }
     deadline = time.monotonic() + args.timeout
     while True:
@@ -119,7 +118,6 @@ def main() -> None:
     positive = fixtures["positive"]["id"]
     negative = fixtures["negative"]["id"]
     subtitle = fixtures["subtitle"]["id"]
-    audio = fixtures["audio"]["id"]
     report: dict[str, Any] = {
         "fixtures": {name: item["id"] for name, item in fixtures.items()},
         "index_state": {name: item.get("index_state") for name, item in fixtures.items()},
@@ -186,22 +184,6 @@ def main() -> None:
         expected_video_id=None,
         expected_source="metadata",
         forbidden_video_id=positive,
-    )
-    report["recognition"]["audio_positive"] = search(
-        client,
-        text="image",
-        recognition_type="audio",
-        expected_video_id=audio,
-        expected_source="audio",
-        forbidden_video_id=negative,
-    )
-    report["recognition"]["audio_non_match"] = search(
-        client,
-        text="pineapple submarine 9834721",
-        recognition_type="audio",
-        expected_video_id=None,
-        expected_source="audio",
-        forbidden_video_id=audio,
     )
     face_report_path = args.run_dir / "face-report.json"
     if face_report_path.exists():

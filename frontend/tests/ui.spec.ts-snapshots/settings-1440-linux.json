@@ -5,7 +5,7 @@
   },
   "document": {
     "width": 1440,
-    "height": 2000
+    "height": 2080
   },
   "topbar": {
     "x": 0,
@@ -23,13 +23,13 @@
     "x": 224,
     "y": 0,
     "width": 1216,
-    "height": 2000
+    "height": 2080
   },
   "page": {
     "x": 224,
     "y": 64,
     "width": 1216,
-    "height": 1936
+    "height": 2016
   },
   "videoGrid": null,
   "tagGroups": null,

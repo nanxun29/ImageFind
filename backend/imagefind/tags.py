@@ -171,7 +171,10 @@ class TagSuggestionService:
             )
 
     def analyze(self, job_id: str, video_ids: list[str], force: bool = False) -> None:
+        from .recognition import recognition_config
+        enabled = recognition_config(self.db)
         tags = self._enabled_tags()
+        tags = [tag for tag in tags if tag["ai_method"] != "visual" or enabled["visual"]]
         if not tags:
             self.jobs.update(job_id, 1, "没有启用 AI 的标签")
             return

@@ -1,0 +1,123 @@
+/* Desktop chrome follows the approved prototype. Page and form rules live in pages.css. */
+.app-shell { --side: 218px; --top: 80px; }
+.app-shell .sidebar {
+  position: fixed; inset: 0 auto 0 0; z-index: 40;
+  width: var(--side); min-width:0; display: flex; flex-direction: column;
+  padding: 28px 18px 18px; overflow-x: hidden; overflow-y: auto;
+  border-right: 1px solid var(--line); background: var(--surface);
+}
+.brand-mark { display: block; width: 34px; height: 34px; flex: none; stroke: none; }
+.app-shell .sidebar .brand {
+  display: flex; align-items: center; gap: 10px; min-height: 44px;
+  padding: 0 12px; border: 0; border-radius: 0; background: transparent;
+  color: var(--text); text-align: left;
+}
+.app-shell .sidebar .brand strong { display: block; font-size: 22px; font-weight: 700; letter-spacing: -.8px; }
+.app-shell .brand-sub { margin: 0 0 30px 57px; color: var(--muted); font-size: 11px; letter-spacing: 1px; white-space: nowrap; }
+.app-shell .sidebar nav { display: grid; gap: 3px; padding: 0; border: 0; }
+.app-shell .sidebar nav button {
+  display: flex; align-items: center; gap: 12px; min-height: 44px; height: auto; min-width:0; width:100%;
+  padding: 10px 14px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--muted); font-size: 14px; font-weight: 500;
+  text-align: left; white-space: nowrap;
+}
+.app-shell .sidebar nav button > span:not(.sr-only) { display: inline; }
+.app-shell .sidebar nav button svg { width: 20px; height: 20px; flex: none; stroke-width: 1.7; }
+.app-shell .sidebar nav button:hover { background: var(--soft); color: var(--text); }
+.app-shell .sidebar nav button.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.app-shell .sidebar nav .nav-section-label { margin: 22px 0 5px; padding: 0 14px; color: var(--muted); font-size: 11px; font-weight: 400; letter-spacing: 0; }
+.app-shell .sidebar nav button > .upload-status-subject:not(.sr-only) { display: none; }
+.app-shell .sidebar nav .upload-status { width: 100%; justify-content: flex-start; }
+.app-shell .sidebar nav .nav-count-badge,
+.app-shell .sidebar nav .upload-status > b { position: static; margin-left: auto; flex: none; }
+.app-shell .sidebar .side-section { display: none; }
+.app-shell .sidebar-bottom { margin-top: auto; padding-top: 24px; min-width: 0; }
+.app-shell .sidebar .storage { display: block; margin: 0 12px 20px; color: var(--muted); font-size: 11px; }
+.app-shell .sidebar .storage > div:first-child { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; }
+.app-shell .sidebar .storage svg { width: 14px; height: 14px; }
+.app-shell .storage-track { height: 3px; margin-bottom: 6px; border-radius: 2px; overflow: hidden; background: var(--line); }
+.app-shell .storage-track > span { display: block; height: 100%; background: #7d9ecb; }
+.app-shell .sidebar .side-account {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px;
+  padding: 14px 10px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  background: transparent; color: var(--text); text-align: left;
+}
+.app-shell .side-account .grow { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.app-shell .side-account strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-shell .side-account small { font-size: 10px; color: var(--muted); }
+.app-shell .side-account > svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.app-shell .side-account-avatar { width: 34px; height: 34px; flex: none; }
+/* Exit remains in the account menu; the brand footer belongs below each page. */
+.app-shell .sidebar .side-footer { display: none; }
+.app-shell .topbar {
+  position: fixed; inset: 0 0 auto var(--side); z-index: 50; height: var(--top);
+  display: flex; align-items: center; gap: 18px; padding: 0 40px;
+  border-bottom: 1px solid var(--line); background: var(--surface); backdrop-filter: none;
+}
+.app-shell .global-search {
+  display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; max-width: 500px;
+  height: 40px; padding: 0 13px; border: 0; border-radius: 9px;
+  color: var(--muted); background: var(--soft); overflow: visible;
+}
+.app-shell .global-search > svg { display: block; width: 20px; height: 20px; flex: none; }
+.app-shell .global-search input { flex: 1; min-width: 0; padding: 0; font-size: 13px; color: var(--text); background: transparent; }
+.app-shell .global-search kbd { display: block; flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+/* Native form submission, keyboard search and the page's image-search entry remain available. */
+.app-shell .global-search > button { position: absolute; width: 1px; height: 1px; min-width: 0; min-height: 0; padding: 0; clip-path: inset(50%); overflow: hidden; border: 0; }
+.app-shell .global-search > button:focus-visible { position: static; width: 44px; height: 44px; clip-path: none; overflow: visible; background: var(--surface); }
+.app-shell .top-actions { display: flex; align-items: center; gap: 8px; width: auto; margin-left: auto; }
+.app-shell .topbar .icon-button { display: grid; place-items: center; width: 40px; height: 40px; min-height: 40px; padding: 0; border: 0; border-radius: 8px; color: var(--text); background: transparent; }
+.app-shell .topbar .appearance-trigger > i { display: none; }
+.app-shell .topbar .top-upload .upload-status {
+  display: flex; align-items: center; gap: 7px; width: auto; min-width: 86px; height: 40px; min-height: 40px;
+  padding: 0 13px; border: 0; border-radius: 9px; color: #fff; background: var(--primary-bg); font-size: 13px;
+}
+.app-shell .top-upload .upload-status > svg { width: 18px; height: 18px; }
+.app-shell .top-upload .upload-status-subject { display: none; }
+.app-shell .top-upload .upload-status > span:not(.upload-status-subject):not(.sr-only) { display:inline; }
+.app-shell .top-upload .upload-status > b { position: static; color: #fff; background: #ffffff26; }
+.app-shell .topbar .avatar { display: grid; place-items: center; width: 34px; height: 34px; min-width: 34px; min-height: 34px; padding: 0; margin: 0; border: 0; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
+.app-shell .content { margin-left: var(--side); padding-top: var(--top); min-height: 100dvh; background: var(--bg); }
+.app-shell .content > .page { width: min(1660px,100%); margin-inline: auto; padding: 32px 40px 28px; }
+.app-shell .content > .page-foot { width: min(1660px,100%); margin-inline: auto; padding: 0 40px 28px; }
+.page-foot > span { display: flex; align-items: center; gap: 6px; padding-top: 32px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+.page-foot svg { width: 13px; height: 13px; }
+@media (min-width:1600px) {
+  .app-shell .topbar { padding-inline: 56px; }
+  .app-shell .content > .page { padding: 40px 56px; }
+  .app-shell .content > .page-foot { padding-inline: 56px; }
+}
+@media (min-width:901px) and (max-width:1180px) {
+  .app-shell { --side: 190px; }
+  .app-shell .sidebar { padding: 25px 12px 16px; }
+  .app-shell .sidebar .brand { padding-inline: 6px; }
+  .app-shell .sidebar .brand strong { display: block; font-size: 20px; }
+  .app-shell .sidebar nav button { height: auto !important; justify-content: flex-start !important; padding: 10px 14px !important; }
+  .app-shell .sidebar nav button > span:not(.sr-only) { display: inline; }
+  .app-shell .sidebar nav button > .upload-status-subject:not(.sr-only) { display: none; }
+  .app-shell .topbar { padding: 0 26px; gap: 10px; }
+  .app-shell .content > .page { padding: 28px 26px; }
+  .app-shell .content > .page-foot { padding-inline: 26px; }
+}
+@media (min-width:721px) and (max-width:900px) {
+  .app-shell { --side: 76px; }
+  .app-shell .sidebar { padding: 25px 10px; }
+  .app-shell .sidebar .brand { justify-content: center; padding: 0; }
+  .app-shell .sidebar .brand strong,.app-shell .brand-sub,.app-shell .nav-section-label { display: none; }
+  .app-shell .sidebar nav { margin-top: 30px; }
+  .app-shell .sidebar nav button { height: 48px !important; justify-content: center !important; padding: 0 !important; }
+  .app-shell .sidebar nav button > span:not(.sr-only) { display: none; }
+  .app-shell .sidebar nav .nav-count-badge,.app-shell .sidebar nav .upload-status > b { position: absolute; top: 2px; right: 2px; margin: 0; }
+  .app-shell .sidebar .storage,.app-shell .side-account .grow,.app-shell .side-account > svg { display: none; }
+  .app-shell .sidebar .side-account { justify-content: center; padding-inline: 0; }
+  .app-shell .topbar { padding: 0 22px; gap: 10px; }
+  .app-shell .global-search kbd { display: none; }
+  .app-shell .content > .page { padding: 25px 22px; }
+  .app-shell .content > .page-foot { padding-inline: 22px; }
+}
+@media (max-width:720px) {
+  .app-shell { --side: 0px; }
+  .app-shell .sidebar { display: none; }
+  .brand-mark { width: 26px; height: 26px; }
+  .app-shell .content > .page-foot { display: none; }
+}

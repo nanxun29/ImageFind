@@ -33,6 +33,8 @@ def apply_video_tags(
     conn: sqlite3.Connection,
     video_ids: Iterable[str],
     tag_ids: Iterable[str],
+    *,
+    append: bool = False,
 ) -> int:
     videos = list(dict.fromkeys(str(value) for value in video_ids))
     selected = validate_tag_ids(conn, tag_ids)
@@ -46,7 +48,15 @@ def apply_video_tags(
     ).fetchall()
     single_groups = [str(row["group_id"]) for row in rows if row["selection_mode"] == "single"]
     for video_id in videos:
-        if single_groups:
+        if append:
+            occupied = {str(row["group_id"]) for row in conn.execute(
+                "SELECT t.group_id FROM video_tags vt JOIN tags t ON t.id=vt.tag_id "
+                "JOIN tag_groups g ON g.id=t.group_id WHERE vt.video_id=? AND g.selection_mode='single'",
+                (video_id,)).fetchall()}
+            additions = [str(row["id"]) for row in rows if row["selection_mode"] != "single" or str(row["group_id"]) not in occupied]
+        else:
+            additions = selected
+        if single_groups and not append:
             group_placeholders = ",".join("?" for _ in single_groups)
             conn.execute(
                 "DELETE FROM video_tags WHERE video_id=? AND tag_id IN ("
@@ -55,7 +65,7 @@ def apply_video_tags(
             )
         conn.executemany(
             "INSERT OR IGNORE INTO video_tags(video_id,tag_id) VALUES(?,?)",
-            ((video_id, tag_id) for tag_id in selected),
+            ((video_id, tag_id) for tag_id in additions),
         )
     return len(videos)
 
@@ -119,12 +129,12 @@ def _ensure_collection_items(conn: sqlite3.Connection, collection_id: str) -> No
     """
     rows = conn.execute(
         "SELECT cv.video_id,cv.position,cv.added_at FROM collection_videos cv "
-        "LEFT JOIN collection_items ci ON ci.video_id=cv.video_id "
+        "LEFT JOIN collection_items ci ON ci.video_id=cv.video_id AND ci.collection_id=cv.collection_id "
         "WHERE cv.collection_id=? AND ci.id IS NULL ORDER BY cv.position,cv.added_at,cv.video_id",
         (collection_id,),
     ).fetchall()
     for row in rows:
-        item_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:collection-item:{row['video_id']}"))
+        item_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:collection-item:{collection_id}:{row['video_id']}"))
         conn.execute(
             "INSERT OR IGNORE INTO collection_items(id,collection_id,parent_id,kind,name,video_id,position,"
             "created_at,updated_at) VALUES(?,?,NULL,'video',NULL,?,?,?,?)",
@@ -314,6 +324,8 @@ def assign_videos(
     video_ids: Iterable[str],
     position: int | None = None,
     parent_id: str | None = None,
+    *,
+    append: bool = False,
 ) -> int:
     selected = list(dict.fromkeys(str(value) for value in video_ids))
     if not selected:
@@ -346,16 +358,17 @@ def assign_videos(
             f"WHERE kind='video' AND video_id IN ({placeholders})",
             selected,
         ).fetchall()
+        if not append or str(row["collection_id"]) == collection_id
     }
-    previous_ids = {str(row["collection_id"]) for row in memberships.values()}
+    previous_ids = {str(row["collection_id"]) for row in legacy_memberships} if not append else {str(row["collection_id"]) for row in memberships.values()}
     moving = [
         video_id
         for video_id in selected
-        if collection_id is None
+        if (not append or memberships.get(video_id) is None) and (collection_id is None
         or memberships.get(video_id) is None
         or str(memberships[video_id]["collection_id"]) != collection_id
         or memberships[video_id]["parent_id"] != parent_id
-        or position is not None
+        or position is not None)
     ]
     previous_parents: list[tuple[str, str | None]] = []
     for video_id in moving:
@@ -364,11 +377,15 @@ def assign_videos(
             previous_parents.append(
                 (str(membership["collection_id"]), str(membership["parent_id"]) if membership["parent_id"] else None)
             )
-            conn.execute("DELETE FROM collection_items WHERE id=?", (membership["id"],))
+            if not append:
+                conn.execute("DELETE FROM collection_items WHERE video_id=?", (video_id,))
+            else:
+                conn.execute("DELETE FROM collection_items WHERE id=?", (membership["id"],))
     if moving:
         moving_placeholders = ",".join("?" for _ in moving)
         conn.execute(
-            f"DELETE FROM collection_videos WHERE video_id IN ({moving_placeholders})", moving
+            f"DELETE FROM collection_videos WHERE video_id IN ({moving_placeholders})"
+            + (" AND collection_id=?" if append else ""), (*moving, collection_id) if append else moving
         )
     for previous_collection, previous_parent in previous_parents:
         _normalize_siblings(conn, previous_collection, previous_parent)
@@ -394,11 +411,13 @@ def assign_videos(
                 (str(uuid.uuid4()), collection_id, parent_id, video_id, insertion + offset, now, now),
             )
         _normalize_siblings(conn, collection_id, parent_id)
-        apply_video_tags(conn, selected, collection_tag_ids(conn, collection_id))
+        apply_video_tags(conn, selected, collection_tag_ids(conn, collection_id), append=append)
     now = utcnow()
     conn.executemany(
         "INSERT INTO video_metadata(video_id,series,updated_at) VALUES(?,?,?) "
-        "ON CONFLICT(video_id) DO UPDATE SET series=excluded.series,updated_at=excluded.updated_at",
+        "ON CONFLICT(video_id) DO UPDATE SET series="
+        + ("coalesce(video_metadata.series,excluded.series)" if append else "excluded.series")
+        + ",updated_at=excluded.updated_at",
         ((video_id, collection_name, now) for video_id in selected),
     )
     for affected in previous_ids | ({collection_id} if collection_id else set()):
@@ -584,7 +603,7 @@ def reorder_videos(conn: sqlite3.Connection, collection_id: str, video_ids: Iter
     if set(ordered) != set(current) or len(ordered) != len(current):
         raise ValueError("排序列表必须完整包含合集中的全部视频")
     for position, video_id in enumerate(ordered):
-        conn.execute("UPDATE collection_items SET position=? WHERE video_id=?", (position, video_id))
+        conn.execute("UPDATE collection_items SET position=? WHERE video_id=? AND collection_id=?", (position, video_id, collection_id))
     _refresh_collection(conn, collection_id)
     return len(ordered)
 
@@ -643,6 +662,7 @@ def merge_collections(conn: sqlite3.Connection, source_id: str, target_id: str) 
             conn.execute("UPDATE collection_items SET name=? WHERE id=?", (candidate, row["id"]))
             used_names.add(candidate.casefold())
         conn.execute("UPDATE collection_items SET position=? WHERE id=?", (offset, row["id"]))
+    conn.execute("DELETE FROM collection_items WHERE collection_id=? AND video_id IN (SELECT video_id FROM collection_items WHERE collection_id=? AND video_id IS NOT NULL)", (source_id,target_id))
     conn.execute("UPDATE collection_items SET collection_id=? WHERE collection_id=?", (target_id, source_id))
     if source_videos:
         now = utcnow()

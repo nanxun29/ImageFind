@@ -36,13 +36,7 @@ try {
       throw new Error(`${viewport.name} app shell did not become ready: ${message}`, { cause: error });
     }
     await page.locator(".nav-item-2").click();
-    await page.locator(".search-coverage").waitFor({ state: "visible", timeout: 15_000 });
-    await page.waitForFunction(
-      () => !document.querySelector(".search-coverage")?.textContent?.includes("正在读取"),
-      undefined,
-      { timeout: 30_000 },
-    );
-    const coverage = (await page.locator(".search-coverage").innerText()).replace(/\s+/g, " ").trim();
+    await page.locator(".search-page").waitFor({ state: "visible", timeout: 15_000 });
     const searchGeometry = await page.evaluate(() => ({
       viewport: innerWidth,
       document: document.documentElement.scrollWidth,
@@ -54,17 +48,8 @@ try {
     await page.screenshot({ path: `${output}/${viewport.name}-search.png`, fullPage: true });
     await page.locator(".nav-item-1").click();
     await page.locator(".video-card").first().click();
-    await page.locator(".transcript-panel").waitFor({ state: "visible", timeout: 15_000 });
-    await page.locator(".transcript-toggle").click();
-    await page.waitForFunction(
-      () => !document.querySelector(".transcript-toggle")?.textContent?.includes("正在读取"),
-      undefined,
-      { timeout: 30_000 },
-    );
-    const transcriptStatus = (await page.locator(".transcript-toggle").innerText()).replace(/\s+/g, " ").trim();
-    const transcriptItems = await page.locator(".transcript-list>button").count();
     await page.screenshot({ path: `${output}/${viewport.name}-player.png`, fullPage: true });
-    reports.push({ viewport: viewport.name, coverage, transcriptStatus, transcriptItems, searchGeometry });
+    reports.push({ viewport: viewport.name, searchGeometry });
     await page.evaluate(async () => {
       const csrf = sessionStorage.getItem("imagefind:csrf") || "";
       await fetch("/api/v1/auth/logout", { method: "POST", headers: { "X-CSRF-Token": csrf } });

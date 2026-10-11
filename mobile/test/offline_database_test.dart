@@ -9,6 +9,40 @@ void main() {
   setUp(() => database = OfflineDatabase(NativeDatabase.memory()));
   tearDown(() => database.close());
 
+  test('the upload queue table ships with schema version 3', () async {
+    expect(database.schemaVersion, 3);
+
+    await database.saveUpload(
+      UploadEntriesCompanion.insert(
+        key: 'k1',
+        sourceId: 's1',
+        filename: 'movie.mp4',
+        sizeBytes: 2048,
+      ),
+    );
+
+    final row = await database.uploadFor('k1');
+    expect(row?.status, 'queued');
+    expect(row?.conflict, 'rename');
+    expect(row?.receivedJson, '[]');
+    expect(await database.resumableUploads(), hasLength(1));
+
+    await database.saveUpload(
+      UploadEntriesCompanion.insert(
+        key: 'k2',
+        sourceId: 's1',
+        filename: 'done.mp4',
+        sizeBytes: 1,
+        status: const Value('handed_off'),
+      ),
+    );
+    expect(
+      (await database.resumableUploads()).map((row) => row.key),
+      ['k1'],
+      reason: 'handed-off rows belong to the server',
+    );
+  });
+
   test(
     'offline progress survives an upsert and can become completed',
     () async {
