@@ -15,6 +15,7 @@ from .database import Database, utcnow
 from .jobs import JobCancelled, JobQueue
 from .media import MediaService
 from .recognition import recognition_config
+from .person_corrections import assign_identity
 from .text import search_tokens
 from .vectors import normalize, pack_vector, unpack_vector
 
@@ -75,33 +76,16 @@ class Indexer:
             "tokens": " ".join(search_tokens(text)),
         }
 
-    def _assign_person(self, vector: list[float]) -> str:
-        hits = self.vectors.search("faces", vector, 3)
-        for hit in hits:
-            if hit.score < self.face_threshold:
-                continue
-            with self.db.read() as conn:
-                row = conn.execute("SELECT person_id FROM faces WHERE id=?", (hit.id,)).fetchone()
-            if row:
-                return row["person_id"]
-        person_id = str(uuid.uuid4())
-        now = utcnow()
-        with self.db.critical_transaction() as conn:
-            conn.execute(
-                "INSERT INTO people(id,name,normalized_name,centroid_blob,face_count,created_at,updated_at) "
-                "VALUES(?,?,?,?,0,?,?)",
-                (person_id, f"未命名人物 {person_id[:6]}", "", pack_vector(vector), now, now),
-            )
-        return person_id
-
     def _update_person_centroid(self, person_id: str, vector: list[float]) -> None:
         with self.db.critical_transaction() as conn:
             row = conn.execute("SELECT centroid_blob,face_count FROM people WHERE id=?", (person_id,)).fetchone()
-            count = row["face_count"] if row else 0
+            if not row:
+                return
+            count = row["face_count"]
             old = unpack_vector(row["centroid_blob"]) if row else []
             centroid = (
                 vector
-                if not old
+                if not old or len(old) != len(vector)
                 else normalize([(old[i] * count + vector[i]) / (count + 1) for i in range(len(vector))])
             )
             conn.execute(
@@ -300,9 +284,11 @@ class Indexer:
                 if visual_ready:
                     conn.execute("UPDATE frames SET embedding=NULL,vector_blob=NULL WHERE video_id=?", (video_id,))
                 if faces_ready:
+                    affected = conn.execute("SELECT p.id FROM people p WHERE EXISTS(SELECT 1 FROM faces f WHERE f.person_id=p.id AND f.video_id=?) ORDER BY p.id FOR UPDATE", (video_id,)).fetchall()
                     conn.execute("DELETE FROM faces WHERE video_id=?", (video_id,))
-                    conn.execute("UPDATE people SET face_count=(SELECT count(*) FROM faces WHERE person_id=people.id)")
-                    conn.execute("DELETE FROM people WHERE face_count=0 AND is_named=0")
+                    for person in affected:
+                        conn.execute("UPDATE people SET face_count=(SELECT count(*) FROM faces WHERE person_id=people.id) WHERE id=?", (person['id'],))
+                        conn.execute("DELETE FROM people WHERE id=? AND face_count=0 AND is_named=0 AND NOT EXISTS(SELECT 1 FROM person_reference_samples r WHERE r.person_id=people.id)", (person['id'],))
                 conn.execute("DELETE FROM frames WHERE video_id=? AND embedding IS NULL AND vector_blob IS NULL "
                              "AND NOT EXISTS(SELECT 1 FROM faces WHERE frame_id=frames.id) "
                              "AND NOT EXISTS(SELECT 1 FROM text_entries WHERE frame_id=frames.id)", (video_id,))
@@ -344,7 +330,7 @@ class Indexer:
                             "INSERT INTO text_fts(entry_id,tokens) VALUES(?,?)", (entry["id"], entry["tokens"])
                         )
                 conn.execute(
-                    "UPDATE videos SET duration_ms=?,width=?,height=?,codec=?,container=?,"
+                    "UPDATE videos SET duration_ms=?,width=?,height=?,codec=?,container=?,video_bitrate_bps=?,container_bitrate_bps=?,"
                     "status=?,indexed_fingerprint=fingerprint,basic_fingerprint=fingerprint,"
                     "visual_model_version=?,ocr_model_version=?,faces_model_version=?,"
                     "error=?,updated_at=? WHERE id=?",
@@ -354,6 +340,8 @@ class Indexer:
                         probe["height"],
                         probe["codec"],
                         probe["container"],
+                        probe.get("video_bitrate_bps"),
+                        probe.get("container_bitrate_bps"),
                         "partial" if partial_messages else "indexed",
                         versions["visual"] if visual_ready else video.get("visual_model_version"),
                         versions["ocr"] if ocr_ready else video.get("ocr_model_version"),
@@ -377,9 +365,9 @@ class Indexer:
                 for detected in (frame["faces"] if faces_ready else []):
                     vector = detected["vector"]
                     self.vectors.ensure("faces", len(vector))
-                    person_id = self._assign_person(vector)
                     face_id = str(uuid.uuid4())
                     with self.db.critical_transaction() as conn:
+                        person_id = assign_identity(conn, vector, versions["faces"], self.face_threshold)
                         conn.execute(
                             "INSERT INTO faces("
                             "id,frame_id,video_id,person_id,bbox_json,confidence,thumbnail_path,vector_blob,created_at"
@@ -404,6 +392,8 @@ class Indexer:
                         {"video_id": video_id, "source_id": video["source_id"], "person_id": person_id},
                     )
                     self._update_person_centroid(person_id, vector)
+            if getattr(self, "covers", None) is not None:
+                self.covers.select_automatic(video_id)
             capabilities = [
                 name
                 for name, ready in (("画面", visual_ready), ("OCR", ocr_ready), ("人物", faces_ready))

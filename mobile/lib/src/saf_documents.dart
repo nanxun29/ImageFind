@@ -77,6 +77,40 @@ class PlatformDocumentStager implements DocumentStager {
     return _supported!;
   }
 
+  Future<List<FolderVideo>?> pickVideos({bool fromFiles = false}) async {
+    final rows = await _channel.invokeListMethod<dynamic>(
+      fromFiles ? 'pickVideoFiles' : 'pickVideos',
+    );
+    if (rows == null) return null;
+    return [
+      for (final row in rows)
+        FolderVideo(
+          uri: '${row['uri']}',
+          name: '${row['name']}',
+          sizeBytes: (row['size'] as num?)?.toInt() ?? 0,
+          relativePath: '',
+        ),
+    ];
+  }
+
+  Future<ReadableDocument?> openDocument(String uri) async {
+    final value = await _channel.invokeMapMethod<String, dynamic>(
+      'openDocument',
+      {'uri': uri},
+    );
+    if (value == null) return null;
+    return ReadableDocument(
+      '${value['path']}',
+      (value['size'] as num).toInt(),
+      () async {
+        await _channel.invokeMethod<void>('closeDocument', {
+          'handle': value['handle'],
+        });
+      },
+      identity: value['identity'] as String?,
+    );
+  }
+
   @override
   Future<String?> pickDirectory() async {
     if (!isSupported) return null;
@@ -132,4 +166,12 @@ class DocumentStageException implements Exception {
 
   @override
   String toString() => message;
+}
+
+class ReadableDocument {
+  ReadableDocument(this.path, this.sizeBytes, this.close, {this.identity});
+  final String? identity;
+  final String path;
+  final int sizeBytes;
+  final Future<void> Function() close;
 }

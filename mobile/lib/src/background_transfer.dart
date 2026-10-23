@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'update_coalescing.dart';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
@@ -10,6 +11,7 @@ import 'api.dart';
 import 'offline_database.dart';
 import 'transfer_host.dart';
 import 'transfer_services.dart';
+import 'transfer_progress.dart';
 import 'upload_engine.dart';
 
 const _workerChannel = MethodChannel('imagefind/transfer_worker');
@@ -36,6 +38,8 @@ class BackgroundTransfers {
   final api = ImageFindApi(const FlutterSecureStorage());
   final permits = TransferPermits();
   bool uidt = true;
+  int _networkEpoch = 0;
+  int _acknowledgedNetworkEpoch = 0;
   late final DeviceUploadController uploads;
   late final OfflineDownloadController downloads;
   final Set<String> _downloadRuns = {};
@@ -43,10 +47,21 @@ class BackgroundTransfers {
   bool _authenticated = false, _closed = false, _engineAuthenticated = false;
   Map<String, dynamic> _scheduleReasons = const {};
   Timer? _tick, _progress;
+  void Function()? _stopUploadUpdates;
+  StreamSubscription<List<OfflineEntry>>? _downloadUpdates;
+  Object? _uploadStates, _downloadStates;
   Future<void> _serial = Future.value();
 
   Future<void> initialize() async {
-    _authenticated = await api.restore();
+    var restored = false;
+    try {
+      restored = await api.restore();
+      _authenticated = restored && await api.verifySession();
+    } catch (_) {
+      // A temporary verification failure must not discard a recovered session.
+      // Transfer requests still stop on an explicit server 401/403 response.
+      _authenticated = restored;
+    }
     uploads = DeviceUploadController(
       api,
       database,
@@ -71,11 +86,27 @@ class BackgroundTransfers {
         await database.setDownloadStatus(row.videoId, 'system_interrupted');
       }
     }
+    _stopUploadUpdates = uploads.addListener((tasks) {
+      final states = [
+        for (final task in tasks) [task.key, task.status, task.error],
+      ];
+      if (sameSnapshot(states, _uploadStates)) return;
+      _uploadStates = states;
+      unawaited(_publish(force: true));
+    }, fireImmediately: false);
+    _downloadUpdates = database.watchDownloads().listen((rows) {
+      final states = [
+        for (final row in rows) [row.videoId, row.status, row.error],
+      ];
+      if (sameSnapshot(states, _downloadStates)) return;
+      _downloadStates = states;
+      unawaited(_publish(force: true));
+    });
     _tick = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _enqueue(_reconcile),
     );
-    _progress = Timer.periodic(const Duration(milliseconds: 200), (_) {
+    _progress = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (!_closed) unawaited(_publish());
     });
   }
@@ -94,6 +125,8 @@ class BackgroundTransfers {
           _closed = true;
           _tick?.cancel();
           _progress?.cancel();
+          _stopUploadUpdates?.call();
+          await _downloadUpdates?.cancel();
           await _stopRunning('system_interrupted');
           uploads.dispose();
           downloads.dispose();
@@ -109,6 +142,7 @@ class BackgroundTransfers {
           api.useTransferSession(args);
           _authenticated = args['cookie'] != null;
         } else if (method == 'network') {
+          _networkEpoch = (args['epoch'] as num?)?.toInt() ?? 0;
           _leased = args['leased'] == true;
           _wifi = args['wifi'] == true;
           _connected = args['connected'] == true;
@@ -159,6 +193,34 @@ class BackgroundTransfers {
     // Old server tasks may be paused/deleted locally, but must NEVER make a
     // request with the new server's cookie or identifiers.
     final owner = context == null || context['server'] == api.serverRoot;
+    if (action == 'clearServerHistory') {
+      final uploadId = '${args['uploadId']}';
+      for (final task
+          in uploads.tasks
+              .where(
+                (task) =>
+                    task.uploadId == uploadId &&
+                    (task.received ||
+                        {
+                          'failed',
+                          'cancelled',
+                          'completed',
+                        }.contains(task.status)),
+              )
+              .toList()) {
+        await uploads.clearHistory(task.key);
+      }
+      await database.clearLinkedUploadHistory(uploadId);
+      return;
+    }
+    if (action == 'clearHistory') {
+      if (kind == 'download') {
+        await downloads.clearHistory(key);
+      } else {
+        await uploads.clearHistory(key);
+      }
+      return;
+    }
     if (action == 'allowCellular') {
       await database.updateTransfer(
         kind,
@@ -186,8 +248,10 @@ class BackgroundTransfers {
       await database.updateTransfer(kind, key);
       if (kind == 'upload')
         await _uploadStatus(key, 'queued');
-      else
+      else {
+        await database.hideDownloadHistory(key, hidden: false);
         await database.setDownloadStatus(key, 'queued');
+      }
     }
   }
 
@@ -307,7 +371,8 @@ class BackgroundTransfers {
       }
     }
     await uploads.refresh();
-    await _publish(force: true);
+    _acknowledgedNetworkEpoch = _networkEpoch;
+    await _publish();
   }
 
   Future<void> _download(String id, Map payload) async {
@@ -399,9 +464,12 @@ class BackgroundTransfers {
   static bool _pending(String s) =>
       s == 'queued' || _transient(s) || _waiting(s) || s == 'downloading';
 
+  Object? _lastPublished;
+  DateTime? _lastProgressPublish;
   bool _publishing = false;
   Completer<void>? _publishDone;
   Map<String, Object> _summary = {};
+  List<Map<String, dynamic>> _uploadBatch = [], _downloadBatch = [];
   DateTime _lastSummary = DateTime.fromMillisecondsSinceEpoch(0);
   Future<void> _publish({bool force = false}) async {
     if (_closed) return;
@@ -421,7 +489,14 @@ class BackgroundTransfers {
         var wifiPending = 0, cellularPending = 0, total = 0, done = 0;
         var runnable = 0;
         final uploadRows = await database.uploadQueue();
-        final downloadRows = await database.watchDownloads().first;
+        final hidden = await database.watchHiddenDownloadHistory().first;
+        final downloadRows = (await database.watchDownloads().first).where(
+          (row) => !hidden.contains(row.videoId),
+        );
+        final batchItems = <String, List<Map<String, dynamic>>>{
+          'upload': [],
+          'download': [],
+        };
         for (final item in [
           for (final row in uploadRows)
             ('upload', row.key, row.status, row.sizeBytes, row.bytesSent),
@@ -434,9 +509,15 @@ class BackgroundTransfers {
               row.bytesDownloaded,
             ),
         ]) {
-          if (!_pending(item.$3)) continue;
           final context = await database.transferContext(item.$1, item.$2);
           if (!_authenticated || context?['server'] != api.serverRoot) continue;
+          batchItems[item.$1]!.add({
+            'task_key': item.$2,
+            'status': item.$3,
+            'size': item.$4,
+            'done': item.$5,
+          });
+          if (!_pending(item.$3)) continue;
           if (context?['cellular'] == 1)
             cellularPending++;
           else
@@ -444,6 +525,26 @@ class BackgroundTransfers {
           total += item.$4;
           done += item.$5;
           if (await _blocked(item.$1, item.$2) == null) runnable++;
+        }
+        if (api.serverRoot != null) {
+          await database.syncProgressBatch(
+            api.serverRoot!,
+            'upload',
+            batchItems['upload']!,
+          );
+          await database.syncProgressBatch(
+            api.serverRoot!,
+            'download',
+            batchItems['download']!,
+          );
+          _uploadBatch = await database.progressBatch(
+            api.serverRoot!,
+            'upload',
+          );
+          _downloadBatch = await database.progressBatch(
+            api.serverRoot!,
+            'download',
+          );
         }
         _summary = {
           'runnable': runnable,
@@ -453,7 +554,8 @@ class BackgroundTransfers {
           'doneBytes': done,
         };
       }
-      await _workerChannel.invokeMethod<void>('progress', {
+      final snapshot = <String, dynamic>{
+        'networkEpoch': _acknowledgedNetworkEpoch,
         'uploads': [
           for (final task in uploads.tasks)
             {
@@ -469,12 +571,39 @@ class BackgroundTransfers {
               'bytesPerSecond': task.bytesPerSecond,
               'canResume': task.canResume,
               'deduplicated': task.deduplicated,
+              'videoId': task.videoId,
             },
         ],
         'downloads': downloads.activeTasks.toList(),
+        'uploadProgress': summarizeTransfers(
+          _uploadBatch,
+          live: {
+            for (final task in uploads.tasks)
+              task.key: {
+                'size': task.sizeBytes,
+                'done': task.bytesSent,
+                'status': task.status,
+                'bytesPerSecond': task.bytesPerSecond,
+              },
+          },
+        ),
+        'downloadProgress': summarizeTransfers(
+          _downloadBatch,
+          live: downloads.liveProgress,
+        ),
+        'downloadLive': downloads.liveProgress,
         'active': uploads.runningKeys.length + _downloadRuns.length,
         ..._summary,
-      });
+      };
+      if (!sameSnapshot(snapshot, _lastPublished) &&
+          (force ||
+              _lastProgressPublish == null ||
+              now.difference(_lastProgressPublish!) >=
+                  const Duration(milliseconds: 500))) {
+        await _workerChannel.invokeMethod<void>('progress', snapshot);
+        _lastPublished = snapshot;
+        _lastProgressPublish = now;
+      }
     } finally {
       _publishing = false;
       published.complete();

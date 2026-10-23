@@ -8,12 +8,16 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
 
+    private var oauth: OAuthBridge? = null
     private var transfers: MethodChannel? = null
     private var saf: SafFolderChannel? = null
     private var thumbnails: ThumbnailChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        AuthRefreshLock.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/auth_lock"))
+        oauth = OAuthBridge(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/oauth"))
+        oauth?.receive(intent)
         transfers = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TransferHost.CHANNEL).also {
             TransferHost.attach(this, it)
         }
@@ -48,18 +52,19 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onStart() {
+        super.onStart()
         TransferHost.resumeVisible()
     }
 
-    override fun onPause() {
-        TransferHost.visible = false
-        super.onPause()
+    override fun onStop() {
+        TransferHost.pauseVisible()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        oauth?.receive(intent)
         if (intent.getBooleanExtra("transfers", false)) TransferHost.opened()
     }
 

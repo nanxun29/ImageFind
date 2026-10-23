@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,8 +11,8 @@ void main() {
   setUp(() => database = OfflineDatabase(NativeDatabase.memory()));
   tearDown(() => database.close());
 
-  test('the upload queue table ships with schema version 3', () async {
-    expect(database.schemaVersion, 3);
+  test('the upload queue table ships with schema version 5', () async {
+    expect(database.schemaVersion, 5);
 
     await database.saveUpload(
       UploadEntriesCompanion.insert(
@@ -41,6 +43,36 @@ void main() {
       ['k1'],
       reason: 'handed-off rows belong to the server',
     );
+  });
+
+  test('schema 3 migrates without losing queued uploads', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'imagefind-migration',
+    );
+    final file = File('${directory.path}/old.sqlite');
+    var old = OfflineDatabase(NativeDatabase(file));
+    try {
+      await old.saveUpload(
+        UploadEntriesCompanion.insert(
+          key: 'old',
+          sourceId: 'source',
+          filename: 'original.mp4',
+          sizeBytes: 100,
+          localPath: const Value('/original.mp4'),
+          receivedJson: const Value('[0,1]'),
+        ),
+      );
+      await old.customStatement('DROP TABLE transfer_progress');
+      await old.customStatement('PRAGMA user_version=3');
+      await old.close();
+      old = OfflineDatabase(NativeDatabase(file));
+      expect((await old.uploadFor('old'))?.receivedJson, '[0,1]');
+      expect((await old.uploadFor('old'))?.localPath, '/original.mp4');
+      expect(await old.progressBatch('server', 'upload'), isEmpty);
+    } finally {
+      await old.close();
+      await directory.delete(recursive: true);
+    }
   });
 
   test(

@@ -108,13 +108,48 @@ async function request(path: string, options: RequestInit = {}): Promise<Respons
   return response;
 }
 
+/** Upload progress uses the same origin, CSRF and gateway session as fetch. */
+export async function apiUpload<T>(path: string, data: ArrayBuffer, headers: HeadersInit,
+  signal: AbortSignal, progress: (sent: number) => void): Promise<T> {
+  const send = () => new Promise<T>((resolve, reject) => {
+    if (signal.aborted) { reject(new DOMException('aborted', 'AbortError')); return; }
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', appUrl(`/api/v1${path}`));
+    xhr.withCredentials = true;
+    new Headers(headers).forEach((value, name) => xhr.setRequestHeader(name, value));
+    if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+    if (appBase !== '/' && gatewaySessionToken) xhr.setRequestHeader('X-ImageFind-Gateway-Session', gatewaySessionToken);
+    const abort = () => xhr.abort();
+    const cleanup = () => signal.removeEventListener('abort', abort);
+    signal.addEventListener('abort', abort, { once: true });
+    xhr.upload.onprogress = event => progress(Math.min(data.byteLength, event.loaded));
+    xhr.onload = () => {
+      cleanup();
+      let body: { detail?: string } = {};
+      try { body = JSON.parse(xhr.responseText || '{}'); } catch { /* handled by status */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(body as T);
+      else reject(Object.assign(new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${xhr.status}`), { status: xhr.status }));
+    };
+    xhr.onerror = () => { cleanup(); reject(new TypeError('NetworkError')); };
+    xhr.onabort = () => { cleanup(); reject(new DOMException('aborted', 'AbortError')); };
+    xhr.send(data);
+  });
+  try { return await send(); }
+  catch (error) {
+    if ((error as {status?: number}).status !== 401 || appBase === '/') throw error;
+    await renewGatewaySession();
+    progress(0);
+    return send();
+  }
+}
+
 export async function apiBlob(path: string, options: RequestInit = {}): Promise<Blob> {
   return (await request(path,options)).blob();
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = String(options.method || "GET").toUpperCase();
-  if (method === "GET" && options.body === undefined && options.cache !== "no-store") {
+  if (method === "GET" && options.body === undefined && options.cache !== "no-store" && !options.signal) {
     const existing = inflightReads.get(path);
     if (existing) return existing as Promise<T>;
     const pending = request(path, options).then(response =>

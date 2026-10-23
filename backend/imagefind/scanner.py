@@ -12,6 +12,10 @@ from .openlist_native import OpenListNativeService
 from .sources import SourceService, WebDavConnector
 
 
+class ScanSafetyError(RuntimeError):
+    """A complete listing would unexpectedly hide much of an existing library."""
+
+
 class Scanner:
     def __init__(
         self,
@@ -30,6 +34,44 @@ class Scanner:
     def _scan_batch(self, source_id: str, scan_id: str, items: list, changed_ids: list[str]) -> None:
         """Apply one bounded discovery batch in a single PostgreSQL transaction."""
 
+        # Native records describe encrypted physical objects separately from
+        # their logical WebDAV paths. Keep their fingerprint algorithm stable
+        # across explicit refreshes and later discovery scans.
+        verified_hashes = {}
+        if self.openlist_native and items:
+            with self.db.read() as conn:
+                native_rows = conn.execute(
+                    "SELECT * FROM videos WHERE source_id=? AND storage_backend='openlist_native' "
+                    f"AND source_key IN ({','.join('?' for _ in items)})",
+                    [source_id, *(item.key for item in items)],
+                ).fetchall()
+            native = {row["source_key"]: dict(row) for row in native_rows}
+            normalized = []
+            for item in items:
+                record = native.get(item.key)
+                if record:
+                    try:
+                        verified = self.openlist_native.verified_content_item(source_id, record)
+                        if verified:
+                            item = verified
+                            verified_hashes[item.key] = (item.fingerprint, record["content_sha256"])
+                        else:
+                            item = self.openlist_native.catalog_item(
+                                source_id,
+                                item.key,
+                                {
+                                    "external_target_path": record["physical_path"],
+                                    "external_size_bytes": record["physical_size_bytes"],
+                                    "size_bytes": record["size_bytes"],
+                                    "content_sha256": record["content_sha256"],
+                                },
+                                invalidate_remote=False,
+                                location=record["location"],
+                            )
+                    except (KeyError, OSError, RuntimeError):
+                        pass  # A changed object must invalidate its old hash.
+                normalized.append(item)
+            items = normalized
         with self.db.transaction() as conn:
             for item in items:
                 guard = conn.execute(
@@ -54,15 +96,23 @@ class Scanner:
                     )
                     continue
                 existing = conn.execute(
-                    "SELECT id,fingerprint,indexed_fingerprint FROM videos WHERE source_id=? AND source_key=?",
+                    "SELECT id,fingerprint,indexed_fingerprint,available,status,error FROM videos "
+                    "WHERE source_id=? AND source_key=?",
                     (source_id, item.key),
                 ).fetchone()
                 now = utcnow()
                 if existing:
                     video_id = existing["id"]
+                    status = existing["status"]
+                    if not existing["available"] or status == "offline":
+                        status = (
+                            ("partial" if existing["error"] else "indexed")
+                            if existing["indexed_fingerprint"] == item.fingerprint
+                            else "pending"
+                        )
                     conn.execute(
                         "UPDATE videos SET display_name=?,location=?,size_bytes=?,modified_at=?,etag=?,"
-                        "fingerprint=?,available=1,seen_scan_id=?,updated_at=? WHERE id=?",
+                        "fingerprint=?,available=1,status=?,seen_scan_id=?,updated_at=? WHERE id=?",
                         (
                             item.display_name,
                             item.location,
@@ -70,6 +120,7 @@ class Scanner:
                             item.modified_at,
                             item.etag,
                             item.fingerprint,
+                            status,
                             scan_id,
                             now,
                             video_id,
@@ -99,6 +150,12 @@ class Scanner:
                         ),
                     )
                     changed_ids.append(video_id)
+                if item.key in verified_hashes:
+                    fingerprint, digest = verified_hashes[item.key]
+                    conn.execute(
+                        "UPDATE videos SET content_fingerprint=? WHERE id=? AND content_sha256=? AND fingerprint=?",
+                        (fingerprint, video_id, digest, fingerprint),
+                    )
                 ensure_inferred_metadata(conn, video_id, item.display_name)
 
     async def handle(self, job_id: str, payload: dict) -> None:
@@ -112,15 +169,12 @@ class Scanner:
             payload["key"],
             payload.get("upload_id"),
             payload.get("restored_native"),
+            payload.get("transfer_destination"),
         )
 
     @staticmethod
     def _native_refresh_record(upload_row, restored_native: dict | None) -> dict | None:
-        if (
-            upload_row
-            and upload_row["storage_backend"] == "openlist_native"
-            and upload_row["external_target_path"]
-        ):
+        if upload_row and upload_row["storage_backend"] == "openlist_native" and upload_row["external_target_path"]:
             return dict(upload_row)
         if not isinstance(restored_native, dict):
             return None
@@ -144,6 +198,7 @@ class Scanner:
         key: str,
         upload_id: str | None = None,
         restored_native: dict | None = None,
+        transfer_destination: dict | None = None,
     ) -> None:
         connector: WebDavConnector | None = None
         upload_row = None
@@ -159,9 +214,7 @@ class Scanner:
             self._native_refresh_record(upload_row, restored_native) if self.openlist_native else None
         )
         native_catalog = bool(
-            self.openlist_native
-            and native_catalog_record
-            and native_catalog_record["external_target_path"]
+            self.openlist_native and native_catalog_record and native_catalog_record["external_target_path"]
         )
         try:
             if native_catalog:
@@ -186,13 +239,9 @@ class Scanner:
                 if existing:
                     video_id = existing["id"]
                     preserve_index = bool(
-                        upload
-                        and upload["deduplicated"]
-                        and existing["indexed_fingerprint"] == item.fingerprint
+                        upload and upload["deduplicated"] and existing["indexed_fingerprint"] == item.fingerprint
                     )
-                    uploaded_fingerprint = (
-                        item.fingerprint if upload and upload["content_sha256"] else None
-                    )
+                    uploaded_fingerprint = item.fingerprint if upload and upload["content_sha256"] else None
                     conn.execute(
                         "UPDATE videos SET display_name=?,location=?,size_bytes=?,modified_at=?,etag=?,fingerprint=?,"
                         "available=1,status=?,content_sha256=coalesce(?,content_sha256),"
@@ -246,6 +295,16 @@ class Scanner:
                             now,
                         ),
                     )
+                if transfer_destination and transfer_destination.get('detach_all'):
+                    assign_videos(conn, None, [video_id])
+                if transfer_destination and transfer_destination.get('collection_id'):
+                    from .transfer_catalog import validate_destination
+                    try:
+                        validate_destination(conn, transfer_destination['collection_id'], transfer_destination.get('parent_id'))
+                    except (ValueError, LookupError):
+                        pass
+                    else:
+                        assign_videos(conn, transfer_destination['collection_id'], [video_id], parent_id=transfer_destination.get('parent_id'), append=True, move_existing=True)
                 ensure_inferred_metadata(conn, video_id, item.display_name)
                 if not (existing and preserve_index):
                     self.jobs.enqueue(
@@ -264,18 +323,14 @@ class Scanner:
                         )
                     warning = ""
                     if upload and upload["collection_id"]:
-                        if conn.execute(
-                            "SELECT 1 FROM collections WHERE id=?", (upload["collection_id"],)
-                        ).fetchone():
+                        if conn.execute("SELECT 1 FROM collections WHERE id=?", (upload["collection_id"],)).fetchone():
                             assign_videos(
                                 conn,
                                 str(upload["collection_id"]),
                                 [video_id],
                                 append=bool(upload["deduplicated"]),
                                 parent_id=(
-                                    str(upload["collection_parent_id"])
-                                    if upload["collection_parent_id"]
-                                    else None
+                                    str(upload["collection_parent_id"]) if upload["collection_parent_id"] else None
                                 ),
                             )
                         else:
@@ -312,9 +367,7 @@ class Scanner:
                 upload_data = dict(upload_row)
                 try:
                     if upload_data.get("storage_backend") == "openlist_native" and self.openlist_native:
-                        self.openlist_native.cleanup(
-                            source_id, upload_id, upload_data.get("external_staged_path")
-                        )
+                        self.openlist_native.cleanup(source_id, upload_id, upload_data.get("external_staged_path"))
                     with self.db.transaction() as conn:
                         row = conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload_id,)).fetchone()
                         if row:
@@ -344,15 +397,35 @@ class Scanner:
 
     def scan(self, job_id: str, source_id: str) -> None:
         scan_id = str(uuid.uuid4())
-        connector = self.sources.connector(source_id)
+        connector = None
         discovered = 0
         changed_ids: list[str] = []
+
+        def flush_batch(batch: list) -> None:
+            previous_count = len(changed_ids)
+            self._scan_batch(source_id, scan_id, batch, changed_ids)
+            # Discovery batches commit independently. Schedule their work even
+            # if a later directory fails or the final removal guard fires.
+            for video_id in changed_ids[previous_count:]:
+                self.jobs.enqueue("index_video", {"video_id": video_id}, dedupe_key=f"index:{video_id}")
+            batch.clear()
+
         try:
             with self.db.transaction() as conn:
+                baseline = conn.execute(
+                    "SELECT id,available FROM videos WHERE source_id=? AND status<>'deleting' "
+                    "AND NOT EXISTS(SELECT 1 FROM video_tombstones t "
+                    "WHERE t.source_id=videos.source_id AND t.source_key=videos.source_key) "
+                    "AND NOT EXISTS(SELECT 1 FROM ingest_guards ig "
+                    "WHERE ig.source_id=videos.source_id AND ig.target_key=videos.source_key)",
+                    (source_id,),
+                ).fetchall()
+                original_online = {row["id"] for row in baseline if row["available"]}
                 conn.execute(
                     "UPDATE sources SET status='scanning',last_error=NULL,updated_at=? WHERE id=?",
                     (utcnow(), source_id),
                 )
+            connector = self.sources.connector(source_id)
             batch: list = []
             for item in connector.items():
                 discovered += 1
@@ -360,12 +433,11 @@ class Scanner:
                     self.jobs.checkpoint(job_id, f"已发现 {discovered} 个视频")
                 batch.append(item)
                 if len(batch) >= 100:
-                    self._scan_batch(source_id, scan_id, batch, changed_ids)
-                    batch.clear()
+                    flush_batch(batch)
                 if discovered % 20 == 0:
                     self.jobs.update(job_id, min(0.9, discovered / (discovered + 100)), f"已发现 {discovered} 个视频")
             if batch:
-                self._scan_batch(source_id, scan_id, batch, changed_ids)
+                flush_batch(batch)
             with self.db.transaction() as conn:
                 removed = conn.execute(
                     "SELECT id FROM videos WHERE source_id=? AND available=1 AND "
@@ -374,6 +446,16 @@ class Scanner:
                     "AND ig.target_key=videos.source_key)",
                     (source_id, scan_id),
                 ).fetchall()
+                missing_online = sum(row["id"] in original_online for row in removed)
+                if (discovered == 0 and baseline) or (
+                    missing_online >= 10 and missing_online * 100 >= len(original_online) * 20
+                ):
+                    raise ScanSafetyError(
+                        "扫描结果异常，已保留原有资源："
+                        f"已有资源 {len(baseline)} 个，扫描前在线 {len(original_online)} 个，"
+                        f"本次发现 {discovered} 个，拟离线 {len(removed)} 个。"
+                        "请检查数据源、网盘及加密连接；确认实际删除时请使用资源删除功能。"
+                    )
                 conn.execute(
                     "UPDATE videos SET available=0,status='offline',updated_at=? WHERE source_id=? "
                     "AND (seen_scan_id IS NULL OR seen_scan_id<>?) AND NOT EXISTS("
@@ -387,8 +469,6 @@ class Scanner:
                 )
             for row in removed:
                 self.vectors.delete_video(row["id"])
-            for video_id in changed_ids:
-                self.jobs.enqueue("index_video", {"video_id": video_id}, dedupe_key=f"index:{video_id}")
             self.jobs.update(job_id, 1, f"扫描完成：{discovered} 个视频，{len(changed_ids)} 个待解析")
         except Exception as exc:
             with self.db.transaction() as conn:

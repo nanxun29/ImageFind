@@ -1,0 +1,32 @@
+import {test,expect} from '@playwright/test';
+import {fixtures} from './fixtures/quality-support';
+for(const width of [390,1440])test(`example picker remains bounded with long titles and viewport changes ${width}`,async({page})=>{
+ await page.setViewportSize({width,height:900});await fixtures(page);
+ await page.route('**/api/v1/tag-groups',route=>route.fulfill({json:[{id:'g',name:'分类',tags:[{id:'t',name:'旅行',ai_enabled:false,ai_method:'visual',ai_threshold:.28,match_terms:[]}]}]}));
+ await page.route('**/api/v1/tags/t/examples',route=>route.fulfill({json:[]}));
+ await page.route('**/api/v1/videos?*',route=>route.fulfill({json:[{id:'v0',title:'很长的视频标题'.repeat(12),display_name:'sample.mp4',thumbnail_url:'/candidate.svg',duration_ms:120000,tag_items:[],tags:[],actors:[]}]}));
+ await page.route('**/api/v1/videos/v0/reference-frames?*',route=>route.fulfill({json:[{id:'f',video_id:'v0',timestamp_ms:1000,thumbnail_url:'/candidate.svg'}]}));
+ await page.route('**/candidate.svg',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#456"/></svg>'}));
+ await page.goto('/');
+ if(width<=720){await page.getByRole('button',{name:'打开我的菜单'}).click();await page.getByRole('dialog').getByRole('button',{name:'分类标签',exact:true}).click()}
+ else await page.locator('.sidebar').getByRole('button',{name:/^分类标签/}).click();
+ await page.getByLabel('分类菜单 旅行').click();await page.screenshot({path:`../dist/player-overlays/category-menu-${width}.png`});await page.getByRole('menuitem',{name:'添加示例视频',exact:true}).click();
+ const picker=page.getByRole('dialog',{name:'选择视频',exact:true});await expect(picker).toBeVisible();
+ await expect(picker.locator('.example-video-cover img')).toBeVisible();
+ await expect.poll(()=>picker.locator('.example-video-cover img').evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(0);
+ await expect(picker.getByLabel('搜索视频',{exact:true})).toHaveCSS('min-height','44px');
+ await picker.getByRole('checkbox').check();if(process.env.CAPTURE_UI)await page.screenshot({path:`../dist/rotation-layout/example-videos-${width}.png`});
+ await picker.getByRole('button',{name:'使用所选视频（1）'}).click();
+ const frames=page.getByRole('dialog',{name:/选择最多 3 张代表画面/});await expect(frames).toBeVisible();
+ const bounds=await frames.boundingBox();expect(bounds!.x).toBeGreaterThanOrEqual(0);expect(bounds!.x+bounds!.width).toBeLessThanOrEqual(width+1);
+ await frames.getByRole('checkbox').check();
+ await page.evaluate(()=>{const v=window.visualViewport!;Object.defineProperty(v,'height',{configurable:true,value:320});Object.defineProperty(v,'offsetTop',{configurable:true,value:50});v.dispatchEvent(new Event('resize'))});
+ await expect.poll(async()=>{const b=await frames.boundingBox();return b!.y+b!.height}).toBeLessThanOrEqual(370);
+ expect((await frames.boundingBox())!.y).toBeGreaterThanOrEqual(50);
+ await expect(frames.getByRole('button',{name:'关闭',exact:true})).toBeInViewport();
+ await page.evaluate(()=>{const v=window.visualViewport!;delete (v as any).height;delete (v as any).offsetTop;v.dispatchEvent(new Event('resize'))});
+await expect(frames.getByRole('button',{name:'关闭',exact:true})).toBeInViewport();
+ if(process.env.CAPTURE_UI)await page.screenshot({path:`../dist/rotation-layout/example-frames-${width}.png`});
+ await page.setViewportSize({width:width===390?900:390,height:700});await expect(frames).toBeVisible();
+ await frames.getByRole('button',{name:'使用所选画面'}).click();await expect(frames).toHaveCount(0);
+});

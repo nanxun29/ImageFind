@@ -68,7 +68,10 @@
   /* 导航占位只由 content 承担；页面只保留内容间距。 */
   .app-shell > .content > .page,
   .app-shell > .content > .player-page,
-  .app-shell > .content > .settings-section {
+  .app-shell > .content > .settings-section  ,
+
+  /* 导航占位只由 content 承担；页面只保留内容间距。 */
+  .app-shell > .content > .retained-page > .page{
     padding-top: 12px !important;
   }
 
@@ -77,12 +80,18 @@
   }
 
   /* 手机首页内部内容间距。 */
-  .app-shell.mobile-page-home > .content > .page.mobile-home-page {
+  .app-shell.mobile-page-home > .content > .page.mobile-home-page  ,
+
+  /* 手机首页内部内容间距。 */
+  .app-shell.mobile-page-home > .content > .retained-page > .page.mobile-home-page {
     padding-top: 4px !important;
   }
 
   /* 资料库在手机端仍然显示频道行（首页／合集），页头与频道之间保持紧凑。 */
-  .app-shell.mobile-page-library.mobile-headerless > .content > .page.library-page {
+  .app-shell.mobile-page-library.mobile-headerless > .content > .page.library-page  ,
+
+  /* 资料库在手机端仍然显示频道行（首页／合集），页头与频道之间保持紧凑。 */
+  .app-shell.mobile-page-library.mobile-headerless > .content > .retained-page > .page.library-page {
     padding-top: 10px !important;
   }
 
@@ -165,8 +174,8 @@
   }
 
   .mobile-app .mobile-back { margin-left: -10px }
-  .mobile-app .mobile-back:hover,
-  .mobile-app .mobile-top-icon:hover { background: var(--soft) }
+  @media (hover: hover) and (pointer: fine) {
+  .mobile-app .mobile-back:hover, .mobile-app .mobile-top-icon:hover { background: var(--soft) } }
   .mobile-app .mobile-back svg,
   .mobile-app .mobile-top-icon svg { width: 20px; height: 20px }
 
@@ -262,7 +271,9 @@
     background: transparent;
   }
 
-  .mobile-app .mobile-top-search-image:hover { background: var(--surface) }
+  @media (hover: hover) and (pointer: fine) {
+
+  .mobile-app .mobile-top-search-image:hover { background: var(--surface) } }
   .mobile-app .mobile-top-search-image svg { width: 17px; height: 17px }
 
   .mobile-app .mobile-top-search-submit {
@@ -279,7 +290,10 @@
   .mobile-app .mobile-top-search-submit:disabled { opacity: .45 }
 
   /* ---- 页面留白：手机端左右 12px（原型约定），≤359px 为 15px ---- */
-  .app-shell > .content > .page {
+  .app-shell > .content > .page  ,
+
+  /* ---- 页面留白：手机端左右 12px（原型约定），≤359px 为 15px ---- */
+  .app-shell > .content > .retained-page > .page {
     padding-left: 12px !important;
     padding-right: 12px !important;
   }
@@ -288,14 +302,22 @@
 
   /* 导航占位已在 content 中；首页外层不再加顶部空间，
      12px 内容间距和左右内边距由内部 mobile-home-page 持有。 */
-  .app-shell.mobile-page-home > .content > .page.home-page {
+  .app-shell.mobile-page-home > .content > .page.home-page  ,
+
+  /* ---- 手机首页：直接呈现最近添加的双列视频流 ---- */
+
+  /* 导航占位已在 content 中；首页外层不再加顶部空间，
+     12px 内容间距和左右内边距由内部 mobile-home-page 持有。 */
+  .app-shell.mobile-page-home > .content > .retained-page > .page.home-page {
     padding-top: 0 !important;
     padding-bottom: 0 !important;
     padding-left: 0 !important;
     padding-right: 0 !important;
   }
 
-  .app-shell.mobile-page-home > .content > .page.home-page > .mobile-home-page {
+  .app-shell.mobile-page-home > .content > .page.home-page > .mobile-home-page  ,
+
+  .app-shell.mobile-page-home > .content > .retained-page > .page.home-page > .mobile-home-page {
     padding-top: 12px !important;
     padding-bottom: 32px !important;
     /* 手机端页面左右 12px 由首页内容块自己持有，避免依赖 .page 的窄屏默认值。 */
@@ -577,7 +599,6 @@
   /* 任务与上传中心的筛选、分段、搜索行同样改为单行横向滚动，
      避免窄屏堆成四五行占据首屏。 */
   .app-shell.mobile-page-tasks .task-filters,
-  .app-shell.mobile-page-tasks .task-search-bar,
   .app-shell.mobile-page-tasks .job-lane-filters,
   .app-shell.mobile-page-uploads .transfer-tabs,
   .app-shell.mobile-page-uploads .upload-task-filters {
@@ -928,11 +949,39 @@
 
 /* 极窄视口：内容左右 15px，避免出现页面级横向滚动。 */
 @media (max-width: 359px) {
-  .app-shell > .content > .page { padding-left: 15px !important; padding-right: 15px !important }
+  .app-shell > .content > .page  ,
+  .app-shell > .content > .retained-page > .page { padding-left: 15px !important; padding-right: 15px !important }
   .mobile-app .mobile-top { padding-left: 12px; padding-right: 12px }
   .mobile-channels { padding-left: 12px; padding-right: 12px }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mobile-sheet { animation: none }
+}
+
+/* Fixed touch targets; only the heading/search area may shrink. */
+@media (max-width: 720px) {
+  .mobile-app .mobile-top { gap: 6px; box-sizing: border-box; }
+  .mobile-app .mobile-brand, .mobile-app .mobile-top-title { flex: 1 1 0; min-width: 0; overflow: hidden; }
+  .mobile-app .mobile-brand strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-app .mobile-top-title-text { margin: 0; }
+  .mobile-app .mobile-top-spacer { display: none; }
+  .mobile-app .mobile-back, .mobile-app .mobile-top-icon,
+  .mobile-app .mobile-top-avatar, .mobile-app .mobile-upload-status,
+  .mobile-app .mobile-top-action { flex: 0 0 44px; width: 44px; min-width: 44px; max-width: 44px; height: 44px; box-sizing: border-box; }
+  .mobile-app .mobile-top-search { flex: 1 1 0; width: 0; min-width: 0; }
+  .mobile-app .mobile-top-search input { width: 0; min-width: 0; flex: 1 1 0; }
+  .mobile-app .mobile-top-search-image { flex: 0 0 32px; width: 32px; }
+  .mobile-app .mobile-top-search-submit { flex: 0 0 auto; }
+}
+@media (max-width: 380px) {
+  .mobile-app .mobile-brand strong { display: none; }
+}
+@media (max-width: 720px) {
+  .mobile-app .mobile-back { margin-left: 0; }
+  .mobile-app .mobile-top-search-image { flex: 0 0 44px; width: 44px; height: 44px; }
+}
+
+@media (max-width: 720px) {
+  .mobile-app .mobile-top { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
 }

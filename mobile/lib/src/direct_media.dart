@@ -169,7 +169,9 @@ class DirectCloudReader {
         ),
       );
       final status = response.statusCode ?? 0;
-      if (mayRefresh && !_didRefresh && {401, 403, 404, 410}.contains(status)) {
+      if (mayRefresh &&
+          (!_didRefresh || _refreshing != null) &&
+          {401, 403, 404, 410}.contains(status)) {
         _didRefresh = true;
         final pending = _refreshing ??= refresh();
         final replacement = await pending;
@@ -278,10 +280,13 @@ class RcloneRangeDecryptor {
 
   int get plaintextSize => reader.manifest.plaintextSize;
 
-  static Future<RcloneRangeDecryptor> create(DirectCloudReader reader) async {
+  static Future<RcloneRangeDecryptor> create(
+    DirectCloudReader reader, {
+    Sodium? sodiumInstance,
+  }) async {
     final parameters = reader.manifest.crypt;
     if (parameters == null) throw const DirectMediaException('直连响应缺少解密参数');
-    final sodium = await SodiumInit.init();
+    final sodium = sodiumInstance ?? await SodiumInit.init();
     final rawKey = parameters.dataKey;
     final secureKey = sodium.secureCopy(rawKey);
     rawKey.fillRange(0, rawKey.length, 0);
@@ -388,7 +393,9 @@ class RcloneRangeDecryptor {
       final left = max(0, start - blockStart);
       final right = min(block.length, end - blockStart + 1);
       // Own this slice: concurrent seek reads may evict and zero cached blocks.
-      builder.add(Uint8List.fromList(block.sublist(left, right)));
+      builder.add(
+        Uint8List.fromList(Uint8List.sublistView(block, left, right)),
+      );
     }
     return builder.takeBytes();
   }
@@ -406,20 +413,159 @@ class RcloneRangeDecryptor {
   }
 }
 
+/// Owns a dedicated isolate: media bytes and crypt keys never pass through the
+/// UI event loop. Only startup, URL renewal and shutdown cross this boundary.
 class DirectPlaybackSession {
-  DirectPlaybackSession._(this._server, this._decryptor, this.uri);
+  DirectPlaybackSession._(
+    this.uri,
+    this._worker,
+    this._commands,
+    this._events,
+    this._subscription,
+    this._stopped,
+  );
+  final Uri uri;
+  final Isolate _worker;
+  final SendPort _commands;
+  final ReceivePort _events;
+  final StreamSubscription<dynamic> _subscription;
+  final Completer<void> _stopped;
+  Future<void>? _closing;
+
+  static Future<DirectPlaybackSession> start({
+    required DirectAccessManifest manifest,
+    required DirectManifestRefresher refresh,
+  }) async {
+    final sodiumFactory = (await SodiumInit.init()).isolateFactory;
+    final events = ReceivePort();
+    final ready = Completer<(SendPort, Uri)>();
+    final stopped = Completer<void>();
+    var closing = false;
+    final subscription = events.listen((dynamic event) async {
+      if (event == null || event is List && event.first == 'closed') {
+        closing = true;
+        if (!ready.isCompleted)
+          ready.completeError(const DirectMediaException('播放工作线程已退出'));
+        if (!stopped.isCompleted) stopped.complete();
+      } else if (event is List && event.first == 'ready') {
+        if (!ready.isCompleted)
+          ready.complete((event[1] as SendPort, Uri.parse(event[2] as String)));
+      } else if (event is List && event.first == 'refresh') {
+        final reply = event[1] as SendPort;
+        try {
+          final next = await refresh();
+          if (!closing) reply.send(next);
+        } catch (_) {
+          reply.send(const DirectMediaException('播放地址刷新失败，请重试'));
+        }
+      } else if (!ready.isCompleted) {
+        ready.completeError(
+          event is DirectMediaException
+              ? event
+              : const DirectMediaException('播放工作线程启动失败'),
+        );
+      }
+    });
+    Isolate? worker;
+    try {
+      worker = await Isolate.spawn(
+        _directPlaybackWorker,
+        (events.sendPort, manifest, sodiumFactory),
+        onError: events.sendPort,
+        onExit: events.sendPort,
+        debugName: 'imagefind-playback',
+      );
+      final (commands, uri) = await ready.future.timeout(
+        const Duration(seconds: 30),
+      );
+      return DirectPlaybackSession._(
+        uri,
+        worker,
+        commands,
+        events,
+        subscription,
+        stopped,
+      );
+    } catch (_) {
+      closing = true;
+      worker?.kill(priority: Isolate.immediate);
+      await subscription.cancel();
+      events.close();
+      rethrow;
+    }
+  }
+
+  Future<void> close() => _closing ??= _close();
+  Future<void> _close() async {
+    _commands.send('close');
+    try {
+      await _stopped.future.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      // Bound shutdown even if a remote provider no longer responds.
+    } finally {
+      _worker.kill(priority: Isolate.immediate);
+      await _subscription.cancel();
+      _events.close();
+    }
+  }
+}
+
+void _directPlaybackWorker(
+  (SendPort, DirectAccessManifest, SodiumFactory) args,
+) async {
+  final (events, manifest, sodiumFactory) = args;
+  final commands = ReceivePort();
+  _LocalPlaybackSession? session;
+  try {
+    final sodium = await sodiumFactory();
+    session = await _LocalPlaybackSession.start(
+      manifest: manifest,
+      sodium: sodium,
+      refresh: () async {
+        final reply = ReceivePort();
+        try {
+          events.send(['refresh', reply.sendPort]);
+          final result = await reply.first.timeout(const Duration(seconds: 30));
+          if (result is DirectAccessManifest) return result;
+          throw const DirectMediaException('播放地址刷新失败，请重试');
+        } finally {
+          reply.close();
+        }
+      },
+    );
+    events.send(['ready', commands.sendPort, session.uri.toString()]);
+    await commands.first;
+  } catch (error) {
+    events.send(
+      error is DirectMediaException
+          ? error
+          : const DirectMediaException('加密播放工作线程失败'),
+    );
+  } finally {
+    await session?.close();
+    commands.close();
+    events.send(['closed']);
+  }
+}
+
+class _LocalPlaybackSession {
+  _LocalPlaybackSession._(this._server, this._decryptor, this.uri);
 
   final HttpServer _server;
   final RcloneRangeDecryptor _decryptor;
   final Uri uri;
   bool _closed = false;
 
-  static Future<DirectPlaybackSession> start({
+  static Future<_LocalPlaybackSession> start({
     required DirectAccessManifest manifest,
     required DirectManifestRefresher refresh,
+    required Sodium sodium,
   }) async {
     final reader = DirectCloudReader(manifest, refresh);
-    final decryptor = await RcloneRangeDecryptor.create(reader);
+    final decryptor = await RcloneRangeDecryptor.create(
+      reader,
+      sodiumInstance: sodium,
+    );
     HttpServer server;
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -431,8 +577,8 @@ class DirectPlaybackSession {
     final token = base64Url
         .encode(List<int>.generate(24, (_) => random.nextInt(256)))
         .replaceAll('=', '');
-    late final DirectPlaybackSession session;
-    session = DirectPlaybackSession._(
+    late final _LocalPlaybackSession session;
+    session = _LocalPlaybackSession._(
       server,
       decryptor,
       Uri.parse('http://127.0.0.1:${server.port}/$token/media'),
@@ -515,7 +661,18 @@ class DirectPlaybackSession {
     try {
       const window = 512 * 1024;
       var cursor = start;
-      while (!_closed && cursor <= end) {
+      var disconnected = false;
+      unawaited(
+        response.done.then<void>(
+          (_) {
+            disconnected = true;
+          },
+          onError: (Object _) {
+            disconnected = true;
+          },
+        ),
+      );
+      while (!_closed && !disconnected && cursor <= end) {
         final windowEnd = min(end, cursor + window - 1);
         response.add(await _decryptor.read(cursor, windowEnd));
         await response.flush();

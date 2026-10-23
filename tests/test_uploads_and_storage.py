@@ -18,7 +18,14 @@ from imagefind.jobs import JobRetry
 from imagefind.main import create_app
 from imagefind.remote import AlistClient, openlist_endpoint_from_webdav_url
 from imagefind.storage import StorageService, TransferCancelled
+from imagefind.transfer_metrics import TransferRates
 from imagefind.uploads import UploadService
+
+
+def _uploaded_key(app, upload_id: str) -> str:
+    key = app.state.services.uploads._get(upload_id)['target_key']
+    assert key, 'A committed upload must retain its resolved target key'
+    return key
 
 
 def _app(tmp_path: Path):
@@ -75,8 +82,9 @@ def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path, cleanup: s
             job_id = completed.json()["job_id"]
 
             app.state.services.uploads.transfer(job_id, upload["id"])
-            assert (media / "imports" / "ABC-123.mp4").read_bytes() == payload
-            app.state.services.scanner.refresh_path("refresh-test", source_id, "imports/ABC-123.mp4", upload["id"])
+            committed_key = _uploaded_key(app, upload["id"])
+            assert (media / committed_key).read_bytes() == payload
+            app.state.services.scanner.refresh_path("refresh-test", source_id, _uploaded_key(app, upload["id"]), upload["id"])
 
             uploads = (await client.get("/api/v1/uploads", headers=headers)).json()
             assert uploads[0]["status"] == "completed"
@@ -92,7 +100,7 @@ def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path, cleanup: s
             else:
                 result = app.state.services.uploads.purge(scope="completed", older_than_days=0)
                 assert result["removed"] == 1
-            assert (media / "imports" / "ABC-123.mp4").read_bytes() == payload
+            assert (media / committed_key).read_bytes() == payload
             remaining = (await client.get("/api/v1/videos", headers=headers)).json()
             assert [video["id"] for video in remaining] == [video["id"] for video in videos]
 
@@ -356,9 +364,9 @@ def test_upload_catalog_failure_retries_without_retransmitting(tmp_path: Path, m
     assert failed == {
         "status": "failed",
         "failure_stage": "catalog",
-        "target_key": "imports/movie.mp4",
+        "target_key": _uploaded_key(app, upload["id"]),
     }
-    assert (media / "imports" / "movie.mp4").read_bytes() == b"data"
+    assert (media / _uploaded_key(app, upload["id"])).read_bytes() == b"data"
 
     monkeypatch.setattr(uploads.jobs, "enqueue", enqueue)
     refresh_job_id = uploads.retry(upload["id"])
@@ -366,7 +374,7 @@ def test_upload_catalog_failure_retries_without_retransmitting(tmp_path: Path, m
         job = dict(conn.execute("SELECT kind,payload_json FROM jobs WHERE id=?", (refresh_job_id,)).fetchone())
         state = conn.execute("SELECT status FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0]
     assert job["kind"] == "refresh_path"
-    assert json.loads(job["payload_json"])["key"] == "imports/movie.mp4"
+    assert json.loads(job["payload_json"])["key"] == _uploaded_key(app, upload["id"])
     assert state == "indexing"
 
 
@@ -935,12 +943,15 @@ def test_upload_transfer_progress_uses_bounded_database_checkpoints(monkeypatch)
     service.jobs = Jobs()
     service._progress_guard = threading.Lock()
     service._progress_state = {}
-    clock = iter((100.0, 105.0, 106.0, 107.0))
-    monkeypatch.setattr(uploads_module.time, "monotonic", lambda: next(clock))
+    service._rates = TransferRates()
+    clock = [100.0]
+    monkeypatch.setattr(uploads_module.time, "monotonic", lambda: clock[0])
     total = 512 * 1024**2
 
     service._progress("upload", "job", 1, total)
+    clock[0] = 100.1
     service._progress("upload", "job", 100 * 1024**2, total)
+    clock[0] = 101.1
     service._progress("upload", "job", 300 * 1024**2, total)
     service._progress("upload", "job", total, total)
 
@@ -1325,3 +1336,50 @@ def test_bulk_cancel_can_purge_staging(tmp_path: Path):
     with uploads.db.read() as conn:
         row = conn.execute("SELECT status,cleanup_state FROM uploads WHERE id=?", (upload["id"],)).fetchone()
     assert row["status"] == "cancelled" and row["cleanup_state"] == "done"
+
+
+def test_old_encrypted_upload_name_recovers_and_polling_does_not_consume_retries(tmp_path, monkeypatch):
+    from imagefind.remote import crypt_safe_filename
+
+    app, _, source_id, _ = _app(tmp_path)
+    services = app.state.services
+    uploads = services.uploads
+    filename = '中' * 55 + '.mp4'
+    created = uploads.create(source_id, '', filename, 4)
+    uploads.receive_chunk(created['id'], 0, b'data')
+    completed = uploads.complete(created['id'])
+    with services.db.transaction() as conn:
+        conn.execute("UPDATE uploads SET target_key=?,storage_backend='openlist_native',"
+                     "failure_stage='external' WHERE id=?", (filename, created['id']))
+    monkeypatch.setattr(uploads, 'sources_mode', lambda _: 'encrypted')
+    monkeypatch.setattr(services.storage, 'matching_content_key', lambda *a, **k: None)
+    monkeypatch.setattr(services.storage, 'resolve_target_key',
+                        lambda source, directory, name, conflict: crypt_safe_filename(name))
+    prepared, submitted = [], []
+
+    def prepare(source, upload_id, key, original):
+        assert original.read_bytes() == b'data'
+        assert len(key.encode()) <= 143
+        prepared.append(key)
+        return dict(local_path=str(original), size_bytes=4, source_path='stage/source',
+                    staged_path='cloud/staged', target_path='cloud/final')
+
+    def submit(*args):
+        submitted.append(args)
+        return 'copy-task'
+
+    uploads.openlist_native = SimpleNamespace(
+        prepare=prepare, submit=submit,
+        task_info=lambda *args: dict(state=0, progress=0, status='waiting'),
+    )
+    for _ in range(3):
+        with pytest.raises(JobRetry):
+            uploads._transfer_openlist_native(completed['job_id'], uploads._get(created['id']))
+    current = uploads._get(created['id'])
+    assert prepared == [crypt_safe_filename(filename)]
+    assert len(submitted) == 1
+    assert current['title'] == Path(filename).stem
+    assert current['target_key'] == prepared[0]
+    assert current['retry_count'] == 0
+    assert current['external_attempts'] == 1
+    assert Path(current['temp_path']).read_bytes() == b'data'

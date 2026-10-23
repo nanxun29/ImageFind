@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'offline_database.dart';
 import 'state.dart';
 import 'upload_api.dart';
 import 'transfer_host.dart';
+import 'transfer_progress.dart';
 
 /// Downloads a library video into the app's offline cache with Range resume.
 ///
@@ -26,12 +28,21 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
   }) : super(const {}) {
     if (remote != null) {
       _remoteSubscription = remote!.changes.stream.listen((snapshot) {
-        if (mounted)
-          state = Set<String>.from(snapshot['downloads'] as List? ?? []);
+        final next = Set<String>.from(snapshot['downloads'] as List? ?? []);
+        if (mounted && !setEquals(state, next)) state = next;
       });
     }
   }
   Set<String> get activeTasks => state;
+  final Map<String, Map<String, dynamic>> _liveProgress = {};
+  final Map<String, TransferRate> _rates = {};
+  Map<String, Map<String, dynamic>> get liveProgress => {
+    for (final entry in _liveProgress.entries)
+      entry.key: {
+        ...entry.value,
+        'bytesPerSecond': _rates[entry.key]?.bytesPerSecond,
+      },
+  };
   final AndroidTransferHost? remote;
   final Future<void Function()> Function(UploadCancellationToken)?
   acquirePermit;
@@ -83,6 +94,14 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
       token.cancel();
     }
     super.dispose();
+  }
+
+  Future<void> clearHistory(String videoId) async {
+    if (remote != null) {
+      await remote!.command('clearHistory', kind: 'download', key: videoId);
+      return;
+    }
+    await _database.hideDownloadHistory(videoId);
   }
 
   Future<void> remove(String videoId) async {
@@ -164,6 +183,14 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
         video.id,
         payload: jsonEncode({'video': video.toJson(), 'proxy': proxy}),
       );
+      await _database.syncProgressBatch(_api.serverRoot!, 'download', [
+        {
+          'task_key': video.id,
+          'size': previous?.totalBytes ?? 0,
+          'done': previous?.bytesDownloaded ?? 0,
+          'status': 'queued',
+        },
+      ]);
       await _database.saveDownload(
         OfflineEntriesCompanion.insert(
           videoId: video.id,
@@ -175,6 +202,7 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
           status: const Value('queued'),
         ),
       );
+      await _database.hideDownloadHistory(video.id, hidden: false);
       await remote!.bind(_api);
       await remote!.command('resume', kind: 'download', key: video.id);
       await remote!.schedule();
@@ -225,7 +253,16 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
           updatedAt: Value(DateTime.now()),
         ),
       );
+      await _database.hideDownloadHistory(video.id, hidden: false);
+      final rate = _rates[video.id] = TransferRate();
+      rate.sample(offset);
       void onProgress(int received, int? total) {
+        rate.sample(received);
+        _liveProgress[video.id] = {
+          'done': received,
+          'size': total ?? 0,
+          'bytesPerSecond': rate.bytesPerSecond,
+        };
         final now = DateTime.now();
         if (now.difference(lastProgressWrite) < const Duration(seconds: 1) &&
             received != total)
@@ -327,6 +364,8 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
       if (token.isCancelled) throw const UploadPaused();
       rethrow;
     } finally {
+      _liveProgress.remove(video.id);
+      _rates.remove(video.id);
       releasePermit?.call();
       _tokens.remove(video.id);
       _finished.remove(video.id);
@@ -396,3 +435,7 @@ final offlineDownloadsProvider = StreamProvider<List<OfflineEntry>>((ref) {
     const Duration(seconds: 1),
   ).asyncMap((_) => database.watchDownloads().first);
 });
+
+final hiddenDownloadHistoryProvider = StreamProvider<Set<String>>(
+  (ref) => ref.watch(offlineDatabaseProvider).watchHiddenDownloadHistory(),
+);

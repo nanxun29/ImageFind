@@ -27,7 +27,7 @@ from .security import SecretStore
 
 BACKUP_MAGIC = b"IFBACKUP"
 BACKUP_FORMAT_VERSION = 1
-LOGICAL_SCHEMA_VERSION = 7
+LOGICAL_SCHEMA_VERSION = 8
 KDF_MEMORY_KIB = 64 * 1024
 KDF_TIME_COST = 3
 KDF_PARALLELISM = 2
@@ -200,7 +200,8 @@ CREATE TABLE video_state (
     progress_ms INTEGER NOT NULL CHECK(progress_ms>=0),
     completed INTEGER NOT NULL CHECK(completed IN (0,1)),
     last_played_at TEXT,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    favorited_at TEXT
 );
 CREATE TABLE video_markers (
     id TEXT PRIMARY KEY,
@@ -334,7 +335,8 @@ CREATE TABLE video_covers (
 );
 """
 LOGICAL_COLUMNS_V7 = {**LOGICAL_COLUMNS_V6, "video_covers": ("video_id", "version", "image_blob")}
-LOGICAL_COLUMNS = LOGICAL_COLUMNS_V7
+LOGICAL_COLUMNS_V8 = {**LOGICAL_COLUMNS_V7, "video_state": (*LOGICAL_COLUMNS_V7["video_state"], "favorited_at")}
+LOGICAL_COLUMNS = LOGICAL_COLUMNS_V8
 LOGICAL_COLUMNS_BY_VERSION = {
     1: LEGACY_LOGICAL_COLUMNS,
     2: LOGICAL_COLUMNS_V2,
@@ -343,6 +345,7 @@ LOGICAL_COLUMNS_BY_VERSION = {
     5: LOGICAL_COLUMNS_V5,
     6: LOGICAL_COLUMNS_V6,
     7: LOGICAL_COLUMNS_V7,
+    8: LOGICAL_COLUMNS_V8,
 }
 COUNTED_TABLES = tuple(name for name in LOGICAL_COLUMNS if name != "manifest")
 FULL_TABLES = (
@@ -580,7 +583,7 @@ class BackupService:
                     source,
                     destination,
                     "video_state",
-                    "SELECT video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at "
+                    "SELECT video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at,favorited_at "
                     "FROM video_state ORDER BY video_id",
                 )
                 self._copy_query(
@@ -1085,7 +1088,14 @@ class BackupService:
                 Database._migrate_collection_items_v14(destination)
                 self._insert_rows(source, destination, "video_actors")
                 self._insert_rows(source, destination, "video_tags")
-                self._insert_rows(source, destination, "video_state")
+                if logical_schema_version < 8:
+                    destination.executemany(
+                        "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at,favorited_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (tuple(row) + (row["updated_at"] if row["favorited"] else None,) for row in source.execute(
+                            "SELECT video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at FROM video_state")),
+                    )
+                else:
+                    self._insert_rows(source, destination, "video_state")
                 if logical_schema_version >= 3:
                     self._insert_rows(source, destination, "collection_tags")
                     self._insert_rows(source, destination, "video_markers")

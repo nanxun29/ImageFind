@@ -410,19 +410,23 @@ def test_clip_image_encoder_uses_image_aware_openvino_model(monkeypatch, tmp_pat
         ]
     )
 
-    class OpenVINOModel:
-        @classmethod
-        def from_pretrained(cls, _path, **_kwargs):
-            raise AssertionError("public loader must not perform Hugging Face library inference")
-
-        @classmethod
-        def _from_pretrained(cls, path, **kwargs):
-            calls["model"] = (path, kwargs)
-            return cls()
-
-        def __call__(self, **inputs):
-            calls["inputs"] = inputs
-            return types.SimpleNamespace(image_embeds=[[3.0, 4.0]])
+    class Port:
+        def __init__(self, name): self.name = name
+        def get_names(self): return {self.name}
+        def get_node(self): return self
+    class Core:
+        def read_model(self, path):
+            calls["path"] = path
+            return types.SimpleNamespace(inputs=[Port("pixel_values"), Port("input_ids")], outputs=[Port("image_embeds"), Port("text_embeds")])
+        def compile_model(self, graph, device, config):
+            calls["compiled"] = (graph, device, config)
+            def run(inputs):
+                calls["inputs"] = inputs
+                return [[[3., 4.]]]
+            return run
+    def model(outputs, parameters, name):
+        calls["subgraph"] = ([p.name for p in outputs], [p.name for p in parameters])
+        return object()
 
     class Processor:
         @classmethod
@@ -434,46 +438,22 @@ def test_clip_image_encoder_uses_image_aware_openvino_model(monkeypatch, tmp_pat
             calls["processor_inputs"] = kwargs
             return {"input_ids": [[1]], "pixel_values": [[0.0]]}
 
-    class Config:
-        @classmethod
-        def from_pretrained(cls, path, **kwargs):
-            calls["config"] = (path, kwargs)
-            return cls()
-
-    optimum = types.ModuleType("optimum")
-    optimum_intel = types.ModuleType("optimum.intel")
-    optimum_openvino = types.ModuleType("optimum.intel.openvino")
-    optimum_openvino.OVModelForZeroShotImageClassification = OpenVINOModel
+    openvino = types.ModuleType("openvino")
+    openvino.Core, openvino.Model = Core, model
     transformers = types.ModuleType("transformers")
-    transformers.AutoConfig = Config
-    transformers.AutoProcessor = Processor
-    for name, module in {
-        "optimum": optimum,
-        "optimum.intel": optimum_intel,
-        "optimum.intel.openvino": optimum_openvino,
-        "transformers": transformers,
-        "numpy": numpy,
-    }.items():
+    transformers.AutoImageProcessor = Processor
+    for name, module in {"openvino": openvino, "transformers": transformers, "numpy": numpy}.items():
         monkeypatch.setitem(sys.modules, name, module)
 
     encoder = _OpenVINOClipImageEncoder(root, "GPU.0", {"NUM_STREAMS": "1"})
     vectors = encoder.encode([object()])
 
-    assert calls["model"] == (
-        str(export.resolve()),
-        {
-            "config": calls["model"][1]["config"],
-            "file_name": "openvino_model.xml",
-            "local_files_only": True,
-            "device": "GPU.0",
-            "ov_config": {"NUM_STREAMS": "1"},
-        },
-    )
-    assert isinstance(calls["model"][1]["config"], Config)
-    assert calls["config"] == (str(processor_root.resolve()), {"local_files_only": True})
+    assert calls["path"] == str(export / "openvino_model.xml")
+    assert calls["subgraph"] == (["image_embeds"], ["pixel_values"])
+    assert calls["compiled"][1:] == ("GPU.0", {"NUM_STREAMS": "1"})
     assert calls["processor"] == (str(processor_root.resolve()), {"local_files_only": True})
-    assert calls["processor_inputs"]["text"] == [""]
-    assert set(calls["inputs"]) == {"input_ids", "pixel_values"}
+    assert "text" not in calls["processor_inputs"]
+    assert set(calls["inputs"]) == {"pixel_values"}
     assert [round(value, 6) for value in vectors.tolist()[0]] == [0.6, 0.8]
 
 
@@ -792,3 +772,20 @@ def test_gateway_only_serve_creates_private_random_tcp_listener(monkeypatch, tmp
     assert captured["listeners"][1] == str(gateway_socket)
     assert all(listener != ("0.0.0.0", 8765) for listener in captured["listeners"])
     assert not gateway_socket.exists()
+
+
+def test_visual_encoder_loads_only_requested_tower(tmp_path):
+    calls = []
+    class Model:
+        def __init__(self, path, **kwargs):
+            calls.append(path)
+    settings = Settings(data_dir=tmp_path)
+    image_service = EmbeddingService(settings)
+    image_service._build_models(Model, 'torch', 'CPU', 'image')
+    assert len(calls) == 1 and calls[0].endswith('/image')
+    assert image_service._text_model is None
+    calls.clear()
+    text_service = EmbeddingService(settings)
+    text_service._build_models(Model, 'torch', 'CPU', 'text')
+    assert len(calls) == 1 and calls[0].endswith('/text')
+    assert text_service._image_model is None

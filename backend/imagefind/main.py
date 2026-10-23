@@ -25,6 +25,7 @@ def create_app(settings=None):
     from fastapi.responses import HTMLResponse, Response
 
     from .api import router
+    from .direct_transfer_api import router as direct_transfer_router
     from .config import get_settings
     from .container import Services
     from .diagnostics import ObservabilityMiddleware
@@ -55,6 +56,7 @@ def create_app(settings=None):
     )
     app.state.services = services
     app.include_router(router)
+    app.include_router(direct_transfer_router)
     app.include_router(webdav_api_router)
     app.include_router(webdav_router)
     app.add_middleware(StorageGateMiddleware, gate=services.storage_gate)

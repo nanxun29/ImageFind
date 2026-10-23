@@ -8,14 +8,16 @@ from collections import defaultdict
 from .ai import EmbeddingService, ModelUnavailable
 from .database import Database, utcnow
 from .text import normalize_text
+from .tag_examples import example_evidence
 
 
 class TagSuggestionService:
-    def __init__(self, db: Database, embeddings: EmbeddingService, vectors, jobs):
+    def __init__(self, db: Database, embeddings: EmbeddingService, vectors, jobs, model_version=None):
         self.db = db
         self.embeddings = embeddings
         self.vectors = vectors
         self.jobs = jobs
+        self.model_version = model_version or (lambda: None)
 
     async def handle(self, job_id: str, payload: dict) -> None:
         await asyncio.to_thread(
@@ -23,16 +25,17 @@ class TagSuggestionService:
             job_id,
             list(dict.fromkeys(payload.get("video_ids") or [])),
             bool(payload.get("force")),
+            payload.get("tag_ids"),
         )
 
-    def enqueue(self, video_ids: list[str], *, force: bool = False) -> str:
+    def enqueue(self, video_ids: list[str], *, force: bool = False, tag_ids: list[str] | None = None) -> str:
         ids = list(dict.fromkeys(video_ids))
         if not ids:
             raise ValueError("至少选择一部影片")
-        key = "tag-suggestions:" + ",".join(sorted(ids))
+        key = "tag-suggestions:" + ",".join(sorted(ids)) + ("|tags:" + ",".join(sorted(set(tag_ids))) if tag_ids is not None else "")
         return self.jobs.enqueue(
             "suggest_tags",
-            {"video_ids": ids, "force": force},
+            {"video_ids": ids, "force": force, "tag_ids": tag_ids},
             dedupe_key=key,
         )
 
@@ -170,11 +173,13 @@ class TagSuggestionService:
                 ),
             )
 
-    def analyze(self, job_id: str, video_ids: list[str], force: bool = False) -> None:
+    def analyze(self, job_id: str, video_ids: list[str], force: bool = False, tag_ids: list[str] | None = None) -> None:
         from .recognition import recognition_config
         enabled = recognition_config(self.db)
         tags = self._enabled_tags()
-        tags = [tag for tag in tags if tag["ai_method"] != "visual" or enabled["visual"]]
+        if tag_ids is not None:
+            tags = [tag for tag in tags if tag["id"] in set(tag_ids)]
+        tags = [tag for tag in tags if tag["ai_method"] not in {"visual", "examples"} or enabled["visual"]]
         if not tags:
             self.jobs.update(job_id, 1, "没有启用 AI 的标签")
             return
@@ -194,6 +199,8 @@ class TagSuggestionService:
                         video,
                         tag["match_terms"] or [tag["name"]],
                     )
+                elif tag["ai_method"] == "examples":
+                    score, evidence = example_evidence(self.db, video_id, tag['id'], self.model_version())
                 else:
                     prompt = "。".join(
                         value for value in (tag["group_name"], tag["name"], tag["ai_description"].strip()) if value
@@ -203,7 +210,8 @@ class TagSuggestionService:
                     except ModelUnavailable:
                         visual_unavailable = True
                         continue
-                if score >= float(tag["ai_threshold"]):
+                threshold = tag["example_threshold"] if tag["ai_method"] == "examples" else tag["ai_threshold"]
+                if evidence and score >= float(threshold):
                     candidates[tag["group_id"]].append((tag, score, evidence))
             for items in candidates.values():
                 items.sort(key=lambda value: value[1], reverse=True)

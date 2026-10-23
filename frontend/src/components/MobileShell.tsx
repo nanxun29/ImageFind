@@ -172,6 +172,7 @@ export function MobileShell({
   }, []);
 
   useEffect(() => { setSearchText(query) }, [query]);
+  useEffect(() => { if(searchBusy)setSearchText(query) }, [searchBusy,query]);
 
   const nextAction=useRef<(()=>void)|null>(null);
   const dismiss=(next?:()=>void)=>{nextAction.current=next||null;if(window.history.state?.imagefindMobileSheet)window.history.back();else{setAccountOpen(false);next?.()}};
@@ -207,7 +208,7 @@ export function MobileShell({
             <button type="button" className="mobile-top-search-image" aria-label="以图搜视频" title="以图搜视频" onClick={() => onOpenImageSearch ? onOpenImageSearch() : imageInputRef?.current?.click()}>
               <ImageIcon />
             </button>
-            <button type="submit" className="mobile-top-search-submit" disabled={searchBusy || !searchText.trim()} aria-label="开始搜索">
+            <button type="submit" className="mobile-top-search-submit" disabled={!searchText.trim()} aria-label="开始搜索">
               {searchBusy ? "搜索中" : "搜索"}
             </button>
             <input
@@ -229,20 +230,14 @@ export function MobileShell({
               <h1 className="mobile-top-title-text">{heading}</h1>
             </div>}
       <div className="mobile-top-spacer" />
-      {/* 手机顶栏的上传入口。
-          原型 mobile.js 的底栏是「首页 / 搜索 / [+ 上传] / 我的 / 更多」，上传是中央主入口；
-          正式版手机没有底栏（导航集中在头像菜单），因此把上传入口放在顶栏，作用相同：
-          **任何页面都能直接开始上传**。
-          此前只在 `page==="uploads"` 才渲染，导致资料库等页面完全没有上传入口 ——
-          tools/verify-flows.mjs 的「3 上传→进度」就是因此点不到而失败。
-          这里用与侧栏同一个 UploadStatusButton，失败与进行中状态不会丢失。 */}
-      {uploadStatus
+      {/* 普通页面保留上传状态入口；搜索页优先留出输入空间，上传可从头像菜单进入。 */}
+      {!isSearchPage && (uploadStatus
         ? uploadStatus
-        : <button type="button" className="mobile-top-action primary mobile-upload-action" aria-label="上传" onClick={() => onUpload?.()}>{uploadLabel}</button>}
+        : <button type="button" className="mobile-top-action primary mobile-upload-action" aria-label="上传" onClick={() => onUpload?.()}>{uploadLabel}</button>)}
       {showChannels && <button type="button" className="mobile-top-icon" aria-label="搜索" onClick={() => onNavigate("search")}><Search /></button>}
       {/* 资料库用「筛选」，上传中心与任务中心按计划用「更多」（新建下载放在这个面板里）。 */}
-      {onOpenPanel && (page === "library"
-        ? <button type="button" className="mobile-top-icon" aria-label="筛选" onClick={requestMobilePanel}><SlidersHorizontal /></button>
+      {!isSearchPage && onOpenPanel && (page === "home" || page === "library"
+        ? <button type="button" className="mobile-top-icon" aria-label="筛选与管理" onClick={requestMobilePanel}><SlidersHorizontal /></button>
         : <button type="button" className="mobile-top-icon" aria-label="更多" onClick={requestMobilePanel}><Menu /></button>)}
       <button type="button" className="mobile-top-avatar" aria-label="打开我的菜单" aria-haspopup="dialog" aria-expanded={accountOpen} onClick={() => setAccountOpen(true)}>
         <AvatarMark profile={profile} loading={profileLoading} />

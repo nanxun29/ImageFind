@@ -9,6 +9,7 @@ import 'package:imagefind_mobile/src/transfer_feed.dart';
 import 'package:imagefind_mobile/src/transfer_services.dart';
 import 'package:imagefind_mobile/src/transfer_tile.dart';
 import 'upload_test_support.dart';
+import 'package:imagefind_mobile/src/upload_api.dart';
 
 class TestFeed extends TransferFeedController {
   TestFeed()
@@ -38,7 +39,170 @@ class TestFeed extends TransferFeedController {
   }
 }
 
+class CleanupApi extends ImageFindApi {
+  CleanupApi() : super(const FlutterSecureStorage());
+  final calls = <String>[];
+  @override
+  Future<UploadPage> uploadPage({int page = 1, int pageSize = 20}) async =>
+      UploadPage.empty;
+  @override
+  Future<void> delete(String path) async {
+    calls.add('DELETE $path');
+  }
+
+  @override
+  Future<Map<String, dynamic>> postMap(String path, {Object? data}) async {
+    calls.add('POST $path');
+    return {};
+  }
+}
+
+class EmptyFeed extends TestFeed {
+  EmptyFeed() {
+    state = const TransferFeedState(loading: false);
+  }
+  @override
+  void refreshNow() {}
+}
+
 void main() {
+  testWidgets(
+    'progress updates one row without rebuilding list or other rows',
+    (tester) async {
+      final feed = _LiveFeed();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            apiProvider.overrideWithValue(CleanupApi()),
+            transferFeedProvider.overrideWith((ref) => feed),
+            offlineDownloadsProvider.overrideWith((ref) => Stream.value([])),
+            hiddenDownloadHistoryProvider.overrideWith(
+              (ref) => Stream.value(<String>{}),
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: TransferCenter(
+                serverDownloads: const [],
+                downloadError: null,
+                onReload: _noop,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final list = tester.widget<CustomScrollView>(
+        find.byType(CustomScrollView),
+      );
+      final other = tester.widget<TransferTile>(
+        find.byWidgetPredicate(
+          (w) => w is TransferTile && w.key == const ValueKey('device:other'),
+        ),
+      );
+      feed.progress(60);
+      await tester.pump();
+      expect(
+        identical(
+          list,
+          tester.widget<CustomScrollView>(find.byType(CustomScrollView)),
+        ),
+        isTrue,
+      );
+      expect(
+        identical(
+          other,
+          tester.widget<TransferTile>(
+            find.byWidgetPredicate(
+              (w) =>
+                  w is TransferTile && w.key == const ValueKey('device:other'),
+            ),
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<TransferTile>(
+              find.byWidgetPredicate(
+                (w) =>
+                    w is TransferTile &&
+                    w.key == const ValueKey('device:active'),
+              ),
+            )
+            .progress,
+        0.6,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final scope in ['所有', '已完成', '失败'])
+    testWidgets(
+      'cleanup $scope requires confirmation and uses the correct task set',
+      (tester) async {
+        final api = CleanupApi();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              apiProvider.overrideWithValue(api),
+              transferFeedProvider.overrideWith((ref) => EmptyFeed()),
+              offlineDownloadsProvider.overrideWith((ref) => Stream.value([])),
+              hiddenDownloadHistoryProvider.overrideWith(
+                (ref) => Stream.value(<String>{}),
+              ),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: TransferCenter(
+                  serverDownloads: [
+                    {'id': 'active', 'name': '活动下载', 'status': 'downloading'},
+                    {'id': 'complete', 'name': '已完成下载', 'status': 'completed'},
+                    {'id': 'failed', 'name': '失败下载', 'status': 'failed'},
+                  ],
+                  downloadError: null,
+                  onReload: _noop,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('清理任务'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('清理$scope任务'));
+        await tester.pumpAndSettle();
+        expect(api.calls, isEmpty);
+        expect(
+          find.textContaining(scope == '所有' ? '其中 1 项未结束' : '将清理 1 项'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('取消').last);
+        await tester.pumpAndSettle();
+        expect(api.calls, isEmpty);
+        await tester.tap(find.byTooltip('清理任务'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('清理$scope任务'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('确认清理'));
+        await tester.pumpAndSettle();
+        expect(
+          api.calls,
+          scope == '所有'
+              ? [
+                  'DELETE downloads/active',
+                  'POST downloads/complete/clear-history',
+                  'POST downloads/failed/clear-history',
+                ]
+              : scope == '已完成'
+              ? ['POST downloads/complete/clear-history']
+              : ['POST downloads/failed/clear-history'],
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
   testWidgets(
     'history is compact, lazy, selectable; diagnostics only appear in the sheet',
     (tester) async {
@@ -54,6 +218,9 @@ void main() {
             ),
             transferFeedProvider.overrideWith((ref) => TestFeed()),
             offlineDownloadsProvider.overrideWith((ref) => Stream.value([])),
+            hiddenDownloadHistoryProvider.overrideWith(
+              (ref) => Stream.value(<String>{}),
+            ),
           ],
           child: const MaterialApp(
             home: Scaffold(
@@ -72,7 +239,7 @@ void main() {
       await tester.tap(find.text('55589-0.mp4'));
       await tester.pumpAndSettle();
       expect(find.textContaining('已加入媒体库'), findsOneWidget);
-      expect(find.text('删除任务'), findsOneWidget);
+      expect(find.text('清理任务记录'), findsOneWidget);
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
       await tester.tap(find.text('多选'));
@@ -82,7 +249,7 @@ void main() {
       expect(find.text('已选 40 项'), findsOneWidget);
       await tester.tap(find.text('批量操作'));
       await tester.pumpAndSettle();
-      for (final action in ['暂停', '继续', '重试', '取消', '删除']) {
+      for (final action in ['暂停', '继续', '重试', '取消', '清理上传记录']) {
         expect(find.text(action), findsOneWidget);
       }
       expect(tester.takeException(), isNull);
@@ -123,3 +290,43 @@ void main() {
 }
 
 void _noop() {}
+
+class _LiveFeed extends TestFeed {
+  _LiveFeed() {
+    state = const TransferFeedState(
+      uploads: [
+        UploadRow(
+          key: 'device:active',
+          filename: 'active.mp4',
+          status: 'uploading',
+          progress: .1,
+          sizeBytes: 100,
+          bytesSent: 10,
+        ),
+        UploadRow(
+          key: 'device:other',
+          filename: 'other.mp4',
+          status: 'completed',
+          progress: 1,
+          sizeBytes: 100,
+          bytesSent: 100,
+        ),
+      ],
+    );
+  }
+  void progress(int bytes) {
+    state = state.copyWith(
+      uploads: [
+        UploadRow(
+          key: 'device:active',
+          filename: 'active.mp4',
+          status: 'uploading',
+          progress: bytes / 100,
+          sizeBytes: 100,
+          bytesSent: bytes,
+        ),
+        state.uploads[1],
+      ],
+    );
+  }
+}

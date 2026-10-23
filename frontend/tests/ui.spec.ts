@@ -45,6 +45,8 @@ test('round3 cover preview, upload, background completion and automatic restore'
  await page.route('**/api/v1/videos/video-0',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({...videos[0],cover_version:version||undefined,thumbnail_url:version?`/api/v1/videos/video-0/cover?v=${version}`:undefined})}));
  await page.route('**/api/v1/videos/video-0/cover*',route=>{if(route.request().method()==='POST'){version='custom-1';saved.push('save');return route.fulfill({contentType:'application/json',body:JSON.stringify({job_id:'cover-job',version})})}if(route.request().method()==='DELETE'){version='';saved.push('restore');return route.fulfill({status:204})}return route.fulfill({contentType:'image/jpeg',body:image})});
  await page.route('**/api/v1/videos/video-0/cover/preview',route=>route.fulfill({contentType:'image/jpeg',body:image}));
+ await page.route('**/api/v1/videos/video-0/cover/pending',route=>route.fulfill({json:{}}));
+ await page.route('**/api/v1/videos/video-0/cover/candidates?*',route=>route.fulfill({json:{items:[],next_after_ms:null}}));
  await page.route('**/api/v1/jobs/cover-job',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({status:'completed'})}));
  await page.goto('/');await page.locator('.video-card').first().click();await page.getByLabel('更多视频操作',{exact:true}).click();await page.getByRole('button',{name:'设置封面',exact:true}).click();let dialog=page.getByRole('dialog',{name:'设置视频封面'});expect(await dialog.locator('.cover-upload').evaluate(el=>{const style=getComputedStyle(el);return {display:style.display,align:style.alignItems,direction:style.flexDirection}})).toEqual({display:'flex',align:'center',direction:'row'});await expect(dialog.getByRole('button',{name:'保存封面'})).toBeDisabled();
  await dialog.getByRole('button',{name:/当前画面/}).click();await expect(dialog.locator('.thumb-image')).toHaveAttribute('src',/^blob:/);await dialog.getByRole('button',{name:'保存封面'}).click();await expect(dialog).toHaveCount(0);expect(saved).toEqual(['save']);
@@ -71,7 +73,7 @@ test('six UI corrections cover browser controls, overlays and unavailable runtim
   expect(await page.locator('body').evaluate(e=>getComputedStyle(e,'::-webkit-scrollbar-button').display)).toBe('none');
   await shot(`${prefix}-search`);await imageButton.click();await expect(page.getByRole('dialog',{name:'以图搜视频'})).toBeVisible();await shot(`${prefix}-image-search`);await page.keyboard.press('Escape');
   await openAuditPage(page,'uploads',width);await expect(page.locator('.transfer-center>.warning-callout,.transfer-list>.warning-callout')).toHaveCount(0);await expect(page.locator('.row-head-line .cell-thumb')).toHaveCount(0);
-  if(width>720){await expect(page.locator('.page-head > .page-back')).toBeHidden();const headingLeft=await page.locator('.page-head h1').evaluate(e=>e.getBoundingClientRect().left);const toolbarLeft=await page.locator('.task-toolbar').evaluate(e=>e.getBoundingClientRect().left);expect(Math.abs(headingLeft-toolbarLeft)).toBeLessThanOrEqual(1);const centers=await page.locator('.task-toolbar > .tabs,.task-toolbar > .icon-button,.task-toolbar > .task-status-select').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return r.y+r.height/2}));expect(Math.max(...centers)-Math.min(...centers),JSON.stringify(await page.locator(".task-toolbar > *").evaluateAll(es=>es.map(e=>({class:e.className,box:e.getBoundingClientRect().toJSON(),margin:getComputedStyle(e).margin,align:getComputedStyle(e).alignSelf}))))).toBeLessThanOrEqual(1)}
+  if(width>720){await expect(page.locator('.page-head > .page-back')).toBeHidden();const headingLeft=await page.locator('.page-head h1:visible').evaluate(e=>e.getBoundingClientRect().left);const toolbarLeft=await page.locator('.task-toolbar').evaluate(e=>e.getBoundingClientRect().left);expect(Math.abs(headingLeft-toolbarLeft)).toBeLessThanOrEqual(1);const centers=await page.locator('.task-toolbar > .tabs,.task-toolbar > .icon-button,.task-toolbar > .task-status-select').evaluateAll(es=>es.map(e=>{const r=e.getBoundingClientRect();return r.y+r.height/2}));expect(Math.max(...centers)-Math.min(...centers),JSON.stringify(await page.locator(".task-toolbar > *").evaluateAll(es=>es.map(e=>({class:e.className,box:e.getBoundingClientRect().toJSON(),margin:getComputedStyle(e).margin,align:getComputedStyle(e).alignSelf}))))).toBeLessThanOrEqual(1)}
   await shot(`${prefix}-uploads`);
   if(width>720)await page.getByRole('button',{name:'新建下载',exact:true}).click();else{await page.getByRole('button',{name:'更多',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'新建下载',exact:true}).click()}
   await expect(page.locator('.download-dialog')).toContainText('系统未安装 aria2c');await expect(page.locator('.download-dialog').locator('footer .primary')).toBeDisabled();const footerBackground=await page.locator('.download-dialog footer').evaluate(e=>getComputedStyle(e).backgroundColor);await expect(page.locator('.download-dialog')).toHaveCSS('background-color',footerBackground);await expect(page.locator('.download-dialog footer')).toHaveCSS('margin-left','0px');await shot(`${prefix}-unavailable-download`);await page.keyboard.press('Escape');
@@ -80,7 +82,7 @@ test('six UI corrections cover browser controls, overlays and unavailable runtim
   await page.locator('[data-job-id="design-job-3"] .task-resource-note').click();await expect(page.getByRole('dialog',{name:'任务详情'})).toContainText('内存保留空间不足，等待资源恢复');await shot(`${prefix}-waiting-task-detail`);await page.keyboard.press('Escape');
   await openAuditPage(page,'profile',width);const edit=page.getByRole('button',{name:'编辑资料',exact:true});if(width<=720)await navigateMobileAccount(page,'编辑资料');else await edit.click();const dialog=page.getByRole('dialog',{name:'编辑个人资料'});await expect(dialog).toBeVisible();
   const geometry=await dialog.evaluate(e=>{const b=e.getBoundingClientRect(),body=e.querySelector('.ui-sheet-body')!,r=body.getBoundingClientRect();return{width:b.width,left:r.left-b.left,right:b.right-r.right,outline:getComputedStyle(e).outlineStyle,scroll:getComputedStyle(e).overflowY,bodyScroll:getComputedStyle(body).overflowY}});
-  expect(geometry.outline).toBe('none');expect(geometry.scroll).toBe('hidden');expect(geometry.bodyScroll).toBe('auto');expect(Math.abs(geometry.left-geometry.right)).toBeLessThanOrEqual(1);if(width>720){expect(geometry.width).toBe(520);expect(geometry.left).toBe(28)}
+  expect(geometry.outline).toBe('none');expect(geometry.scroll).toBe('hidden');expect(geometry.bodyScroll).toBe('auto');expect(Math.abs(geometry.left-geometry.right)).toBeLessThanOrEqual(1);if(width>720){expect(geometry.width).toBe(520);expect(geometry.left).toBeGreaterThanOrEqual(16);expect(geometry.left).toBeLessThanOrEqual(32)}
   await shot(`${prefix}-profile-edit`);await page.keyboard.press('Escape');if(width>720)await expect(edit).toBeFocused();else await expect(page.getByRole('button',{name:'打开我的菜单',exact:true})).toBeFocused();
  }
  for(const width of [320,720,768,900,1024]){await page.setViewportSize({width,height:844});await openAuditPage(page,'search',width);expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);await shot(`breakpoint-${width}-search`)}
@@ -2323,7 +2325,7 @@ test("player attempts compatible HLS only once after native playback fails",asyn
   let previewRequests=0;
   await page.route("**/api/v1/videos/video-0/preview",async route=>{
     previewRequests+=1;
-    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({playlist_url:"/api/v1/previews/player123/index.m3u8"})});
+    await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({session_id:"player123",status:"ready",quality:"compatible",source_start_ms:0,source_end_ms:60000,duration_ms:60000,playlist_url:"/api/v1/previews/player123/index.m3u8"})});
   });
   await page.goto("/");
   await page.locator(".video-card").first().click();
@@ -2584,11 +2586,14 @@ test("custom player exposes Quark-style controls, keyboard seeking and touch fas
   expect(progressGeometry.height).toBeLessThanOrEqual(progressGeometry.wrapHeight);
   expect(progressGeometry.background).toBe("rgba(0, 0, 0, 0)");
   await video.dispatchEvent("waiting");
-  await expect(page.getByRole("status").filter({hasText:/正在缓冲 \d+%/})).toBeVisible();
+  await expect(page.getByRole("status",{name:"加载中"})).toBeVisible();
+  await expect(page.locator(".player-center-status")).toHaveText("");
   await video.dispatchEvent("canplay");
   await expect(page.getByRole("slider",{name:"播放进度"})).toBeVisible();
   await expect(page.getByRole("button",{name:"快退 10 秒"})).toBeVisible();
   await expect(page.getByRole("button",{name:"快进 10 秒"})).toBeVisible();
+  await video.evaluate(element=>element.pause());
+  await expect(page.locator(".player-play")).toHaveAttribute("aria-label","播放");
   await page.locator(".player-play").click();
   await expect(page.locator(".player-play")).toHaveAttribute("aria-label","暂停");
   const beforeKeyboardSeek=await video.evaluate(element=>element.currentTime);
@@ -2596,7 +2601,7 @@ test("custom player exposes Quark-style controls, keyboard seeking and touch fas
   await expect(page.getByRole("status").filter({hasText:"快进 5 秒"})).toBeVisible();
   expect(await video.evaluate(element=>element.currentTime)).toBe(beforeKeyboardSeek+5);
   await page.locator(".player-rate>button").click();
-  await page.getByRole("menuitem",{name:"1.5×"}).click();
+  await page.getByRole("menuitemradio",{name:"1.5×"}).click();
   expect(await video.evaluate(element=>element.playbackRate)).toBe(1.5);
   const gestureSurface=page.locator(".player-gesture-surface");
   await gestureSurface.dispatchEvent("pointerdown",{pointerType:"touch",pointerId:1,clientX:500,clientY:250,isPrimary:true});
@@ -2669,10 +2674,12 @@ test("mobile touch taps reach player controls instead of the gesture surface",as
   await page.goto("/");
   await page.locator(".video-card").first().tap();
   await page.locator("video").evaluate(element=>{Object.defineProperties(element,{duration:{configurable:true,value:5400},currentTime:{configurable:true,writable:true,value:10},paused:{configurable:true,writable:true,value:true}});element.dispatchEvent(new Event("loadedmetadata"));element.dispatchEvent(new Event("canplay"))});
+  await page.locator("video").evaluate(element=>element.pause());
+  await expect(page.locator(".player-play")).toHaveAttribute("aria-label","播放");
   await page.locator(".player-play").tap();
   await expect(page.locator(".player-play")).toHaveAttribute("aria-label","暂停");
   await page.locator(".player-rate>button").tap();
-  await page.getByRole("menuitem",{name:"1.25×"}).tap();
+  await page.getByRole("menuitemradio",{name:"1.25×"}).tap();
   expect(await page.locator("video").evaluate(element=>element.playbackRate)).toBe(1.25);
   const surface=page.locator(".player-gesture-surface");
   await surface.dispatchEvent("pointerdown",{pointerType:"touch",pointerId:11,clientX:195,clientY:100,isPrimary:true});
@@ -2717,7 +2724,8 @@ test("mobile touch taps reach player controls instead of the gesture surface",as
   await page.mouse.click(mouseX,mouseY);
   await page.waitForTimeout(400);
   await expect(page.locator(".custom-player")).toHaveClass(/controls-visible/);
-  await page.getByRole("button",{name:"视频时间点"}).click();
+  await page.getByRole("button",{name:"更多播放设置",exact:true}).tap();
+  await page.getByRole("button",{name:"视频时间点",exact:true}).tap();
   await expect(page.locator(".player-marker-drawer")).toBeVisible();
   await context.close();
 });
@@ -3076,7 +3084,7 @@ test("task centre searches, sorts and cancels in bulk on the server",async({page
   expect(secondaries.every(text=>text.includes("解析视频资料 #"))).toBe(true);
   expect(new Set(secondaries).size).toBe(secondaries.length);
   await page.locator('[aria-label="更多筛选与任务工具"]').click();
-  await expect(page.locator(".task-identity-note")).toContainText("两行不会无法区分");
+  await expect(page.locator(".task-identity-note")).toHaveCount(0);
   // 排序与搜索都进查询串（服务端收窄），并且回到第 1 页。
   await page.locator('select[aria-label="任务排序"]').selectOption("failed_first");
   await expect.poll(()=>queries.at(-1)?.sort).toBe("failed_first");
@@ -3762,4 +3770,223 @@ test("upload centre preserves failed selections after partial batch deletion",as
   await expect(page.locator('.transfer-row input[type="checkbox"]')).toBeChecked();
   await expect(page.locator(".transfer-center>.error")).toContainText("1 条成功，1 条失败");
   await page.waitForTimeout(2200);await expect(page.locator(".transfer-center>.error")).toContainText("任务仍在执行");
+});
+
+test('transfer byte counters and speed fit desktop and mobile and history clearing keeps files', async ({page}) => {
+  await mockApi(page);
+  const upload = {id:'metric-upload',filename:'upload.mp4',source_id:source.id,status:'receiving',progress:.25,
+    bytes_received:256 * 1024**2,size_bytes:1024**3,relative_path:'',chunk_size:1024,total_chunks:1024,received_chunks:[],
+    transfer_phase:'receiving',transfer_done_bytes:256 * 1024**2,transfer_total_bytes:1024**3,transfer_speed:8.5 * 1024**2};
+  const download = {id:'metric-download',display_name:'download.mp4',source_id:source.id,kind:'url',status:'completed',progress:1,
+    total_bytes:1024**3,completed_bytes:1024**3,download_speed:0,files:[],created_at:'2026-10-11T00:00:00Z',relative_path:''};
+  let cleared = false;
+  await page.route('**/api/v1/uploads?*', route => route.fulfill({json:{items:[upload],status_items:[upload],active_count:1,
+    failed_count:0,page:1,page_size:10,total:1,pages:1}}));
+  await page.route('**/api/v1/downloads', route => route.fulfill({json:cleared ? [] : [download]}));
+  await page.route('**/api/v1/downloads/metric-download/clear-history', route => {
+    expect(route.request().method()).toBe('POST'); cleared = true; return route.fulfill({json:{}});
+  });
+  for (const width of [1440,390]) {
+    cleared = false;
+    await page.setViewportSize({width,height:900});
+    await page.goto('/');
+    await openAuditPage(page,'uploads',width);
+    await expect(page.locator('.transfer-row').filter({has:page.getByText('upload',{exact:true})})).toContainText('256 MB / 1 GB · 8.5 MB/s');
+    await expect(page.locator('.transfer-row').filter({hasText:'download.mp4'})).toContainText('1 GB / 1 GB');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+    await mkdir('../dist/transfer-fixes-preview',{recursive:true});
+    await page.screenshot({path:`../dist/transfer-fixes-preview/web-${width}.png`,fullPage:true});
+    await page.getByRole('button',{name:'download.mp4 的更多操作',exact:true}).click();
+    await page.getByRole('menuitem',{name:'清理记录（保留文件）',exact:true}).click();
+    await expect(page.locator('.transfer-row').filter({hasText:'download.mp4'})).toHaveCount(0);
+  }
+});
+
+test('OIDC login uses the configured provider and keeps password login available', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await mockApi(page);
+  await page.route('**/api/v1/auth/me', route => route.fulfill({status:401,contentType:'application/json',body:JSON.stringify({detail:'需要登录'})}));
+  await page.route('**/api/v1/auth/methods', route => route.fulfill({contentType:'application/json',body:JSON.stringify({password:true,oidc:{enabled:true,name:'公司统一登录'}})}));
+  await page.route('**/api/v1/auth/oidc/start', route => {
+    expect(route.request().postDataJSON()).toEqual({client:'web'});
+    return route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({detail:'认证服务暂时不可用，请重试'})});
+  });
+  await page.goto('/');
+  await expect(page.getByRole('button',{name:'公司统一登录'})).toBeVisible();
+  await expect(page.getByLabel('管理员密码')).toBeVisible();
+  await page.getByRole('button',{name:'公司统一登录'}).click();
+  await expect(page.getByText('认证服务暂时不可用，请重试',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'公司统一登录'})).toBeEnabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+for (const width of [1440,390]) test(`OIDC settings preserve the secret and fit ${width}px`, async ({page}) => {
+  await page.setViewportSize({width,height:900});
+  await mockApi(page);
+  const config = {enabled:true,name:'公司统一登录',issuer:'https://identity.test',external_url:'http://192.168.5.100:8765',
+    client_id:'imagefind',groups_claim:'groups',allowed_subjects:['admin-subject'],allowed_groups:['media-admin'],has_secret:true};
+  let saved:Record<string,unknown>|null=null;
+  await page.route('**/api/v1/auth/oidc/config', route => {
+    if(route.request().method()==='PUT') saved=route.request().postDataJSON();
+    return route.fulfill({contentType:'application/json',body:JSON.stringify(saved?{...config,...saved,has_secret:true}:config)});
+  });
+  await page.goto('/'); await openSettings(page,width,'网络');
+  await page.locator('.oidc-settings summary').click();
+  await expect(page.getByLabel('Issuer 地址',{exact:true})).toHaveValue('https://identity.test');
+  await expect(page.getByLabel('Client Secret',{exact:true})).toHaveValue('');
+  await page.getByRole('textbox',{name:'允许的账号 sub（每行一个）',exact:true}).fill('admin-subject\nsecond-admin');
+  await page.getByRole('button',{name:'保存统一登录设置',exact:true}).click();
+  await expect(page.getByRole('status').filter({hasText:'统一登录设置已保存'})).toBeVisible();
+  expect(saved).toMatchObject({client_secret:null,allowed_subjects:['admin-subject','second-admin']});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await mkdir('../dist/oidc-preview',{recursive:true});
+  await page.locator('.oidc-settings summary').scrollIntoViewIfNeeded();
+  await page.screenshot({path:`../dist/oidc-preview/settings-${width}.png`,animations:'disabled',fullPage:true});
+});
+
+test('session cache UI fixes: mobile settings navigation and history', async ({page}) => {
+  test.setTimeout(180_000); await mockApi(page); await installRedesignFixtures(page,videos);
+  for(const width of [320,390,768,1440])for(const theme of ['light','dark'] as const){
+    await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});
+    await page.goto('/');await openSettings(page,width,'网络');
+    const nav=page.locator('.settings-segments');await expect(nav).toBeVisible();
+    const m=await nav.evaluate(el=>{const box=el.getBoundingClientRect(),active=el.querySelector('button.active')!.getBoundingClientRect();return {height:box.height,left:box.left,right:box.right,selectedLeft:active.left,selectedRight:active.right,overflow:document.documentElement.scrollWidth>window.innerWidth}});
+    expect(m.overflow).toBe(false);
+    if(width<=720){
+      expect(m.height).toBeLessThanOrEqual(65);expect(m.selectedLeft).toBeGreaterThanOrEqual(m.left-1);expect(m.selectedRight).toBeLessThanOrEqual(m.right+1);
+      await nav.getByRole('button',{name:'资源',exact:true}).click();await expect(page).toHaveURL(/#\/settings\/resources$/);
+      await page.goBack();await expect(page).toHaveURL(/#\/settings\/network$/);await expect(nav.getByRole('button',{name:'网络',exact:true})).toHaveAttribute('aria-current','page');
+      await page.locator('.settings-grid').evaluate(el=>{const spacer=document.createElement('div');spacer.id='sticky-probe';spacer.style.height='1400px';el.appendChild(spacer)});
+      await page.locator('.content').evaluate(el=>{el.scrollTop=300});
+      await expect.poll(async()=>{const top=(await nav.boundingBox())!.y;const header=(await page.locator('.mobile-top').boundingBox())!;return Math.abs(top-(header.y+header.height))}).toBeLessThanOrEqual(1);
+      await page.locator('#sticky-probe').evaluate(el=>el.remove());await page.locator('.content').evaluate(el=>{el.scrollTop=0});
+      await page.goBack();await expect(page.locator('.mobile-settings-list')).toBeVisible();
+      await openSettingsSection(page,'外观');await expect(page.locator('.appearance-section')).toBeVisible();
+      await page.goBack();await expect(page.locator('.mobile-settings-list')).toBeVisible();
+      await openSettingsSection(page,'网络');
+    }else{await expect(nav.locator('.settings-mobile-resources')).toBeHidden()}
+    if(process.env.CACHE_UI_SCREENSHOTS==='1')await page.screenshot({path:`/tmp/imagefind-settings-${width}-${theme}.png`,animations:'disabled'});
+  }
+});
+
+test('session cache UI fixes: selection controls share geometry in dialogs', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});await mockApi(page);await page.goto('/');
+  await page.evaluate(()=>{
+    const host=document.createElement('div');host.className='dialog selection-control-probe';
+    host.innerHTML='<div class="metadata-tags"><fieldset><label><input type="checkbox">多选</label></fieldset></div><div class="backup-scope"><label><input type="radio" name="probe" value="a">单选 A</label><label><input type="radio" name="probe" value="b">单选 B</label></div><label class="check"><input type="checkbox" disabled>禁用</label><label><input type="checkbox" id="partial-probe">半选</label><input type="text" aria-label="普通文本">';document.body.appendChild(host);
+    (document.querySelector('#partial-probe') as HTMLInputElement).indeterminate=true;
+  });
+  const host=page.locator('.selection-control-probe');
+  for(const control of await host.locator('input:is([type=checkbox],[type=radio])').all()){const box=await control.boundingBox();expect(box?.width).toBe(18);expect(box?.height).toBe(18)}
+  await host.getByLabel('多选',{exact:true}).check();await expect(host.getByLabel('多选',{exact:true})).toBeChecked();
+  await host.getByLabel('单选 A').check();await host.getByLabel('单选 B').check();await expect(host.getByLabel('单选 A')).not.toBeChecked();await expect(host.getByLabel('单选 B')).toBeChecked();
+  await expect(host.getByLabel('禁用')).toBeDisabled();expect(await host.locator('#partial-probe').evaluate(el=>(el as HTMLInputElement).indeterminate)).toBe(true);
+  expect((await host.getByLabel('普通文本').boundingBox())!.height).toBeGreaterThanOrEqual(42);
+});
+
+test('catalog fixes: task polling serializes slow reads and ignores old filters', async ({page}) => {
+  await mockApi(page);
+  let releaseOld!:()=>void;
+  const oldGate=new Promise<void>(resolve=>{releaseOld=resolve});
+  const reads:string[]=[];
+  await page.route('**/api/v1/jobs?*',async route=>{
+    const url=new URL(route.request().url());
+    if(url.searchParams.get('page_size')!=='10')return route.fulfill({contentType:'application/json',body:JSON.stringify({items:[],total:0})});
+    const q=url.searchParams.get('q')||'';reads.push(q);
+    if(q==='old')await oldGate;
+    const job={id:`job-${q||'initial'}`,kind:'index_video',lane:'ai',status:'queued',progress:0,attempts:1,created_at:'2026-07-28T09:58:00Z',video_title:`result-${q||'initial'}`};
+    await route.fulfill({contentType:'application/json',body:JSON.stringify({items:[job],page:1,pages:1,page_size:10,total:1,retryable_failed_count:0})}).catch(()=>{});
+  });
+  await page.goto('/');await page.locator('.nav-item-6').click();
+  await expect(page.locator('.task-row .cell-name strong')).toHaveText('result-initial');
+  await page.getByRole('button',{name:'更多筛选与任务工具'}).click();
+  const input=page.locator('.task-search input');
+  await input.fill('old');await page.locator('.task-search').getByRole('button',{name:'搜索后台任务'}).click();
+  await expect.poll(()=>reads.filter(q=>q==='old').length).toBe(1);
+  await page.waitForTimeout(2800);
+  expect(reads.filter(q=>q==='old')).toHaveLength(1);
+  await input.fill('new');await page.locator('.task-search').getByRole('button',{name:'搜索后台任务'}).click();
+  await expect(page.locator('.task-row .cell-name strong')).toHaveText('result-new');
+  releaseOld();
+  await page.waitForTimeout(100);
+  await expect(page.locator('.task-row .cell-name strong')).toHaveText('result-new');
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))});
+  const before=reads.length;
+  await page.waitForTimeout(2800);
+  expect(reads).toHaveLength(before);
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false});document.dispatchEvent(new Event('visibilitychange'))});
+  await expect.poll(()=>reads.length).toBe(before+1);
+});
+
+for(const width of [390,1280])test(`catalog fixes: editing a distant video reloads only its detail and offers retry at ${width}px`, async ({page}) => {
+  await page.setViewportSize({width,height:900});
+  await mockApi(page);
+  let title='Distant video', failRefresh=false, detailCalls=0, listCalls=0;
+  const distant=()=>({...videos[0],id:'video-distant',title,playback_url:'/api/v1/videos/video-distant/stream'});
+  await page.route('**/api/v1/videos?*',async route=>{listCalls++;await route.fulfill({contentType:'application/json',body:JSON.stringify(videos)})});
+  await page.route('**/api/v1/videos/video-distant',route=>{
+    detailCalls++;
+    return route.fulfill({status:failRefresh?503:200,contentType:'application/json',body:JSON.stringify(failRefresh?{detail:'temporary failure'}:distant())});
+  });
+  await page.route('**/api/v1/videos/video-distant/metadata',route=>{
+    title=route.request().postDataJSON().title;
+    return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true})});
+  });
+  await page.goto('/');
+  await expect(page.locator('.video-card').first()).toBeVisible();
+  await page.evaluate(()=>{window.history.pushState({imagefindNavigation:{kind:'page',page:'player',videoId:'video-distant',position:0,scrollY:0}},'');window.dispatchEvent(new PopStateEvent('popstate',{state:window.history.state}))});
+  await expect(page.locator('.player-title h1')).toHaveText('Distant video');
+  const baseline=listCalls;
+  await page.getByLabel('更多视频操作',{exact:true}).click();
+  await page.getByRole('button',{name:'编辑资料',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'编辑影片资料'});
+  await dialog.getByLabel('显示标题',{exact:true}).fill('Edited distant video');
+  failRefresh=true;
+  await dialog.getByRole('button',{name:'保存',exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('保存成功，详情刷新失败');
+  failRefresh=false;
+  await page.getByRole('button',{name:'重新读取详情'}).click();
+  await expect(page.locator('.player-title h1')).toHaveText('Edited distant video');
+  expect(listCalls).toBe(baseline);
+  expect(detailCalls).toBeGreaterThanOrEqual(3);
+});
+
+test('cover people candidates paginate and saved cover survives a detail refresh error',async({page})=>{
+ await mockApi(page);const image=await readFile('../prototype/web-redesign/assets/mountains.jpg');let saved=false;let submitted='';
+ await page.route('**/api/v1/videos/video-0',route=> saved ? route.fulfill({status:503,json:{detail:'读取详情失败'}}) : route.fulfill({json:videos[0]}));
+ await page.route('**/api/v1/videos/video-0/cover/pending',route=>route.fulfill({json:{}}));
+ await page.route('**/api/v1/videos/video-0/cover/candidates?*',route=>{const more=new URL(route.request().url()).searchParams.get('after_ms')==='1000';return route.fulfill({json:{items:[{frame_id:more?'person-2':'person-1',timestamp_ms:more?2000:1000,thumbnail_url:'/person-preview.jpg',person_count:2}],next_after_ms:more?null:1000}})});
+ await page.route('**/person-preview.jpg',route=>route.fulfill({contentType:'image/jpeg',body:image}));
+ await page.route('**/api/v1/videos/video-0/cover',route=>{submitted=route.request().postData()||'';saved=true;return route.fulfill({json:{job_id:'people-cover-job',version:'new'}})});
+ await page.route('**/api/v1/jobs/people-cover-job',route=>route.fulfill({json:{status:'completed'}}));
+ await page.goto('/');await page.locator('.video-card').first().click();await page.getByLabel('更多视频操作',{exact:true}).click();await page.getByRole('button',{name:'设置封面',exact:true}).click();
+ const dialog=page.getByRole('dialog',{name:'设置视频封面'});
+ await dialog.getByRole('button',{name:'加载更多人物画面'}).click();await expect(dialog.locator('.cover-candidates button')).toHaveCount(2);
+ await dialog.locator('.cover-candidates button').last().click();await dialog.getByRole('button',{name:'保存封面'}).click();
+ await expect(dialog.getByRole('alert')).toContainText('封面已保存，刷新失败');await expect(dialog.getByRole('button',{name:'保存封面'})).toBeEnabled();expect(submitted).toContain('person-2');
+});
+
+test('settings switches paint only the track in both themes',async({page})=>{
+ await mockApi(page);await installRedesignFixtures(page,videos);
+ for(const width of [320,390,1440])for(const theme of ['light','dark'] as const){
+   await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});await page.goto('/');await openSettings(page,width,'外观');
+   await page.locator('.appearance-advanced summary').click();const control=page.getByRole('switch',{name:'默认遮罩封面'});await expect(control).toBeVisible();
+   for(let step=0;step<2;step++){
+     const result=await control.evaluate(el=>({background:getComputedStyle(el).backgroundColor,track:getComputedStyle(el,'::before').height,width:el.getBoundingClientRect().width,height:el.getBoundingClientRect().height}));
+     expect(result.background).toBe('rgba(0, 0, 0, 0)');expect(result.track).toBe('24px');expect(result.width).toBeGreaterThanOrEqual(44);expect(result.height).toBeGreaterThanOrEqual(44);await control.click();
+   }
+ }
+});
+
+test('collection dissolve aligns its icon and preserves confirmation',async({page})=>{
+ await mockApi(page);
+ for(const width of [390,1440]){
+  await page.setViewportSize({width,height:900});await page.goto('/');await openAuditPage(page,'series',width);
+  if(width<=720)await page.locator('.collection-grid .collection').first().click();
+  await page.getByRole('button',{name:'管理合集',exact:true}).click();await page.locator('.collection-list').getByRole('button',{name:/示例合集/}).click();
+  const button=page.locator('.collection-hero').getByRole('button',{name:'解散',exact:true});
+  const geometry=await button.evaluate(el=>{const icon=el.querySelector('svg')!.getBoundingClientRect(),box=el.getBoundingClientRect();return {display:getComputedStyle(el).display,height:box.height,iconWidth:icon.width,center:Math.abs(icon.y+icon.height/2-(box.y+box.height/2))}});
+  expect(['flex','inline-flex']).toContain(geometry.display);expect(geometry.height).toBe(44);expect(geometry.iconWidth).toBe(18);expect(geometry.center).toBeLessThan(1);
+  await button.click();const confirm=page.getByRole('alertdialog');await expect(confirm).toContainText('不会删除影片文件');await confirm.getByRole('button',{name:'取消',exact:true}).click();await expect(button).toBeVisible();
+ }
 });

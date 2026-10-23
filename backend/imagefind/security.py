@@ -98,6 +98,7 @@ class AuthService:
             now = utcnow()
             if configured:
                 conn.execute("UPDATE admin SET password_hash=?,updated_at=? WHERE id=1", (password_hash, now))
+                conn.execute("DELETE FROM device_sessions")
                 conn.execute("DELETE FROM sessions")
             else:
                 conn.execute(
@@ -124,6 +125,7 @@ class AuthService:
         password_hash = self.passwords.hash(new_password)
         with self.db.transaction() as conn:
             conn.execute("UPDATE admin SET password_hash=?,updated_at=? WHERE id=1", (password_hash, utcnow()))
+            conn.execute("DELETE FROM device_sessions")
             conn.execute("DELETE FROM sessions")
         with self._auth_cache_lock:
             self._session_cache.clear()
@@ -139,7 +141,7 @@ class AuthService:
         external_user_id: str | None = None,
         external_username: str | None = None,
     ) -> tuple[str, str, datetime]:
-        if auth_source not in {"local", "gateway"}:
+        if auth_source not in {"local", "gateway", "oidc"}:
             raise ValueError("不支持的登录来源")
         if auth_source == "gateway" and not external_user_id:
             raise ValueError("缺少飞牛用户身份")
@@ -228,6 +230,10 @@ class AuthService:
             self._login_failures.pop(client_key, None)
             self._login_blocked_until.pop(client_key, None)
         return self._create_session(remember_device=remember_device, auth_source="local")
+
+    def clear_auth_cache(self):
+        with self._auth_cache_lock:
+            self._session_cache.clear()
 
     def login_gateway(self, user_id: str, username: str | None) -> tuple[str, str, datetime]:
         if not self.is_configured():
@@ -328,6 +334,7 @@ class AuthService:
         if token:
             digest = self._digest(token)
             with self.db.transaction() as conn:
+                conn.execute("DELETE FROM device_sessions WHERE session_hash=?", (digest,))
                 conn.execute("DELETE FROM sessions WHERE token_hash=?", (digest,))
             with self._auth_cache_lock:
                 self._session_cache.pop(digest, None)

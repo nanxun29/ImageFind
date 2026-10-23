@@ -138,7 +138,7 @@ ThemeData buildTheme(Brightness brightness, TargetPlatform platform) {
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: scheme.primary, width: 1.5),
+        borderSide: BorderSide(color: scheme.onSurfaceVariant, width: 1.5),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -154,6 +154,10 @@ ThemeData buildTheme(Brightness brightness, TargetPlatform platform) {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         side: BorderSide(color: base.dividerColor),
       ),
+    ),
+    dialogTheme: DialogThemeData(
+      insetPadding: const EdgeInsets.all(16),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: scheme.surface,

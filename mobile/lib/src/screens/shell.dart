@@ -1,4 +1,6 @@
+import '../overlay_sheet.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +13,7 @@ import '../saf_documents.dart';
 import '../state.dart';
 import '../upload_engine.dart';
 import '../widgets.dart';
+import '../scroll_to_top.dart';
 
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.navigationShell})
@@ -30,8 +33,12 @@ class AppShell extends ConsumerWidget {
     final index = navigationShell?.currentIndex ?? previewIndex ?? 0;
     final content = navigationShell ?? previewChild ?? const SizedBox.shrink();
     void selectBranch(int branch) {
+      if (branch == index) {
+        appScrollToTop.request();
+        return;
+      }
       if (navigationShell case final shell?) {
-        shell.goBranch(branch, initialLocation: branch == index);
+        shell.goBranch(branch);
       }
     }
 
@@ -169,18 +176,16 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
   // provider watched inside it could neither report loading nor rebuild.
   var folderSupported = false;
   try {
-    folderSupported = await ref.read(
-      folderUploadSupportedProvider.future,
-    );
+    folderSupported = await ref.read(folderUploadSupportedProvider.future);
   } on Object {
     folderSupported = false;
   }
   if (!context.mounted) return;
-  await showModalBottomSheet<void>(
+  await showAppBottomSheet<void>(
     context: context,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (sheetContext) => Padding(
+    builder: (sheetContext) => SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 22),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -200,17 +205,29 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
               AppListTile(
                 icon: Icons.upload_file_outlined,
                 title: '从此设备上传',
-                subtitle: '可多选视频，按顺序排队上传',
+                subtitle: '可多选',
                 onTap: () {
                   Navigator.pop(sheetContext);
                   unawaited(_startDeviceUpload(context, ref));
                 },
               ),
+              if (Platform.isAndroid)
+                AppListTile(
+                  icon: Icons.file_open_outlined,
+                  title: '从文件管理器上传',
+                  subtitle: '长按可多选',
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(
+                      _startDeviceUpload(context, ref, fromFiles: true),
+                    );
+                  },
+                ),
               if (folderSupported)
                 AppListTile(
                   icon: Icons.folder_copy_outlined,
                   title: '从文件夹上传',
-                  subtitle: '递归上传整个目录，并保留子目录结构',
+                  subtitle: '包含子文件夹，保留目录结构',
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_startFolderUpload(context, ref));
@@ -219,7 +236,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
               AppListTile(
                 icon: Icons.link_rounded,
                 title: '从链接下载',
-                subtitle: '让 NAS 在后台下载远程视频',
+                subtitle: '由 NAS 后台下载',
                 onTap: () {
                   Navigator.pop(sheetContext);
                   context.push('/manage/transfers');
@@ -247,23 +264,48 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
 /// Picking used to happen before the target was known, which meant the device
 /// copied a multi-GB video into the app sandbox (Android and iOS both do that in
 /// the picker plugin) before the server could reject a read-only destination.
-Future<void> _startDeviceUpload(BuildContext context, WidgetRef ref) async {
+Future<void> _startDeviceUpload(
+  BuildContext context,
+  WidgetRef ref, {
+  bool fromFiles = false,
+}) async {
   final target = await _resolveUploadTarget(context, ref);
   if (target == null || !context.mounted) return;
 
-  final picked = await _pickVideos(context);
-  if (picked == null || picked.isEmpty || !context.mounted) return;
-
   try {
+    final candidates = <UploadCandidate>[];
+    if (Platform.isAndroid) {
+      final picked = await PlatformDocumentStager().pickVideos(
+        fromFiles: fromFiles,
+      );
+      if (picked == null || picked.isEmpty || !context.mounted) return;
+      candidates.addAll(
+        picked.map(
+          (file) => UploadCandidate(
+            filename: file.name,
+            sourcePath: file.uri,
+            declaredSize: file.sizeBytes,
+          ),
+        ),
+      );
+    } else {
+      final picked = await _pickVideos(context);
+      if (picked == null || picked.isEmpty || !context.mounted) return;
+      candidates.addAll(picked.map(UploadCandidate.fromFile));
+    }
     await ref
         .read(deviceUploadProvider.notifier)
-        .enqueue(picked, sourceId: target.sourceId, conflict: target.conflict);
+        .enqueueCandidates(
+          candidates,
+          sourceId: target.sourceId,
+          conflict: target.conflict,
+        );
     if (!context.mounted) return;
     showMessage(
       context,
-      picked.length == 1
-          ? '${picked.first.name} 已加入上传队列'
-          : '${picked.length} 个视频已加入上传队列',
+      candidates.length == 1
+          ? '${candidates.first.filename} 已加入上传队列'
+          : '${candidates.length} 个视频已加入上传队列',
     );
     context.push('/manage/transfers');
   } on ApiException catch (error) {
@@ -332,6 +374,9 @@ Future<List<PlatformFile>?> _pickVideos(BuildContext context) async {
     builder: (context) => PopScope(
       canPop: false,
       child: AlertDialog(
+        scrollable: true,
+        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         content: Row(
           children: [
             const SizedBox(
@@ -360,7 +405,8 @@ Future<List<PlatformFile>?> _pickVideos(BuildContext context) async {
     if (context.mounted) showMessage(context, '无法读取所选视频：$error', error: true);
     return null;
   } finally {
-    if (settled && context.mounted) Navigator.of(context, rootNavigator: true).pop();
+    if (settled && context.mounted)
+      Navigator.of(context, rootNavigator: true).pop();
     unawaited(dialog);
   }
 }
@@ -384,8 +430,9 @@ Future<_UploadTarget?> _chooseUploadTarget(
 ) {
   var sourceId = '${sources.first['id']}';
   var conflict = 'rename';
-  return showModalBottomSheet<_UploadTarget>(
+  return showAppBottomSheet<_UploadTarget>(
     context: context,
+    scrollBody: true,
     useSafeArea: true,
     isScrollControlled: true,
     builder: (sheetContext) => StatefulBuilder(
@@ -418,8 +465,7 @@ Future<_UploadTarget?> _chooseUploadTarget(
                     : sheetContext.colors.onSurfaceVariant,
                 title: '${source['name'] ?? '数据源'}',
                 subtitle: '${source['kind'] ?? source['driver'] ?? ''}',
-                onTap: () =>
-                    setSheetState(() => sourceId = '${source['id']}'),
+                onTap: () => setSheetState(() => sourceId = '${source['id']}'),
               ),
             const SizedBox(height: 8),
             Padding(
@@ -443,8 +489,10 @@ Future<_UploadTarget?> _chooseUploadTarget(
               child: SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: () =>
-                      Navigator.pop(sheetContext, _UploadTarget(sourceId, conflict)),
+                  onPressed: () => Navigator.pop(
+                    sheetContext,
+                    _UploadTarget(sourceId, conflict),
+                  ),
                   icon: const Icon(Icons.video_library_outlined),
                   label: const Text('选择视频'),
                 ),

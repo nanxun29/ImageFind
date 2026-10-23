@@ -1,8 +1,10 @@
+import '../overlay_sheet.dart';
 import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -11,11 +13,17 @@ import '../api.dart';
 import '../direct_media.dart';
 import '../media_engine.dart';
 import '../models.dart';
+import '../playback_information.dart';
 import '../player_surface.dart';
+import '../playback_quality.dart';
 import '../offline_actions.dart';
+import '../offline_database.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import '../video_actions.dart';
+import 'video_editor.dart';
+import 'video_cover.dart';
 
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
@@ -23,10 +31,12 @@ class PlayerScreen extends ConsumerStatefulWidget {
     required this.videoId,
     this.initialVideo,
     this.startMs = 0,
+    this.collectionId,
   });
   final String videoId;
   final VideoRecord? initialVideo;
   final int startMs;
+  final String? collectionId;
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -39,9 +49,28 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   StreamSubscription<PlayerLog>? _outputErrors;
   int _mediaGeneration = 0;
   Timer? _progressTimer;
+  PlaybackQualityClient? _qualityClient;
+  PlaybackQualityClient? _previewClient;
+  StreamSubscription<bool>? _qualityCompleted;
+  String _quality = 'original';
+  List<String> _qualities = ['original'];
+  int _qualityOffsetMs = 0;
+  bool _qualityBusy = false;
+  String? _qualityError;
+  String _qualityRetry = 'original';
+  Future<void> _qualityCommit = Future.value();
+  Duration get _sourcePosition =>
+      _player.state.position + Duration(milliseconds: _qualityOffsetMs);
+
+  String? _directUrl;
   DirectPlaybackSession? _directSession;
   VideoRecord? _video;
   bool _loading = true;
+  bool _offlinePlayback = false;
+  String _preferredRoute = 'direct';
+  List<VideoRecord> _episodes = [];
+  String? _episodeError;
+  String get _routeKey => 'playback-route:${ref.read(apiProvider).serverRoot}';
   bool _engineReady = false;
   String? _engineError;
   bool _handlingPlaybackError = false;
@@ -49,6 +78,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _serverPlayback = false;
   bool _favorited = false;
   bool _fullscreen = false;
+  int _quarterTurns = 0;
+  double? _decodedAspect;
+  StreamSubscription<VideoParams>? _videoDimensions;
+  double get _displayAspect {
+    final video = _video ?? widget.initialVideo;
+    final aspect =
+        _decodedAspect ??
+        (video != null && video.width > 0 && video.height > 0
+            ? video.width / video.height
+            : 16 / 9);
+    return _quarterTurns.isOdd ? 1 / aspect : aspect;
+  }
+
+  Future<void> _orientFullscreen() async {
+    await SystemChrome.setPreferredOrientations(
+      !_fullscreen
+          ? DeviceOrientation.values
+          : _displayAspect >= 1
+          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+          : [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
+    );
+  }
+
   GlobalKey _surfaceKey = GlobalKey();
   bool _surfaceOutput = false;
   bool _switchingRenderer = false;
@@ -64,6 +116,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _video = widget.initialVideo;
+    if (widget.collectionId != null) unawaited(_loadEpisodes());
     _favorited = _video?.favorited ?? false;
     WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
   }
@@ -71,16 +124,38 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _initialize() async {
     try {
       final api = ref.read(apiProvider);
-      final offline = await ref
-          .read(offlineDatabaseProvider)
-          .downloadFor(widget.videoId);
+      _preferredRoute =
+          await ref.read(secureStorageProvider).read(key: _routeKey) ??
+          'direct';
+      if (!mounted) return;
+      OfflineEntry? offline;
+      Object? offlineError;
+      try {
+        offline = await ref
+            .read(offlineDatabaseProvider)
+            .downloadFor(widget.videoId);
+      } catch (error) {
+        offlineError = error;
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('离线存储暂不可用，正在尝试在线播放')));
+        }
+      }
       final useOffline =
           offline?.status == 'completed' &&
           offline != null &&
           await File(offline.localPath).exists();
       if (!mounted) return;
-      if (!useOffline && (_video == null || _video!.sourceMode.isEmpty)) {
-        _video = await api.video(widget.videoId);
+      if (!useOffline) {
+        try {
+          _video = await api.video(widget.videoId);
+        } catch (error) {
+          if (offlineError != null) {
+            throw StateError('离线存储暂不可用，且无法连接服务器。请联网后重试');
+          }
+          rethrow;
+        }
       }
       if (!mounted) return;
       _video ??= VideoRecord(
@@ -91,16 +166,40 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _favorited = _video!.favorited;
       if (!await _startEngine()) return;
       _listenPlayer();
+      _offlinePlayback = useOffline;
+      if (!useOffline) {
+        _qualityClient ??= PlaybackQualityClient(api);
+        unawaited(
+          api
+              .getMap('videos/${widget.videoId}/qualities')
+              .then((value) {
+                if (mounted)
+                  setState(
+                    () => _qualities = ((value['items'] as List?) ?? [])
+                        .map((item) => '${(item as Map)['id']}')
+                        .toList(),
+                  );
+              })
+              .catchError((Object _) {}),
+        );
+      }
       if (useOffline) {
         await _openMedia(Media(offline.localPath));
-      } else if (!{'direct', 'encrypted'}.contains(_video!.sourceMode)) {
+      } else if (_preferredRoute == 'proxy' ||
+          !{'direct', 'encrypted'}.contains(_video!.sourceMode)) {
         await _openServerPlayback();
       } else {
-        await _openDirectPlayback();
+        try {
+          await _openDirectPlayback();
+          if (_playbackError != null) throw ApiException(_playbackError!);
+        } catch (error) {
+          if (!mounted) return;
+          await _openServerPlayback();
+        }
       }
       if (!mounted) return;
       if (widget.startMs > 0)
-        await _player.seek(Duration(milliseconds: widget.startMs));
+        await _seekSource(Duration(milliseconds: widget.startMs));
       _progressTimer = Timer.periodic(
         const Duration(seconds: 15),
         (_) => _saveProgress(),
@@ -112,17 +211,255 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
+  Future<void> _loadEpisodes() async {
+    try {
+      final episodes = <VideoRecord>[];
+      final cursors = <String>{};
+      String? cursor;
+      do {
+        final page = await ref
+            .read(apiProvider)
+            .videosPage(
+              cursor: cursor,
+              query: {
+                'collection_id': widget.collectionId,
+                'sort': 'collection',
+              },
+            );
+        if (!mounted) return;
+        final known = episodes.map((e) => e.id).toSet();
+        episodes.addAll(page.items.where((e) => known.add(e.id)));
+        cursor = page.nextCursor;
+      } while (cursor != null && cursors.add(cursor));
+      if (mounted)
+        setState(() {
+          _episodes = episodes;
+          _episodeError = null;
+        });
+    } catch (error) {
+      if (mounted) setState(() => _episodeError = '$error');
+    }
+  }
+
+  void _episode(int delta) {
+    final index = _episodes.indexWhere((v) => v.id == widget.videoId);
+    final next = index + delta;
+    if (index < 0 || next < 0 || next >= _episodes.length) return;
+    unawaited(_saveProgress());
+    final video = _episodes[next];
+    context.pushReplacement(
+      '/player/${video.id}?collection=${Uri.encodeComponent(widget.collectionId!)}',
+      extra: video,
+    );
+  }
+
+  Future<void> _seekSource(Duration position) async {
+    final preview = _previewClient?.active;
+    if (preview != null && position.inMilliseconds < preview.startMs) {
+      await _openHlsFallback(position: position);
+      return;
+    }
+    final session = _qualityClient?.active;
+    if (session != null &&
+        (position.inMilliseconds < session.startMs ||
+            position.inMilliseconds >= session.endMs)) {
+      await _switchQuality(_quality, position: position);
+    } else {
+      await _player.seek(position - Duration(milliseconds: _qualityOffsetMs));
+    }
+  }
+
+  Future<void> _switchQuality(
+    String quality, {
+    Duration? position,
+    bool? resumePlaying,
+  }) async {
+    final client = _qualityClient;
+    if (client == null || _offlinePlayback || !_engineReady) return;
+    final ticket = client.cancelPending();
+    setState(() {
+      _qualityBusy = true;
+      _qualityError = null;
+      _qualityRetry = quality;
+    });
+    PlaybackQualitySession? prepared;
+    try {
+      var requested = position ?? _sourcePosition;
+      if (quality != 'original') {
+        var attempts = 0;
+        while (client.current(ticket)) {
+          if (++attempts > 3) throw const ApiException('转码速度暂时跟不上播放，请暂停后重试');
+          prepared = await client.prepare(
+            widget.videoId,
+            quality,
+            requested.inMilliseconds,
+            ticket,
+          );
+          final latest = position ?? _sourcePosition;
+          if (latest.inMilliseconds >= prepared.startMs &&
+              (latest.inMilliseconds < prepared.endMs ||
+                  latest.inMilliseconds == prepared.endMs &&
+                      prepared.endMs >= prepared.durationMs)) {
+            requested = latest;
+            break;
+          }
+          await client.release(prepared.id);
+          prepared = null;
+          requested = latest;
+        }
+      }
+      // Serialize native opens; an old open cannot finish after a newer choice.
+      _qualityCommit = _qualityCommit.catchError((Object _) {}).then((_) async {
+        if (!mounted || !client.current(ticket)) return;
+        final saved = position ?? _sourcePosition;
+        final playing = resumePlaying ?? _player.state.playing,
+            rate = _player.state.rate;
+        final oldMedia = _currentMedia,
+            oldSession = client.active,
+            oldOffset = _qualityOffsetMs;
+        final oldQuality = _quality, oldRoute = _serverPlayback;
+        final volume = _player.state.volume;
+        try {
+          _switchingRenderer = true;
+          final ready = _player.stream.duration
+              .firstWhere((duration) => duration > Duration.zero)
+              .timeout(const Duration(seconds: 20));
+          await Future.wait<dynamic>([
+            ready,
+            (() async {
+              if (quality == 'original') {
+                _qualityOffsetMs = 0;
+                if (_preferredRoute == 'direct' &&
+                    {'direct', 'encrypted'}.contains(_video?.sourceMode)) {
+                  try {
+                    await _openDirectPlayback(position: saved, play: playing);
+                  } catch (_) {
+                    await _openServerPlayback(position: saved, play: playing);
+                  }
+                } else {
+                  await _openServerPlayback(position: saved, play: playing);
+                }
+              } else {
+                final session = prepared!;
+                final playlist = client.api.absoluteUri(
+                  session.data['playlist_url']?.toString(),
+                );
+                if (!playlist.hasScheme) throw const ApiException('播放地址不可用');
+                await _openMedia(
+                  Media(
+                    playlist.toString(),
+                    httpHeaders: client.api.mediaHeaders,
+                  ),
+                  play: playing,
+                );
+                _qualityOffsetMs = session.startMs;
+                await _player.seek(
+                  saved - Duration(milliseconds: session.startMs),
+                );
+                _serverPlayback = true;
+              }
+            })(),
+          ]);
+          await _player.setRate(rate);
+          await _player.setVolume(volume);
+          if (!playing) await _player.pause();
+          if (!mounted) return;
+          if (!client.current(ticket)) throw PlaybackQualityCancelled();
+          client.active = prepared;
+          setState(() {
+            _quality = quality;
+            _playbackError = null;
+          });
+          if (oldSession != null && oldSession.id != prepared?.id)
+            await client.release(oldSession.id);
+          if (quality != 'original') {
+            final previewClient = _previewClient;
+            _previewClient = null;
+            if (previewClient != null) await previewClient.close();
+            await _directSession?.close();
+            _directSession = null;
+          }
+        } catch (_) {
+          _qualityOffsetMs = oldOffset;
+          _serverPlayback = oldRoute;
+          _quality = oldQuality;
+          if (oldMedia != null && mounted) {
+            await _openMedia(oldMedia, play: playing);
+            await _player.seek(saved - Duration(milliseconds: oldOffset));
+            await _player.setRate(rate);
+            await _player.setVolume(volume);
+            if (!playing) await _player.pause();
+          }
+          rethrow;
+        } finally {
+          _switchingRenderer = false;
+        }
+      });
+      await _qualityCommit;
+    } on PlaybackQualityCancelled {
+      // A newer choice or disposal owns the player now.
+    } catch (error) {
+      if (mounted && client.current(ticket))
+        setState(() => _qualityError = '$error');
+      if (prepared != null && prepared.id != client.active?.id)
+        await client.release(prepared.id);
+    } finally {
+      if (mounted && client.current(ticket))
+        setState(() => _qualityBusy = false);
+    }
+  }
+
+  Future<void> _switchRoute(String value) async {
+    if (_loading || _offlinePlayback) return;
+    if (_quality != 'original' || _qualityBusy) {
+      _qualityClient?.cancelPending();
+      _preferredRoute = value;
+      await ref.read(secureStorageProvider).write(key: _routeKey, value: value);
+      await _switchQuality('original');
+      return;
+    }
+    _qualityClient?.cancelPending();
+    _qualityBusy = false;
+    final position = _sourcePosition;
+    final playing = _player.state.playing;
+    final rate = _player.state.rate;
+    setState(() {
+      _loading = true;
+      _preferredRoute = value;
+    });
+    try {
+      await ref.read(secureStorageProvider).write(key: _routeKey, value: value);
+      if (!mounted) return;
+      _directRetryAttempted = false;
+      if (value == 'direct' &&
+          {'direct', 'encrypted'}.contains(_video?.sourceMode)) {
+        try {
+          await _openDirectPlayback(position: position);
+          if (_playbackError != null) throw ApiException(_playbackError!);
+        } catch (error) {
+          if (!mounted) return;
+          await _openServerPlayback(position: position);
+        }
+      } else {
+        await _openServerPlayback(position: position);
+      }
+      if (!mounted) return;
+      await _player.setRate(rate);
+      if (!playing) await _player.pause();
+    } catch (error) {
+      if (mounted) setState(() => _playbackError = '$error');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _toggleFullscreen() async {
     final next = !_fullscreen;
     setState(() => _fullscreen = next);
     await SystemChrome.setEnabledSystemUIMode(
       next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
     );
-    await SystemChrome.setPreferredOrientations(
-      next
-          ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-          : DeviceOrientation.values,
-    );
+    await _orientFullscreen();
   }
 
   /// Starts the native media engine (lazily, off the app startup path) and only
@@ -131,6 +468,40 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   /// Creating a `Player` before the engine is up throws or hangs inside
   /// `package:media_kit`; doing it here keeps that risk out of `main()`.
   void _listenPlayer() {
+    _videoDimensions?.cancel();
+    _videoDimensions = _player.stream.videoParams.listen((params) {
+      final width = params.dw ?? 0, height = params.dh ?? 0;
+      if (!mounted || width <= 0 || height <= 0) return;
+      // media_kit rotates its texture using this same metadata. Apply it only
+      // to the layout ratio, never a second time to the decoded picture.
+      final rotated = (params.rotate ?? 0) % 180 != 0;
+      final aspect = rotated ? height / width : width / height;
+      if (_decodedAspect == aspect) return;
+      setState(() => _decodedAspect = aspect);
+      if (_fullscreen) unawaited(_orientFullscreen());
+    });
+    _qualityCompleted?.cancel();
+    _qualityCompleted = _player.stream.completed.listen((completed) {
+      final session = _qualityClient?.active;
+      final endMs = session == null
+          ? 0
+          : (_sourcePosition.inMilliseconds > session.endMs
+                ? _sourcePosition.inMilliseconds
+                : session.endMs);
+      if (completed &&
+          session != null &&
+          session.durationMs > 0 &&
+          endMs < session.durationMs - 500 &&
+          !_qualityBusy) {
+        unawaited(
+          _switchQuality(
+            _quality,
+            position: Duration(milliseconds: endMs),
+            resumePlaying: true,
+          ),
+        );
+      }
+    });
     _errorSubscription = _player.stream.error.listen((message) {
       if (message.isNotEmpty) unawaited(_handlePlaybackError(message));
     });
@@ -250,7 +621,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return confirmInsecureEncryptedAccess(context, ref, encrypted: encrypted);
   }
 
-  Future<void> _openDirectPlayback({Duration? position}) async {
+  Future<void> _openDirectPlayback({
+    Duration? position,
+    bool play = true,
+  }) async {
+    final previewClient = _previewClient;
+    _previewClient = null;
+    if (previewClient != null) await previewClient.close();
+    _qualityOffsetMs = 0;
     final api = ref.read(apiProvider);
     if (!await _allowInsecureEncryptedAccess(
       _video?.sourceMode == 'encrypted',
@@ -261,6 +639,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       widget.videoId,
       purpose: 'playback',
     );
+    _directUrl = manifest.url;
     await _directSession?.close();
     _directSession = null;
     Media media;
@@ -269,8 +648,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       try {
         session = await DirectPlaybackSession.start(
           manifest: manifest,
-          refresh: () =>
-              api.createDirectAccess(widget.videoId, purpose: 'playback'),
+          refresh: () async {
+            final next = await api.createDirectAccess(
+              widget.videoId,
+              purpose: 'playback',
+            );
+            _directUrl = next.url;
+            return next;
+          },
         );
       } on DirectMediaException catch (error) {
         throw ApiException(error.message, statusCode: error.statusCode);
@@ -286,13 +671,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     setState(() => _playbackError = null);
     _serverPlayback = false;
-    await _openMedia(media);
+    await _openMedia(media, play: play);
     if (position != null && position > Duration.zero) {
       await _player.seek(position);
     }
   }
 
-  Future<void> _openServerPlayback({Duration? position}) async {
+  Future<void> _openServerPlayback({
+    Duration? position,
+    bool play = true,
+  }) async {
+    final previewClient = _previewClient;
+    _previewClient = null;
+    if (previewClient != null) await previewClient.close();
+    _qualityOffsetMs = 0;
     final api = ref.read(apiProvider);
     await _directSession?.close();
     _directSession = null;
@@ -304,13 +696,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         api.streamUri(_video!, proxy: true).toString(),
         httpHeaders: api.mediaHeaders,
       ),
+      play: play,
     );
     if (position != null && position > Duration.zero) {
       await _player.seek(position);
     }
   }
 
-  Future<void> _openMedia(Media media) async {
+  Future<void> _openMedia(Media media, {bool play = true}) async {
     _currentMedia = media;
     final generation = ++_mediaGeneration;
     _firstFrameTimer?.cancel();
@@ -323,7 +716,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             // The native resize/texture callback can precede a failing video output.
             // Require actual playback progress too, including after opening again.
             _player.stream.position.firstWhere(
-              (value) => value > Duration.zero,
+              (value) => value > Duration.zero || !_player.state.playing,
             ),
           ])
           .then((_) {
@@ -336,33 +729,65 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           })
           .catchError((Object _) {}),
     );
-    await _player.open(media, play: true);
+    await _player.open(media, play: play);
   }
 
-  Future<void> _openHlsFallback() async {
+  Future<void> _openHlsFallback({Duration? position}) async {
     final api = ref.read(apiProvider);
     await _directSession?.close();
     _directSession = null;
+    if (!mounted) return;
     _serverPlayback = true;
     try {
-      final result = await api.postMap(
-        'videos/${widget.videoId}/preview',
-        data: {'start_ms': _player.state.position.inMilliseconds},
+      final client = _previewClient ??= PlaybackQualityClient(api);
+      final ticket = client.cancelPending();
+      final requested = position ?? _sourcePosition;
+      final session = await client.prepare(
+        widget.videoId,
+        'compatible',
+        requested.inMilliseconds,
+        ticket,
       );
-      final playlist = api.absoluteUri(result['playlist_url']?.toString());
-      if (playlist.hasScheme)
-        await _player.open(
+      if (!mounted || !client.current(ticket)) {
+        await client.release(session.id);
+        return;
+      }
+      final old = client.active;
+      client.active = session;
+      if (old != null) await client.release(old.id);
+      _qualityOffsetMs = session.startMs;
+      final playlist = api.absoluteUri(
+        session.data['playlist_url']?.toString(),
+      );
+      if (playlist.hasScheme) {
+        await _openMedia(
           Media(playlist.toString(), httpHeaders: api.mediaHeaders),
-          play: true,
         );
+        if (mounted && client.current(ticket))
+          await _player.seek(
+            requested - Duration(milliseconds: session.startMs),
+          );
+      }
+    } on PlaybackQualityCancelled {
+      return;
     } on ApiException catch (error) {
-      if (mounted)
-        showMessage(context, '播放器无法打开此视频：${error.message}', error: true);
+      if (mounted) showMessage(context, error.message, error: true);
     }
   }
 
   Future<void> _handlePlaybackError(String message) async {
-    if (_switchingRenderer) return;
+    if (_switchingRenderer || !mounted) return;
+    if (_qualityClient?.active != null) {
+      setState(() {
+        _qualityError = '画质播放中断，请重试';
+        _qualityRetry = _quality;
+      });
+      return;
+    }
+    if (_loading) {
+      setState(() => _playbackError = message);
+      return;
+    }
     if (mounted)
       setState(() {
         _playbackError = message;
@@ -370,12 +795,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       });
     if (_handlingPlaybackError || !mounted) return;
     _handlingPlaybackError = true;
-    final position = _player.state.position;
+    final position = _sourcePosition;
     try {
       if (!_serverPlayback && !_directRetryAttempted) {
         _directRetryAttempted = true;
         try {
           await _openDirectPlayback(position: position);
+          if (_playbackError != null) throw ApiException(_playbackError!);
+          return;
+        } catch (_) {}
+      }
+      if (!_serverPlayback && !_offlinePlayback) {
+        if (!mounted) return;
+        try {
+          await _openServerPlayback(position: position);
           return;
         } catch (_) {}
       }
@@ -390,6 +823,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final action = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
+        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         title: const Text('播放方式'),
         content: Text(_playbackError ?? '可重试当前视频，或选择服务器兼容预览。'),
         actions: [
@@ -435,7 +871,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         await _switchRenderer(surface: true, position: position);
       } else if (action == 'retry') {
         _directRetryAttempted = false;
-        if ({'direct', 'encrypted'}.contains(_video?.sourceMode)) {
+        if (_preferredRoute == 'direct' &&
+            {'direct', 'encrypted'}.contains(_video?.sourceMode)) {
           await _openDirectPlayback(position: position);
         } else {
           await _openServerPlayback(position: position);
@@ -453,10 +890,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _saveProgress({bool completed = false}) async {
-    if (_video == null || !_engineReady) return;
+    if (_video == null || !_engineReady || _switchingRenderer) return;
     try {
       await ref.read(apiProvider).updateVideoState(widget.videoId, {
-        'progress_ms': _player.state.position.inMilliseconds,
+        'progress_ms': _sourcePosition.inMilliseconds,
         if (completed) 'completed': true,
       });
     } catch (_) {}
@@ -480,14 +917,68 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       );
     }
     _progressTimer?.cancel();
+    _qualityCompleted?.cancel();
+    final previewClient = _previewClient;
+    if (previewClient != null) unawaited(previewClient.close());
+    final qualityClient = _qualityClient;
+    if (qualityClient != null) unawaited(qualityClient.close());
     _firstFrameTimer?.cancel();
     _errorSubscription?.cancel();
     _outputErrors?.cancel();
+    _videoDimensions?.cancel();
     _saveProgress();
     final directSession = _directSession;
     if (directSession != null) unawaited(directSession.close());
     if (_engineReady) _player.dispose();
     super.dispose();
+  }
+
+  Map<String, String> _playbackInformation() {
+    final video = _video ?? widget.initialVideo;
+    final state = _player.state;
+    final bitrate = video?.videoBitrate ?? 0;
+    final container = video?.containerBitrate ?? 0;
+    final estimated = video != null && video.durationMs > 0
+        ? (video.sizeBytes * 8000 / video.durationMs).round()
+        : 0;
+    final route = _offlinePlayback
+        ? '离线'
+        : _quality != 'original' || _previewClient?.active != null
+        ? '转码（中转）'
+        : _serverPlayback
+        ? '中转'
+        : '直链';
+    final url = _currentMedia?.uri;
+    return {
+      '标题': video?.title ?? '视频',
+      '原视频分辨率': video != null && video.width > 0 && video.height > 0
+          ? '${video.width} × ${video.height}'
+          : '未知',
+      '当前播放分辨率': (state.width ?? 0) > 0 && (state.height ?? 0) > 0
+          ? '${state.width} × ${state.height}'
+          : '待播放器读取',
+      '时长': formatDuration(video?.durationMs ?? 0),
+      '编码': video?.codec.isNotEmpty == true ? video!.codec : '未知',
+      '原视频码率': bitrate > 0
+          ? formatBitrate(bitrate)
+          : container > 0
+          ? '${formatBitrate(container)}（文件总码率）'
+          : estimated > 0
+          ? '${formatBitrate(estimated)}（文件平均码率估算）'
+          : '未知',
+      '画质': _quality == 'original' ? '原画' : _quality,
+      '播放方式': route,
+      if (_quality != 'original')
+        '目标码率': formatBitrate(
+          {'1080p': 5000000, '720p': 2500000, '480p': 1000000}[_quality] ?? 0,
+        ),
+      '直链地址': !_serverPlayback && !_offlinePlayback && _quality == 'original'
+          ? _directUrl ?? '当前会话没有云盘直链'
+          : '当前未使用直链',
+      if (url != null && !_offlinePlayback)
+        '当前播放地址': _directSession != null ? _directUrl ?? '正在获取云盘地址' : url,
+      if (url != null && _directSession != null) '本机解密地址': url,
+    };
   }
 
   @override
@@ -500,12 +991,51 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         ? PlayerSurface(
             key: _surfaceKey,
             title: video.title,
+            information: _playbackInformation,
+            qualityLabel: _quality == 'original'
+                ? '原画'
+                : _quality.toUpperCase(),
+            qualityOptions: _offlinePlayback ? ['original'] : _qualities,
+            onQuality: _offlinePlayback
+                ? null
+                : (value) => unawaited(_switchQuality(value)),
+            qualityBusy: _qualityBusy,
+            qualityError: _qualityError,
+            onQualityRetry: () => unawaited(_switchQuality(_qualityRetry)),
+            positionOffsetMs: _qualityOffsetMs,
+            onSeek: _seekSource,
+            routeLabel: _offlinePlayback
+                ? '离线'
+                : _quality != 'original'
+                ? '转码'
+                : _serverPlayback
+                ? '中转'
+                : '直连',
+            preferredRoute: _preferredRoute,
+            onRoute: _offlinePlayback
+                ? null
+                : (value) => unawaited(_switchRoute(value)),
+            collectionPlayback: widget.collectionId != null,
+            onPrevious: _episodes.indexWhere((v) => v.id == widget.videoId) > 0
+                ? () => _episode(-1)
+                : null,
+            onNext:
+                _episodes.indexWhere((v) => v.id == widget.videoId) >= 0 &&
+                    _episodes.indexWhere((v) => v.id == widget.videoId) <
+                        _episodes.length - 1
+                ? () => _episode(1)
+                : null,
+            mediaId: widget.videoId,
+            rotationTurns: _quarterTurns,
+            onRotation: (turns) {
+              setState(() => _quarterTurns = turns);
+              if (_fullscreen) unawaited(_orientFullscreen());
+            },
             fullscreen: _fullscreen,
             error: _playbackError,
             onFullscreen: () => unawaited(_toggleFullscreen()),
-            onRecovery: () => unawaited(
-              _offerPlaybackFallback(position: _player.state.position),
-            ),
+            onRecovery: () =>
+                unawaited(_offerPlaybackFallback(position: _sourcePosition)),
             player: _player,
             controller: _controller,
             loading: _loading,
@@ -529,18 +1059,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               }
             },
           );
-    final detail = _engineReady
-        ? _DetailPane(
-            video: video,
-            player: _player,
-            tab: _tab,
-            favorited: _favorited,
-            onTab: (value) => setState(() => _tab = value),
-            onFavorite: _toggleFavorite,
-            onMarker: _addMarker,
-            onOffline: _downloadOffline,
-          )
-        : null;
+    final detailPane = _DetailPane(
+      video: video,
+      player: _engineReady ? _player : null,
+      onSeek: _seekSource,
+      tab: _tab,
+      favorited: _favorited,
+      onTab: (value) => setState(() => _tab = value),
+      onFavorite: _toggleFavorite,
+      onMarker: _addMarker,
+      onOffline: _downloadOffline,
+      onMore: _more,
+      onEdit: _edit,
+    );
+    final detail = Column(
+      children: [
+        if (_episodeError != null)
+          TextButton(
+            onPressed: _loadEpisodes,
+            child: const Text('合集目录加载失败，点击重试'),
+          ),
+        detailPane,
+      ],
+    );
     return PopScope(
       canPop: !_fullscreen,
       onPopInvokedWithResult: (didPop, _) {
@@ -554,29 +1095,47 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           child: LayoutBuilder(
             builder: (context, constraints) {
               if (_fullscreen) return player;
-              final details = detail == null
-                  ? const SizedBox.shrink()
-                  : SingleChildScrollView(child: detail);
+              final details = SingleChildScrollView(child: detail);
               if (constraints.maxWidth >= 840) {
                 return Row(
                   children: [
-                    Expanded(flex: 6, child: player),
+                    Expanded(
+                      flex: 6,
+                      child: Center(
+                        child: LayoutBuilder(
+                          builder: (context, pane) {
+                            final height = (pane.maxWidth / _displayAspect)
+                                .clamp(0.0, pane.maxHeight);
+                            return SizedBox(
+                              height: height,
+                              width: (height * _displayAspect).clamp(
+                                pane.maxWidth < 280 ? pane.maxWidth : 280.0,
+                                pane.maxWidth,
+                              ),
+                              child: player,
+                            );
+                          },
+                        ),
+                      ),
+                    ),
                     Expanded(flex: 5, child: details),
                   ],
                 );
               }
-              final aspect = video.width > 0 && video.height > 0
-                  ? video.width / video.height
-                  : 16 / 9;
+              final aspect = _displayAspect;
               final height = (constraints.maxWidth / aspect).clamp(
-                200.0,
-                constraints.maxHeight * .55 < 200
-                    ? 200.0
-                    : constraints.maxHeight * .55,
+                0.0,
+                constraints.maxHeight * .6,
               );
               return Column(
                 children: [
-                  SizedBox(height: height, child: player),
+                  Center(
+                    child: SizedBox(
+                      height: height,
+                      width: constraints.maxWidth,
+                      child: player,
+                    ),
+                  ),
                   Expanded(child: details),
                 ],
               );
@@ -607,16 +1166,144 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     try {
       await ref
           .read(apiProvider)
-          .addMarker(widget.videoId, _player.state.position.inMilliseconds);
+          .addMarker(widget.videoId, _sourcePosition.inMilliseconds);
       if (mounted) {
         showMessage(
           context,
-          '已记住 ${formatDuration(_player.state.position.inMilliseconds)}',
+          '已记住 ${formatDuration(_sourcePosition.inMilliseconds)}',
         );
         setState(() => _tab = 0);
       }
     } on ApiException catch (error) {
       if (mounted) showMessage(context, error.message, error: true);
+    }
+  }
+
+  Future<void> _refreshVideo({bool coverSaved = false}) async {
+    refreshVideoSurfaces(ref);
+    try {
+      final video = await ref
+          .read(apiProvider)
+          .video(widget.videoId, force: true);
+      if (mounted)
+        setState(() {
+          _video = video;
+          _favorited = video.favorited;
+        });
+    } catch (error) {
+      if (mounted)
+        showMessage(
+          context,
+          '${coverSaved ? '封面已保存，刷新失败' : '无法刷新资料'}：$error',
+          error: true,
+        );
+    }
+  }
+
+  Future<void> _edit(String? field) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) =>
+            VideoEditorScreen(videoId: widget.videoId, field: field),
+      ),
+    );
+    if (changed == true && mounted) await _refreshVideo();
+  }
+
+  Future<void> _more() async {
+    final masked = ref.read(maskCoversProvider).valueOrNull ?? false;
+    final action = await showAppBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(sheetContext).height * .8,
+        ),
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.all(12),
+          children: [
+            for (final item in <(String, String, IconData)>[
+              ('collection', '加入合集', Icons.collections_bookmark_outlined),
+              ('download', '下载视频', Icons.download_outlined),
+              (
+                'mask',
+                masked ? '关闭封面遮罩' : '开启封面遮罩',
+                Icons.visibility_off_outlined,
+              ),
+              ('cover', '设置封面', Icons.image_outlined),
+              ('edit', '编辑资料', Icons.edit_outlined),
+              ('delete', '删除视频', Icons.delete_outline_rounded),
+            ])
+              ListTile(
+                leading: Icon(item.$3),
+                title: Text(item.$2),
+                onTap: () => Navigator.pop(sheetContext, item.$1),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    try {
+      switch (action) {
+        case 'collection':
+          final changed = await Navigator.of(context).push<bool>(
+            MaterialPageRoute(
+              builder: (_) => VideoCollectionScreen(videoId: widget.videoId),
+            ),
+          );
+          if (changed == true && mounted) await _refreshVideo();
+          break;
+        case 'download':
+          await _downloadOffline();
+          break;
+        case 'mask':
+          final currentMask = await ref.read(maskCoversProvider.future);
+          await ref.read(apiProvider).updatePreferences({
+            'mask_covers': !currentMask,
+          });
+          ref.invalidate(maskCoversProvider);
+          if (mounted)
+            showMessage(context, currentMask ? '封面遮罩已关闭' : '封面遮罩已开启');
+          break;
+        case 'edit':
+          await _edit(null);
+          break;
+        case 'cover':
+          if (_engineReady) await _player.pause();
+          if (!mounted) return;
+          final coverSaved = await Navigator.of(context).push<bool>(
+            MaterialPageRoute(
+              builder: (_) => VideoCoverScreen(
+                videoId: widget.videoId,
+                timestampMs: _engineReady ? _sourcePosition.inMilliseconds : 0,
+              ),
+            ),
+          );
+          if (mounted) await _refreshVideo(coverSaved: coverSaved == true);
+          break;
+        case 'delete':
+          final deleted = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => DeleteVideoDialog(
+              videoId: widget.videoId,
+              title: _video?.title ?? '此视频',
+            ),
+          );
+          if (deleted == true && mounted) {
+            _video =
+                null; // Prevent disposal from recreating playback state for a deleted record.
+            refreshVideoSurfaces(ref);
+            if (_engineReady) await _player.pause();
+            if (mounted) Navigator.of(context).pop();
+          }
+          break;
+      }
+    } catch (error) {
+      if (mounted) showMessage(context, '$error', error: true);
     }
   }
 
@@ -720,21 +1407,27 @@ class _DetailPane extends ConsumerWidget {
   const _DetailPane({
     required this.video,
     required this.player,
+    required this.onSeek,
     required this.tab,
     required this.favorited,
     required this.onTab,
     required this.onFavorite,
     required this.onMarker,
     required this.onOffline,
+    required this.onMore,
+    required this.onEdit,
   });
   final VideoRecord video;
-  final Player player;
+  final Player? player;
+  final Future<void> Function(Duration) onSeek;
   final int tab;
   final bool favorited;
   final ValueChanged<int> onTab;
   final VoidCallback onFavorite;
   final VoidCallback onMarker;
   final VoidCallback onOffline;
+  final VoidCallback onMore;
+  final ValueChanged<String?> onEdit;
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
     padding: EdgeInsets.fromLTRB(
@@ -794,35 +1487,9 @@ class _DetailPane extends ConsumerWidget {
             _PlayerAction(
               icon: Icons.more_horiz_rounded,
               label: '更多',
-              onTap: () => showMessage(context, '更多播放选项'),
+              onTap: onMore,
             ),
           ],
-        ),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
-          decoration: BoxDecoration(
-            color: context.colors.primaryContainer.withValues(alpha: .55),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.lock_outline_rounded,
-                size: 17,
-                color: context.colors.primary,
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  '仅保存在你的 ImageFind 服务中',
-                  style: context.text.bodySmall?.copyWith(
-                    color: context.colors.onPrimaryContainer,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
         const SizedBox(height: 12),
         SegmentedButton<int>(
@@ -835,8 +1502,10 @@ class _DetailPane extends ConsumerWidget {
           showSelectedIcon: false,
         ),
         const SizedBox(height: 14),
-        if (tab == 0) _MarkersTab(videoId: video.id, player: player),
-        if (tab == 1) _InfoTab(video: video),
+        if (tab == 0 && player != null)
+          _MarkersTab(videoId: video.id, player: player!, onSeek: onSeek),
+        if (tab == 0 && player == null) const Text('播放器就绪后可查看收藏时刻'),
+        if (tab == 1) _InfoTab(video: video, onEdit: onEdit),
       ],
     ),
   );
@@ -852,10 +1521,14 @@ class _Meta extends StatelessWidget {
     children: [
       Icon(icon, size: 15, color: context.colors.onSurfaceVariant),
       const SizedBox(width: 4),
-      Text(
-        text,
-        style: context.text.bodySmall?.copyWith(
-          color: context.colors.onSurfaceVariant,
+      Flexible(
+        child: Text(
+          text,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: context.text.bodySmall?.copyWith(
+            color: context.colors.onSurfaceVariant,
+          ),
         ),
       ),
     ],
@@ -908,9 +1581,14 @@ class _PlayerAction extends StatelessWidget {
 }
 
 class _MarkersTab extends ConsumerStatefulWidget {
-  const _MarkersTab({required this.videoId, required this.player});
+  const _MarkersTab({
+    required this.videoId,
+    required this.player,
+    required this.onSeek,
+  });
   final String videoId;
   final Player player;
+  final Future<void> Function(Duration) onSeek;
   @override
   ConsumerState<_MarkersTab> createState() => _MarkersTabState();
 }
@@ -970,7 +1648,7 @@ class _MarkersTabState extends ConsumerState<_MarkersTab> {
                   icon: const Icon(Icons.delete_outline_rounded),
                 ),
                 onTap: () =>
-                    widget.player.seek(Duration(milliseconds: item.positionMs)),
+                    widget.onSeek(Duration(milliseconds: item.positionMs)),
               ),
             )
             .toList(),
@@ -980,8 +1658,9 @@ class _MarkersTabState extends ConsumerState<_MarkersTab> {
 }
 
 class _InfoTab extends StatelessWidget {
-  const _InfoTab({required this.video});
+  const _InfoTab({required this.video, required this.onEdit});
   final VideoRecord video;
+  final ValueChanged<String?> onEdit;
   @override
   Widget build(BuildContext context) => GroupSurface(
     children: [
@@ -989,13 +1668,17 @@ class _InfoTab extends StatelessWidget {
         icon: Icons.title_rounded,
         title: '标题',
         subtitle: video.title,
-        onTap: () => showMessage(context, '编辑视频标题'),
+        onTap: () => onEdit('title'),
       ),
       AppListTile(
         icon: Icons.collections_bookmark_outlined,
         title: '系列',
-        subtitle: video.series.isEmpty ? '未整理' : video.series,
-        onTap: () => showMessage(context, '编辑视频系列'),
+        subtitle: video.collectionNames.isNotEmpty
+            ? video.collectionNames.join(' · ')
+            : video.series.isEmpty
+            ? '未整理'
+            : video.series,
+        onTap: () => onEdit('series'),
       ),
       AppListTile(
         icon: Icons.dns_outlined,
@@ -1007,7 +1690,7 @@ class _InfoTab extends StatelessWidget {
         icon: Icons.tag_outlined,
         title: '标签',
         subtitle: video.tags.isEmpty ? '暂无标签' : video.tags.join(' · '),
-        onTap: () => showMessage(context, '编辑视频标签'),
+        onTap: () => onEdit('tags'),
       ),
     ],
   );

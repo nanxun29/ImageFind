@@ -5,6 +5,8 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart' show MethodChannel;
+import 'package:imagefind_mobile/src/saf_documents.dart';
 import 'package:imagefind_mobile/src/api.dart';
 import 'package:imagefind_mobile/src/offline_database.dart';
 import 'package:imagefind_mobile/src/upload_api.dart';
@@ -28,6 +30,82 @@ void main() {
   tearDown(() async {
     await database.close();
     if (await sandbox.exists()) await sandbox.delete(recursive: true);
+  });
+
+  test(
+    'a durable seekable SAF document is borrowed without creating a full copy',
+    () async {
+      const channel = MethodChannel('imagefind/test-direct-document');
+      final source = await writePayload(sandbox, 'original.mp4', 32);
+      var opens = 0, closes = 0, stages = 0;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'openDocument') {
+          opens++;
+          return {'handle': 'h$opens', 'path': source.path, 'size': 32};
+        }
+        if (call.method == 'closeDocument') {
+          closes++;
+          return null;
+        }
+        if (call.method == 'stageDocument') {
+          stages++;
+          throw StateError('unexpected copy');
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final direct = UploadStore(
+        database,
+        documents: PlatformDocumentStager(channel: channel),
+      );
+      const uri = 'content://documents/video';
+      final adopted = await direct.adoptDocument(
+        key: 'direct',
+        uri: uri,
+        filename: 'original.mp4',
+      );
+      expect(adopted.path, uri);
+      final readable = await direct.openReadable(uri);
+      expect(
+        await File(readable.path).readAsBytes(),
+        await source.readAsBytes(),
+      );
+      await readable.close();
+      await direct.release('direct');
+      expect(stages, 0);
+      expect(opens, closes);
+      expect(await source.exists(), isTrue);
+      expect(await direct.stagedFile('direct'), isNull);
+    },
+  );
+
+  test('file browser picker returns all selected document URIs', () async {
+    const channel = MethodChannel('imagefind/test-multiple-files');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'pickVideoFiles');
+      return [
+        {'uri': 'content://documents/a', 'name': 'a.mp4', 'size': 12},
+        {'uri': 'content://documents/b', 'name': 'b.mkv', 'size': 24},
+      ];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final files = await PlatformDocumentStager(
+      channel: channel,
+    ).pickVideos(fromFiles: true);
+    expect(files!.map((file) => file.name), ['a.mp4', 'b.mkv']);
+    expect(files.map((file) => file.sizeBytes), [12, 24]);
+  });
+
+  test('hash rejects a shorter file than the recorded document size', () async {
+    final file = await writePayload(sandbox, 'short.mp4', 3);
+    await expectLater(
+      hashUploadFile(file.path, expectedSize: 12),
+      throwsA(isA<FileSystemException>()),
+    );
   });
 
   Future<String> insertRow({
@@ -186,10 +264,9 @@ void main() {
 
     test('release removes the row and its staged payload', () async {
       final payload = await writePayload(sandbox, 'source.mp4', 12);
-      final staged = await store.adoptPath(
+      final staged = await store.adoptFile(
         key: 'k1',
-        sourcePath: payload.path,
-        filename: 'movie.mp4',
+        file: FakePlatformFile(payload.path, name: 'movie.mp4'),
       );
       await insertRow(localPath: staged.path, sizeBytes: staged.sizeBytes);
 
@@ -202,25 +279,31 @@ void main() {
   });
 
   group('payload staging', () {
-    test('adoption moves the picked copy instead of duplicating it', () async {
-      final payload = await writePayload(sandbox, 'source.mp4', 4096);
-      final original = payload.readAsBytesSync();
-      var copied = 0;
+    test(
+      'direct paths borrow the original without duplicating or deleting it',
+      () async {
+        final payload = await writePayload(sandbox, 'source.mp4', 4096);
+        final original = payload.readAsBytesSync();
+        var copied = 0;
 
-      final staged = await store.adoptPath(
-        key: 'k1',
-        sourcePath: payload.path,
-        filename: '我在 NAS 的视频.mp4',
-        onProgress: (done, _) => copied = done,
-      );
+        final staged = await store.adoptPath(
+          key: 'k1',
+          sourcePath: payload.path,
+          filename: '我在 NAS 的视频.mp4',
+          onProgress: (done, _) => copied = done,
+        );
 
-      expect(staged.sizeBytes, 4096);
-      expect(File(staged.path).readAsBytesSync(), original);
-      expect(staged.path.endsWith('我在 NAS 的视频.mp4'), isTrue);
-      // A rename is not a copy, so no progress was reported.
-      expect(copied, 0);
-      expect(await payload.exists(), isFalse);
-    });
+        expect(staged.sizeBytes, 4096);
+        expect(File(staged.path).readAsBytesSync(), original);
+        expect(staged.path, payload.path);
+        // A rename is not a copy, so no progress was reported.
+        expect(copied, 0);
+        expect(await payload.exists(), isTrue);
+        await insertRow(sizeBytes: 4096, localPath: staged.path);
+        await store.release('k1');
+        expect(await payload.exists(), isTrue);
+      },
+    );
 
     test('a pathless pick is streamed and reports progress', () async {
       final bytes = Uint8List.fromList(
@@ -278,10 +361,9 @@ void main() {
       final payload = await writePayload(sandbox, 'source.mp4', 32);
       await insertRow(sizeBytes: 32, sourcePath: payload.path);
       // Simulate a process death between the rename and the row update.
-      final staged = await store.adoptPath(
+      final staged = await store.adoptFile(
         key: 'k1',
-        sourcePath: payload.path,
-        filename: 'movie.mp4',
+        file: FakePlatformFile(payload.path, name: 'movie.mp4'),
       );
       expect((await store.row('k1'))!.localPath, isEmpty);
 
@@ -309,10 +391,9 @@ void main() {
       'an abandoned retry payload is pruned after the retention window',
       () async {
         final payload = await writePayload(sandbox, 'source.mp4', 16);
-        final staged = await store.adoptPath(
+        final staged = await store.adoptFile(
           key: 'k1',
-          sourcePath: payload.path,
-          filename: 'movie.mp4',
+          file: FakePlatformFile(payload.path, name: 'movie.mp4'),
         );
         await insertRow(
           sizeBytes: 16,
@@ -330,4 +411,88 @@ void main() {
       },
     );
   });
+  test('content hash cache invalidates same-size modified original', () async {
+    final file = File('${sandbox.path}/original.mp4');
+    await file.writeAsString('first-content');
+    final digest = await hashUploadFile(file.path);
+    await store.rememberContentHash(
+      'cache',
+      digest,
+      fingerprint: await store.payloadFingerprint(file.path),
+    );
+    expect(await store.reusableContentHash('cache', file.path), digest);
+    await file.writeAsString('other-content');
+    await file.setLastModified(DateTime.now().add(const Duration(seconds: 2)));
+    expect(await store.reusableContentHash('cache', file.path), isNull);
+    expect(await store.contentHash('cache'), digest);
+  });
+
+  test(
+    'paused hashing continues from retained state without rereading the prefix',
+    () async {
+      final file = File('${sandbox.path}/large.mp4');
+      final handle = await file.open(mode: FileMode.write);
+      await handle.truncate(128 * 1024 * 1024);
+      await handle.close();
+      var cancel = false;
+      var pausedProgress = 0.0;
+      await expectLater(
+        hashUploadFile(
+          file.path,
+          cacheKey: 'pause-test:identity',
+          isCancelled: () => cancel,
+          onProgress: (progress) {
+            pausedProgress = progress;
+            if (progress > 0) cancel = true;
+          },
+        ),
+        throwsA(isA<UploadPaused>()),
+      );
+      double? firstResumed;
+      final resumed = await hashUploadFile(
+        file.path,
+        cacheKey: 'pause-test:identity',
+        onProgress: (progress) {
+          firstResumed ??= progress;
+        },
+      );
+      expect(firstResumed, greaterThanOrEqualTo(pausedProgress));
+      expect(resumed, await hashUploadFile(file.path));
+    },
+  );
+
+  test(
+    'a document truncated during hashing reports early EOF, never a digest',
+    () async {
+      final file = File('${sandbox.path}/truncated.mp4');
+      final handle = await file.open(mode: FileMode.write);
+      await handle.truncate(128 * 1024 * 1024);
+      await handle.close();
+      var cancel = false;
+      const cacheKey = 'truncate-test:identity';
+      addTearDown(() => forgetHashSessions('truncate-test'));
+      await expectLater(
+        hashUploadFile(
+          file.path,
+          cacheKey: cacheKey,
+          isCancelled: () => cancel,
+          onProgress: (progress) {
+            if (progress > 0) cancel = true;
+          },
+        ),
+        throwsA(isA<UploadPaused>()),
+      );
+      await file.writeAsBytes([]);
+      await expectLater(
+        hashUploadFile(file.path, cacheKey: cacheKey),
+        throwsA(
+          isA<FileSystemException>().having(
+            (error) => error.message,
+            'message',
+            contains('文件读取提前结束：已读取'),
+          ),
+        ),
+      );
+    },
+  );
 }

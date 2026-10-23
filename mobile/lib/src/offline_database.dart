@@ -70,21 +70,174 @@ final class OfflineDatabase extends _$OfflineDatabase {
       );
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (migrator) async {
       await migrator.createAll();
       await _createTransferContexts();
+      await _createProgressLedger();
+      await _createHiddenHistory();
     },
     onUpgrade: (migrator, from, to) async {
       // Version 1 shipped only the offline download table; existing installs
       // must keep those rows.
       if (from < 2) await migrator.createTable(uploadEntries);
       if (from < 3) await _createTransferContexts();
+      if (from < 4) await _createProgressLedger();
+      if (from < 5) await _createHiddenHistory();
     },
   );
+
+  Future<void> _createHiddenHistory() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS hidden_download_history (task_key TEXT PRIMARY KEY)',
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS upload_history_links (upload_id TEXT PRIMARY KEY, task_key TEXT NOT NULL)',
+    );
+  }
+
+  Future<void> linkUploadHistory(
+    String uploadId,
+    String key,
+  ) => customStatement(
+    'INSERT OR REPLACE INTO upload_history_links(upload_id,task_key) VALUES(?,?)',
+    [uploadId, key],
+  );
+
+  Future<void> clearLinkedUploadHistory(String uploadId) async {
+    final rows = await customSelect(
+      'SELECT task_key FROM upload_history_links WHERE upload_id=?',
+      variables: [Variable(uploadId)],
+    ).get();
+    for (final row in rows) {
+      final key = row.read<String>('task_key');
+      await removeProgress('upload', key);
+      await removeTransfer('upload', key);
+    }
+    await customStatement(
+      'DELETE FROM upload_history_links WHERE upload_id=?',
+      [uploadId],
+    );
+  }
+
+  Stream<Set<String>> watchHiddenDownloadHistory() =>
+      customSelect(
+        'SELECT task_key FROM hidden_download_history',
+        readsFrom: {offlineEntries},
+      ).watch().map(
+        (rows) => rows.map((row) => row.read<String>('task_key')).toSet(),
+      );
+
+  Future<void> hideDownloadHistory(String key, {bool hidden = true}) async {
+    await transaction(() async {
+      if (hidden) {
+        final row = await downloadFor(key);
+        if (row == null ||
+            !{'completed', 'failed', 'cancelled'}.contains(row.status)) {
+          throw StateError('只能清理已结束的任务记录');
+        }
+        await customStatement(
+          'INSERT OR IGNORE INTO hidden_download_history(task_key) VALUES(?)',
+          [key],
+        );
+        await removeProgress('download', key);
+      } else {
+        await customStatement(
+          'DELETE FROM hidden_download_history WHERE task_key=?',
+          [key],
+        );
+      }
+      notifyUpdates({TableUpdate.onTable(offlineEntries)});
+    });
+  }
+
+  Future<void> removeProgress(String kind, String key) => customStatement(
+    'DELETE FROM transfer_progress WHERE kind=? AND task_key=?',
+    [kind, key],
+  );
+
+  Future<void> _createProgressLedger() => customStatement('''
+    CREATE TABLE IF NOT EXISTS transfer_progress (
+      server TEXT NOT NULL, kind TEXT NOT NULL, task_key TEXT NOT NULL,
+      size INTEGER NOT NULL, done INTEGER NOT NULL, status TEXT NOT NULL,
+      PRIMARY KEY(server, kind, task_key)
+    )
+  ''');
+
+  Future<List<Map<String, dynamic>>> progressBatch(
+    String server,
+    String kind,
+  ) async => (await customSelect(
+    'SELECT * FROM transfer_progress WHERE server=? AND kind=?',
+    variables: [Variable(server), Variable(kind)],
+  ).get()).map((row) => row.data).toList();
+
+  Future<void> syncProgressBatch(
+    String server,
+    String kind,
+    List<Map<String, dynamic>> items,
+  ) async {
+    await transaction(() async {
+      final previous = await progressBatch(server, kind);
+      final keys = previous.map((row) => row['task_key']).toSet();
+      bool terminal(String status) => {
+        'completed',
+        'received',
+        'failed',
+        'cancelled',
+        'schedule_failed',
+      }.contains(status);
+      if (previous.isNotEmpty &&
+          previous.every((row) => terminal('${row['status']}')) &&
+          items.any(
+            (row) =>
+                !terminal('${row['status']}') &&
+                !keys.contains(row['task_key']),
+          )) {
+        await customStatement(
+          'DELETE FROM transfer_progress WHERE server=? AND kind=?',
+          [server, kind],
+        );
+        keys.clear();
+      }
+      for (final row in items) {
+        final key = '${row['task_key']}';
+        if (row['status'] == 'cancelled') {
+          await customStatement(
+            'DELETE FROM transfer_progress WHERE server=? AND kind=? AND task_key=?',
+            [server, kind, key],
+          );
+        } else if (keys.contains(key) || !terminal('${row['status']}')) {
+          await customStatement(
+            'INSERT INTO transfer_progress(server,kind,task_key,size,done,status) VALUES(?,?,?,?,?,?) '
+            'ON CONFLICT(server,kind,task_key) DO UPDATE SET size=excluded.size,done=excluded.done,status=excluded.status',
+            [server, kind, key, row['size'], row['done'], row['status']],
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> finishUploadProgress(
+    String key,
+    int size, {
+    required bool completed,
+  }) async {
+    if (completed) {
+      await customStatement(
+        "UPDATE transfer_progress SET done=?,size=?,status='received' WHERE kind='upload' AND task_key=?",
+        [size, size, key],
+      );
+    } else {
+      await customStatement(
+        "DELETE FROM transfer_progress WHERE kind='upload' AND task_key=?",
+        [key],
+      );
+    }
+  }
 
   Future<void> _createTransferContexts() => customStatement('''
     CREATE TABLE IF NOT EXISTS transfer_contexts (

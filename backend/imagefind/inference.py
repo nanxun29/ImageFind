@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gc
+import logging
 import multiprocessing
 import threading
 import time
@@ -13,6 +14,17 @@ from typing import Any
 from .accelerator import AcceleratorService
 from .ai import EmbeddingService, FaceService, ModelUnavailable, OcrService
 from .config import Settings
+from .search_timing import interactive, measure, cancellation
+
+logger = logging.getLogger(__name__)
+
+
+class InferenceBusy(RuntimeError):
+    pass
+
+
+class InferenceCancelled(RuntimeError):
+    pass
 
 
 def _worker(connection: Connection, settings: Settings, idle_seconds: float) -> None:
@@ -85,6 +97,50 @@ def _worker(connection: Connection, settings: Settings, idle_seconds: float) -> 
         connection.close()
 
 
+class InferenceGate:
+    """Non-preemptive interactive priority, FIFO per class, bounded starvation."""
+
+    def __init__(self, max_interactive=2, queue_timeout=10.):
+        self.max_interactive = max_interactive
+        self.queue_timeout = queue_timeout
+        self._condition = threading.Condition()
+        self._busy = False
+        self._waiting = [[], []]
+        self._streak = 0
+
+    def __enter__(self):
+        priority = 0 if interactive.get() else 1
+        ticket = object()
+        with self._condition:
+            queue = self._waiting[priority]
+            if priority == 0 and len(queue) >= self.max_interactive:
+                raise InferenceBusy("搜索繁忙，请稍后主动重试")
+            queue.append(ticket)
+            deadline = time.monotonic() + self.queue_timeout
+            while True:
+                event = cancellation.get()
+                if event is not None and event.is_set():
+                    queue.remove(ticket)
+                    self._condition.notify_all()
+                    raise InferenceCancelled("搜索已取消")
+                if priority == 0 and time.monotonic() >= deadline:
+                    queue.remove(ticket)
+                    self._condition.notify_all()
+                    raise InferenceBusy("搜索排队超时，请稍后主动重试")
+                chosen = 0 if self._waiting[0] and (self._streak < 4 or not self._waiting[1]) else 1
+                if not self._busy and priority == chosen and queue[0] is ticket:
+                    queue.pop(0)
+                    self._busy = True
+                    self._streak = self._streak + 1 if priority == 0 else 0
+                    return self
+                self._condition.wait(.1)
+
+    def __exit__(self, *args):
+        with self._condition:
+            self._busy = False
+            self._condition.notify_all()
+
+
 class InferenceSupervisor:
     """Serialize IPC to a lazily spawned, self-reaping inference process."""
 
@@ -94,33 +150,56 @@ class InferenceSupervisor:
         accelerator: AcceleratorService,
         *,
         idle_seconds: float = 120.0,
-        response_timeout: float = 900.0,
+        response_timeout: float = 120.0,
+        governor=None,
     ):
         self.settings = settings
+        self.governor = governor
+        self._cooldown_until = 0.
+        self._loaded = set()
+        self._snapshot = {"phase": "idle"}
         self.accelerator = accelerator
         self.idle_seconds = max(5.0, idle_seconds)
         self.response_timeout = max(30.0, response_timeout)
         self._context = multiprocessing.get_context("spawn")
-        self._guard = threading.Lock()
+        self._guard = InferenceGate()
         self._process: multiprocessing.Process | None = None
         self._connection: Connection | None = None
 
-    def _discard(self) -> None:
-        connection, process = self._connection, self._process
-        self._connection = None
-        self._process = None
-        if connection is not None:
-            try:
-                connection.close()
-            except OSError:
-                pass
+    def _discard(self) -> bool:
+        process = self._process
+        if process is not None and process.is_alive():
+            process.terminate()
+            process.join(timeout=3)
+            if process.is_alive():
+                process.kill()
+                process.join(timeout=2)
+            if process.is_alive():
+                self._snapshot = {"phase": "reap_failed", "pid": process.pid}
+                logger.error("inference_reap_failed pid=%s", process.pid)
+                return False
         if process is not None:
-            process.join(timeout=0.2)
+            process.join(timeout=.2)
+            logger.info("inference_reaped pid=%s", process.pid)
+        if self._connection is not None:
+            self._connection.close()
+        self._process = self._connection = None
+        self._loaded.clear()
+        return True
+
+    def _memory_ok(self, cold=False):
+        if self.governor is None:
+            return True
+        sample, policy = self.governor.sample(), self.governor.policy()
+        absolute = policy.memory_reserve_mb * 1024**2
+        floor = max(absolute + 2 * 1024**3, sample["memory_total_bytes"] * policy.memory_reserve_percent / 100) if cold else max(absolute, 1024**3)
+        return not sample["memory_total_bytes"] or sample["memory_available_bytes"] >= floor
 
     def _ensure(self) -> Connection:
         if self._process is not None and self._process.is_alive() and self._connection is not None:
             return self._connection
-        self._discard()
+        if not self._discard():
+            raise InferenceBusy("旧推理进程尚未退出，请稍后重试")
         parent, child = self._context.Pipe(duplex=True)
         process = self._context.Process(
             target=_worker,
@@ -135,33 +214,78 @@ class InferenceSupervisor:
         return parent
 
     def call(self, operation: str, **payload: Any):
-        with self._guard:
-            for attempt in range(2):
-                connection = self._ensure()
-                request_id = uuid.uuid4().hex
-                try:
-                    connection.send({"id": request_id, "operation": operation, **payload})
-                    if not connection.poll(self.response_timeout):
-                        raise TimeoutError(f"AI 推理超时：{operation}")
-                    response = connection.recv()
-                except (EOFError, BrokenPipeError, OSError):
-                    self._discard()
-                    if attempt == 0:
-                        continue
-                    raise RuntimeError("AI 推理进程意外退出") from None
-                if response.get("id") != request_id:
-                    self._discard()
-                    raise RuntimeError("AI 推理进程返回了无效响应")
-                status = response.get("accelerator")
-                if isinstance(status, dict):
-                    self.accelerator.merge_worker_status(status)
-                if response.get("ok"):
-                    return response.get("result")
-                detail = str(response.get("error") or "AI 推理失败")
-                if response.get("error_type") == "ModelUnavailable":
-                    raise ModelUnavailable(detail)
-                raise RuntimeError(detail)
-        raise RuntimeError("AI 推理进程不可用")
+        batched = operation in {"encode_images", "recognize_batch", "detect_faces_batch"}
+        if batched and len(payload.get("paths", [])) > 4:
+            paths = payload["paths"]
+            return [
+                value
+                for offset in range(0, len(paths), 4)
+                for value in self.call(operation, **{**payload, "paths": paths[offset : offset + 4]})
+            ]
+        with measure("inference_queue_ms"):
+            self._guard.__enter__()
+        try:
+            with measure("inference_execution_ms"):
+                return self._call_locked(operation, **payload)
+        finally:
+            self._guard.__exit__(None, None, None)
+
+    def _call_locked(self, operation: str, **payload: Any):
+        if time.monotonic() < self._cooldown_until:
+            raise InferenceBusy("AI 正在冷却，请 60 秒后主动重试")
+        if self._snapshot.get("phase") == "reap_failed":
+            if not self._discard():
+                raise InferenceBusy("旧推理进程尚未退出，请稍后重试")
+        component = "text" if operation == "encode_text" else "image" if operation.startswith("encode_image") else operation
+        cold = not self._process or not self._process.is_alive() or component not in self._loaded
+        if not self._memory_ok(cold=cold):
+            raise InferenceBusy("可用内存不足，请稍后主动重试")
+        request_id, started = uuid.uuid4().hex, time.monotonic()
+        self._snapshot = {"phase": "loading" if cold else "inference", "request_id": request_id, "operation": operation}
+        deadline = started + (min(120., self.response_timeout) if cold else min(30., self.response_timeout))
+        low_samples = 0
+        next_sample = started
+        try:
+            connection = self._ensure()
+            logger.info("inference_start request=%s pid=%s operation=%s cold=%s resource=%s", request_id, self._process.pid, operation, cold, self.governor.sample() if self.governor else {})
+            connection.send({"id": request_id, "operation": operation, **payload})
+            while not connection.poll(.1):
+                event = cancellation.get()
+                if event is not None and event.is_set():
+                    raise InferenceCancelled("搜索已取消")
+                now = time.monotonic()
+                if now >= deadline:
+                    raise TimeoutError("AI 推理超时，请稍后主动重试")
+                if now >= next_sample:
+                    low_samples = low_samples + 1 if not self._memory_ok() else 0
+                    next_sample = now + max(1., getattr(self.settings, "resource_sample_seconds", 1.))
+                    if low_samples >= 2:
+                        raise InferenceBusy("推理期间可用内存不足，已停止推理")
+            response = connection.recv()
+            if response.get("id") != request_id:
+                raise OSError("invalid inference response")
+            status = response.get("accelerator")
+            if isinstance(status, dict):
+                self.accelerator.merge_worker_status(status)
+            if response.get("ok"):
+                if operation == "reset":
+                    self._loaded.clear()
+                else:
+                    self._loaded.add(component)
+                return response.get("result")
+            if response.get("error_type") == "ModelUnavailable":
+                raise ModelUnavailable(str(response.get("error") or "模型不可用"))
+            raise RuntimeError("AI 推理失败，请查看服务日志")
+        except (TimeoutError, EOFError, BrokenPipeError, OSError, InferenceBusy, InferenceCancelled, RuntimeError) as exc:
+            self._cooldown_until = time.monotonic() + 60
+            self._discard()
+            if isinstance(exc, (EOFError, BrokenPipeError, OSError)) and not isinstance(exc, TimeoutError):
+                raise InferenceBusy("AI 推理进程意外退出，请稍后主动重试") from None
+            raise
+        finally:
+            if self._snapshot.get("phase") != "reap_failed":
+                self._snapshot = {"phase": "idle"}
+            logger.info("inference_end request=%s elapsed_ms=%.1f", request_id, (time.monotonic()-started)*1000)
 
     def reset(self, component: str) -> None:
         with self._guard:
@@ -173,28 +297,14 @@ class InferenceSupervisor:
 
     def close(self) -> None:
         with self._guard:
-            connection, process = self._connection, self._process
-            if connection is not None and process is not None and process.is_alive():
-                request_id = uuid.uuid4().hex
-                try:
-                    connection.send({"id": request_id, "operation": "close"})
-                    if connection.poll(3):
-                        connection.recv()
-                except (EOFError, BrokenPipeError, OSError):
-                    pass
             self._discard()
-            if process is not None and process.is_alive():
-                process.terminate()
-                process.join(timeout=3)
 
     def status(self) -> dict[str, Any]:
-        with self._guard:
-            process = self._process
-            return {
-                "running": bool(process and process.is_alive()),
-                "pid": process.pid if process and process.is_alive() else None,
-                "idle_timeout_seconds": self.idle_seconds,
-            }
+        # Never acquire the inference gate for diagnostics.
+        process = self._process
+        return {**self._snapshot, "running": bool(process and process.is_alive()),
+                "pid": process.pid if process else None, "idle_timeout_seconds": self.idle_seconds,
+                "cooldown_seconds": max(0, round(self._cooldown_until-time.monotonic()))}
 
 
 class IsolatedEmbeddingService(EmbeddingService):
@@ -205,6 +315,8 @@ class IsolatedEmbeddingService(EmbeddingService):
     def encode_text(self, text: str) -> list[float]:
         if self.settings.embedding_backend == "hash":
             return super().encode_text(text)
+        if not self.text_path.exists():
+            raise ModelUnavailable("视觉模型尚未下载，请先在设置中安装模型包")
         return self.supervisor.call("encode_text", value=text)
 
     def encode_image(self, image) -> list[float]:

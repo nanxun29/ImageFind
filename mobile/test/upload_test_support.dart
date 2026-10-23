@@ -48,7 +48,8 @@ base class FakePlatformFile extends PlatformFile {
   final Uint8List? _bytes;
 
   @override
-  Uri get uri => path == null ? Uri.parse('content://fake/$name') : Uri.file(path!);
+  Uri get uri =>
+      path == null ? Uri.parse('content://fake/$name') : Uri.file(path!);
 
   @override
   XFile get xFile => XFile(path ?? '', name: name);
@@ -58,8 +59,7 @@ base class FakePlatformFile extends PlatformFile {
       _bytes?.length ?? (path == null ? 0 : File(path!).length());
 
   @override
-  Future<Uint8List> readAsBytes() async =>
-      _bytes ?? File(path!).readAsBytes();
+  Future<Uint8List> readAsBytes() async => _bytes ?? File(path!).readAsBytes();
 
   @override
   Stream<Uint8List> readAsByteStream() => _bytes != null
@@ -160,6 +160,7 @@ class FakeUploadApi implements UploadApi {
       'id': id,
       'status': instantDuplicate ? 'completed' : 'receiving',
       'deduplicated': instantDuplicate,
+      if (instantDuplicate) 'video_id': 'existing-video',
       'stage': 'receiving',
       'stage_label': '正在接收浏览器上传',
       'chunk_size': chunkSize,
@@ -233,8 +234,7 @@ class FakeUploadApi implements UploadApi {
     }
     final task = tasks[uploadId]!;
     (task['received_chunks'] as List).add(index);
-    task['bytes_received'] =
-        (task['bytes_received'] as int) + bytes.length;
+    task['bytes_received'] = (task['bytes_received'] as int) + bytes.length;
     task['progress'] =
         (task['bytes_received'] as int) / (task['size_bytes'] as int);
     chunkLog.add('$uploadId:$index');
@@ -327,21 +327,15 @@ class FakeDocumentStager implements DocumentStager {
   }) async {
     final video = videos.firstWhere(
       (item) => item.uri == uri,
-      orElse: () => FolderVideo(
-        uri: uri,
-        name: filename,
-        sizeBytes: 8,
-        relativePath: '',
-      ),
+      orElse: () =>
+          FolderVideo(uri: uri, name: filename, sizeBytes: 8, relativePath: ''),
     );
     final directory = Directory(
       '${sandbox.path}${Platform.pathSeparator}upload_queue'
       '${Platform.pathSeparator}$key',
     );
     await directory.create(recursive: true);
-    final target = File(
-      '${directory.path}${Platform.pathSeparator}$filename',
-    );
+    final target = File('${directory.path}${Platform.pathSeparator}$filename');
     await target.writeAsBytes(
       Uint8List.fromList(
         List<int>.generate(video.sizeBytes.clamp(1, 1 << 20), (i) => i % 251),

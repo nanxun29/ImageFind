@@ -130,19 +130,34 @@ if ! runtime_valid "$CURRENT"; then
     fail "ImageFind 核心运行环境切换失败：期望版本 $APP_VERSION，current=$CURRENT_LINK，实际版本=$ACTUAL_VERSION。"
 fi
 
-# Keep the active runtime plus one most-recent rollback candidate. fnOS package
-# build numbers change on every release, so retaining every historical venv
-# would otherwise grow the application data directory without bound.
+# Cleanup is optional: historical runtimes can contain root-owned/read-only
+# files from earlier releases.  A validated atomic switch above must not become
+# an upgrade failure merely because the package user cannot reclaim old files.
+prune_runtime() {
+    local old_runtime="$1"
+    local cleanup_error="$RUNTIME_ROOT/.cleanup.$$.err"
+    if ! rm -rf -- "$old_runtime" 2>"$cleanup_error"; then
+        printf 'ImageFind 警告：旧运行环境清理未完成，保留无法删除的内容：%s。新运行环境已校验并切换，升级继续。\n' "$old_runtime" >&2
+        if [ -s "$cleanup_error" ]; then
+            head -n 1 "$cleanup_error" >&2 || true
+        fi
+    fi
+    rm -f -- "$cleanup_error" 2>/dev/null || true
+    return 0
+}
+
+# Keep the active runtime plus one most-recent rollback candidate.  Do not
+# traverse symlinks; preserve spaces in fnOS volume/application directory names.
 ROLLBACK_KEPT=0
-for OLD_RUNTIME in $(ls -dt "$RUNTIME_ROOT"/core-* 2>/dev/null || true); do
-    [ -d "$OLD_RUNTIME" ] || continue
+while IFS= read -r OLD_RUNTIME; do
+    [ -d "$OLD_RUNTIME" ] && [ ! -L "$OLD_RUNTIME" ] || continue
     [ "$OLD_RUNTIME" = "$TARGET" ] && continue
     case "$OLD_RUNTIME" in
-        *.invalid.*) rm -rf -- "$OLD_RUNTIME"; continue ;;
+        *.invalid.*) prune_runtime "$OLD_RUNTIME"; continue ;;
     esac
     if [ "$ROLLBACK_KEPT" -eq 0 ]; then
         ROLLBACK_KEPT=1
     else
-        rm -rf -- "$OLD_RUNTIME"
+        prune_runtime "$OLD_RUNTIME"
     fi
-done
+done < <(ls -dt -- "$RUNTIME_ROOT"/core-* 2>/dev/null || true)

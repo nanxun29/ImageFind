@@ -16,7 +16,7 @@ import httpx
 
 from .config import Settings
 from .database import Database, utcnow
-from .remote import AlistClient, openlist_endpoint_from_webdav_url, safe_relative_path
+from .remote import AlistClient, crypt_safe_key, openlist_endpoint_from_webdav_url, safe_relative_path
 from .sources import SourceService, WebDavConnector
 
 ProgressCallback = Callable[[int, int], None]
@@ -141,26 +141,37 @@ class StorageService:
         """Find identical verified content anywhere in this source."""
         with self.db.read() as conn:
             rows = conn.execute(
-                "SELECT source_key,fingerprint,content_fingerprint FROM videos "
+                "SELECT source_key,fingerprint,content_fingerprint,storage_backend,physical_path,"
+                "physical_size_bytes,size_bytes,content_sha256,etag,modified_at,location FROM videos "
                 "WHERE source_id=? AND available=1 AND size_bytes=? AND content_sha256=? "
                 "ORDER BY source_key",
                 (source_id, size_bytes, content_sha256),
             ).fetchall()
         source = self.sources.get(source_id)
-        connector = self.sources.connector(source_id)
+        connector = None
         try:
             for row in rows:
+                if row["storage_backend"] == "openlist_native" and self.openlist_native:
+                    try:
+                        item = self.openlist_native.verified_content_item(source_id, dict(row))
+                    except (KeyError, OSError, RuntimeError):
+                        continue
+                    if item:
+                        return row["source_key"]
+                    continue
                 if not row["content_fingerprint"] or row["fingerprint"] != row["content_fingerprint"]:
                     continue
                 key = row["source_key"]
                 try:
+                    if connector is None:
+                        connector = self.sources.connector(source_id)
                     item = connector.item(key)
                 except (KeyError, OSError, RuntimeError):
                     continue
                 if item.size_bytes == size_bytes and item.fingerprint == row["content_fingerprint"]:
                     return key
         finally:
-            if source["kind"] != "local":
+            if connector is not None and source["kind"] != "local":
                 connector.close()
         return None
 
@@ -331,7 +342,9 @@ class StorageService:
 
         raise RuntimeError(f"{failure_label}（{last_failure}）")
 
-    def _remote_conflict_key(self, connector: WebDavConnector, key: str, conflict: str) -> str | None:
+    def _remote_conflict_key(
+        self, connector: WebDavConnector, key: str, conflict: str, *, encrypted: bool = False
+    ) -> str | None:
         if not self._remote_exists(connector, key):
             return key
         if conflict == "replace":
@@ -340,6 +353,8 @@ class StorageService:
             return None
         for number in range(2, 10_000):
             candidate = self._renamed_key(key, number)
+            if encrypted:
+                candidate = crypt_safe_key(candidate)
             if not self._remote_exists(connector, candidate):
                 return candidate
         raise RuntimeError("无法生成不冲突的文件名")
@@ -355,12 +370,15 @@ class StorageService:
 
         source = self.require_writable(source_id)
         key = _target_key(directory, filename)
+        encrypted = source.get("config", {}).get("mode") == "encrypted"
+        if encrypted:
+            key = crypt_safe_key(key)
         with self._write_lock(source_id):
             if source["kind"] == "local":
                 return self._local_conflict_key(source, key, conflict)
             connector = self.sources.connector(source_id)
             try:
-                return self._remote_conflict_key(connector, key, conflict)
+                return self._remote_conflict_key(connector, key, conflict, encrypted=encrypted)
             finally:
                 connector.close()
 

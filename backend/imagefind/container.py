@@ -19,8 +19,10 @@ from .database import Database, utcnow
 from .deletion import VideoDeletionService
 from .diagnostics import Diagnostics, MaintenanceState
 from .direct_access import DirectAccessService
+from .direct_transfers import DirectTransfers
 from .downloads import DownloadService
 from .events import EventBroker
+from .identity import IdentityService
 from .indexer import Indexer
 from .inference import (
     InferenceSupervisor,
@@ -32,6 +34,7 @@ from .jobs import JobQueue
 from .media import MediaService
 from .models import ModelManager
 from .openlist_native import OpenListNativeService
+from .playback_quality import PlaybackQualityService
 from .preview import PreviewService
 from .remote_cache import RemoteMediaCache
 from .resources import ResourceGovernor
@@ -76,6 +79,7 @@ class Services:
             self.settings.pytorch_index_url = configured_pytorch_index
         self.secrets = SecretStore(settings.data_dir / ".secret-key")
         self.auth = AuthService(self.db, settings.session_days)
+        self.identity = IdentityService(self.db, self.auth, self.secrets)
         self.runtime_tools = RuntimeToolManager(settings)
         self.sources = SourceService(self.db, settings, self.secrets, self.runtime_tools)
         self.resources = ResourceGovernor(self.db, settings)
@@ -91,7 +95,8 @@ class Services:
         )
         self.backups = BackupService(self.db, settings, self.secrets, self.jobs)
         self.uploads = UploadService(self.db, settings, self.jobs, self.storage, self.openlist_native)
-        self.downloads = DownloadService(self.db, settings, self.jobs, self.storage)
+        self.downloads = DownloadService(self.db, settings, self.jobs, self.storage, self.secrets)
+        self.direct_transfers = DirectTransfers(self)
         self.storage_usage = StorageUsageService(
             self.db,
             settings,
@@ -101,7 +106,7 @@ class Services:
         )
         self.uploads.storage_usage = self.storage_usage
         self.accelerator = AcceleratorService(settings)
-        self.inference = InferenceSupervisor(settings, self.accelerator)
+        self.inference = InferenceSupervisor(settings, self.accelerator, governor=self.resources)
         self.embeddings = IsolatedEmbeddingService(settings, self.accelerator, self.inference)
         self.ocr = IsolatedOcrService(settings, self.accelerator, self.inference)
         self.faces = IsolatedFaceService(settings, self.accelerator, self.inference)
@@ -117,7 +122,9 @@ class Services:
         self.media = MediaService(settings, self.runtime_tools, self.remote_cache)
         self.covers = CoverService(self.db, self.jobs, self.media, settings)
         self.jobs.register("set_video_cover", self.covers.handle)
+        self.jobs.cover_cancelled = self.covers.cancel_queued
         self.preview = PreviewService(self.db, settings, self.media)
+        self.playback_quality = PlaybackQualityService(self.preview)
         self.deletions = VideoDeletionService(
             self.db, self.jobs, self.storage, self.vectors, self.preview, settings, self.remote_cache
         )
@@ -134,8 +141,9 @@ class Services:
             settings.face_match_threshold,
             self.models,
         )
+        self.indexer.covers = self.covers
         self.search = SearchService(self.db, self.embeddings, self.vectors)
-        self.tag_suggestions = TagSuggestionService(self.db, self.embeddings, self.vectors, self.jobs)
+        self.tag_suggestions = TagSuggestionService(self.db, self.embeddings, self.vectors, self.jobs, model_version=lambda: self.models.component_versions().get("visual") or "")
         self.remote_semaphore = asyncio.Semaphore(max(1, settings.remote_max_connections))
         remote_timeout = httpx.Timeout(
             connect=max(10.0, settings.remote_timeout_seconds),
@@ -387,6 +395,7 @@ class Services:
             asyncio.create_task(self.jobs.run(lane="transfer"), name="imagefind-transfer-worker"),
             asyncio.create_task(self.jobs.run(lane="download"), name="imagefind-download-worker"),
             asyncio.create_task(self.jobs.run(lane="scan"), name="imagefind-scan-worker"),
+            asyncio.create_task(self.jobs.run(lane="cover"), name="imagefind-cover-worker"),
             asyncio.create_task(self._recover_uploads(), name="imagefind-upload-recovery"),
             asyncio.create_task(self._scheduled_scans(), name="imagefind-periodic-scanner"),
             asyncio.create_task(self._watch_manager(), name="imagefind-watch-manager"),
@@ -407,6 +416,7 @@ class Services:
             await asyncio.to_thread(self.auth.flush_api_token_usage)
         except Exception:
             logger.exception("final API token usage flush failed during shutdown")
+        await asyncio.to_thread(self.playback_quality.close)
         await asyncio.to_thread(self.preview.close)
         await asyncio.to_thread(self.downloads.close)
         await asyncio.to_thread(self.openlist_native.close)

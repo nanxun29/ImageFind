@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'api.dart';
+import 'catalog_memory.dart';
 import 'models.dart';
 import 'offline_database.dart';
 import 'transfer_host.dart';
@@ -54,6 +55,7 @@ class SessionController extends StateNotifier<SessionState> {
     bootstrap();
   }
   final ImageFindApi api;
+  int _operation = 0;
 
   /// Upper bound for restore/verify so the splash screen can never hang.
   static const bootstrapTimeout = Duration(seconds: 15);
@@ -64,63 +66,94 @@ class SessionController extends StateNotifier<SessionState> {
   static const verificationAttempts = 3;
 
   Future<void> bootstrap() async {
+    final operation = ++_operation;
+    if (mounted && operation == _operation)
+      state = const SessionState(stage: SessionStage.booting);
     try {
       final hadSession = await api.restore().timeout(bootstrapTimeout);
-      if (!hadSession) {
-        if (mounted)
-          state = const SessionState(stage: SessionStage.disconnected);
+      if (api.isConfigured && await api.finishPendingOAuth()) {
+        if (mounted && operation == _operation)
+          state = const SessionState(stage: SessionStage.authenticated);
         return;
       }
-      var verified = false;
-      for (
-        var attempt = 0;
-        attempt < verificationAttempts && !verified;
-        attempt++
-      ) {
-        if (attempt > 0) {
-          await Future<void>.delayed(Duration(seconds: attempt * 2));
+      if (!mounted || operation != _operation) return;
+      if (!hadSession) {
+        if (api.isConfigured) {
+          await connect(api.serverRoot!);
+        } else {
+          state = const SessionState(stage: SessionStage.disconnected);
         }
+        return;
+      }
+      Object? failure;
+      for (var attempt = 0; attempt < verificationAttempts; attempt++) {
+        if (attempt > 0)
+          await Future<void>.delayed(Duration(seconds: attempt * 2));
+        if (!mounted || operation != _operation) return;
         try {
-          verified = await api.verifySession().timeout(bootstrapTimeout);
-        } on Object {
-          if (!mounted) return;
-          verified = false;
+          final verified = await api.verifySession().timeout(bootstrapTimeout);
+          if (!mounted || operation != _operation) return;
+          if (verified) {
+            state = const SessionState(stage: SessionStage.authenticated);
+          } else {
+            await api.clearSession();
+            if (mounted && operation == _operation)
+              state = const SessionState(
+                stage: SessionStage.login,
+                error: '登录已过期，请重新登录。',
+              );
+          }
+          return;
+        } on Object catch (error) {
+          failure = error;
         }
       }
-      if (!mounted) return;
-      state = verified
-          ? const SessionState(stage: SessionStage.authenticated)
-          : const SessionState(stage: SessionStage.disconnected);
+      if (mounted && operation == _operation)
+        state = SessionState(
+          stage: SessionStage.disconnected,
+          error:
+              '暂时无法连接服务器，已保留地址和登录状态。请检查网络后重试。'
+              '${failure is ApiException ? '\n${failure.message}' : ''}',
+        );
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || operation != _operation) return;
       state = SessionState(
         stage: SessionStage.disconnected,
-        error: error is ApiException ? error.message : '未能恢复上次的登录状态，请重新连接服务器。',
+        error: error is ApiException ? error.message : '无法读取登录状态，请重试连接。',
       );
     }
   }
 
   Future<bool> connect(String url) async {
+    final operation = ++_operation;
     state = state.copyWith(busy: true, clearError: true);
     try {
       if (AndroidTransferHost.supported)
         await AndroidTransferHost.instance.command('sessionLost');
       final status = await api.connect(url);
+      final verified = status.configured && await api.verifySession();
+      if (!mounted || operation != _operation) return false;
       state = SessionState(
-        stage: status.configured ? SessionStage.login : SessionStage.setup,
+        stage: verified
+            ? SessionStage.authenticated
+            : status.configured
+            ? SessionStage.login
+            : SessionStage.setup,
         status: status,
       );
       return true;
-    } on ApiException catch (error) {
+    } on Object catch (error) {
+      if (!mounted || operation != _operation) return false;
       state = SessionState(
         stage: SessionStage.disconnected,
-        error: error.message,
+        error: error is ApiException ? error.message : '连接未完成，请重试。',
       );
       return false;
     }
   }
 
   Future<bool> authenticate(String password, {required bool remember}) async {
+    final operation = ++_operation;
     state = state.copyWith(busy: true, clearError: true);
     try {
       await api.login(
@@ -128,37 +161,91 @@ class SessionController extends StateNotifier<SessionState> {
         setup: state.stage == SessionStage.setup,
         remember: remember,
       );
+      if (!mounted || operation != _operation) return false;
       state = const SessionState(stage: SessionStage.authenticated);
       return true;
-    } on ApiException catch (error) {
-      state = state.copyWith(busy: false, error: error.message);
+    } on Object catch (error) {
+      if (!mounted || operation != _operation) return false;
+      state = state.copyWith(
+        busy: false,
+        error: error is ApiException ? error.message : '无法保存登录状态，请重试。',
+      );
+      return false;
+    }
+  }
+
+  Future<void> cancelOidc() async {
+    _operation++;
+    await api.cancelOidc();
+    if (mounted) state = state.copyWith(busy: false, clearError: true);
+  }
+
+  Future<bool> authenticateOidc() async {
+    final operation = ++_operation;
+    state = state.copyWith(busy: true, clearError: true);
+    try {
+      await api.loginOidc();
+      if (!mounted || operation != _operation) return false;
+      state = const SessionState(stage: SessionStage.authenticated);
+      return true;
+    } catch (error) {
+      if (mounted && operation == _operation)
+        state = state.copyWith(
+          busy: false,
+          error: error is ApiException ? error.message : '统一登录未完成，请重试',
+        );
       return false;
     }
   }
 
   Future<void> logout() async {
+    final operation = ++_operation;
     if (AndroidTransferHost.supported)
       await AndroidTransferHost.instance.command('sessionLost');
     await api.logout();
-    state = const SessionState(stage: SessionStage.disconnected);
+    if (mounted && operation == _operation)
+      state = const SessionState(stage: SessionStage.login);
   }
 }
 
 final sessionProvider = StateNotifierProvider<SessionController, SessionState>(
   (ref) => SessionController(ref.watch(apiProvider)),
 );
-final homeProvider = FutureProvider<HomeFeed>(
-  (ref) => ref.watch(apiProvider).home(),
-);
-final videosProvider = FutureProvider<List<VideoRecord>>(
-  (ref) => ref.watch(apiProvider).videos(),
-);
-final collectionsProvider = FutureProvider<List<CollectionRecord>>(
-  (ref) => ref.watch(apiProvider).collections(),
-);
-final peopleProvider = FutureProvider<List<PersonRecord>>(
-  (ref) => ref.watch(apiProvider).people(),
-);
+final catalogChangesProvider = StreamProvider.family<String, String>((
+  ref,
+  path,
+) {
+  final api = ref.watch(apiProvider);
+  return api.catalogMemory.changes.where(
+    (key) =>
+        (key == api.catalogKey(path) || key == '*') &&
+        (api.catalogMemory.error(key) == null ||
+            api.catalogMemory.peek<Object>(key) != null),
+  );
+});
+final homeProvider = FutureProvider<HomeFeed>((ref) {
+  ref.watch(catalogChangesProvider('home'));
+  return ref.watch(apiProvider).home();
+});
+final videosProvider = FutureProvider<List<VideoRecord>>((ref) {
+  ref.watch(catalogChangesProvider('videos'));
+  return ref.watch(apiProvider).videos();
+});
+final collectionsProvider = FutureProvider<List<CollectionRecord>>((ref) {
+  ref.watch(catalogChangesProvider('collections'));
+  return ref.watch(apiProvider).collections();
+});
+final peopleProvider = FutureProvider<List<PersonRecord>>((ref) {
+  ref.watch(catalogChangesProvider('people'));
+  return ref.watch(apiProvider).people();
+});
+final maskCoversProvider = FutureProvider<bool>((ref) async {
+  ref.watch(catalogChangesProvider('preferences'));
+  return (await ref
+          .watch(apiProvider)
+          .catalogMap('preferences'))['mask_covers'] ==
+      true;
+});
 
 final eventRevisionProvider = StateProvider<int>((ref) => 0);
 
@@ -168,30 +255,43 @@ final eventSyncProvider = Provider<void>((ref) {
   StreamSubscription<Map<String, dynamic>>? subscription;
   Timer? reconnect;
   var attempts = 0;
-
+  final catalogRefresh = CatalogEventRefresh(() {
+    if (!stopped)
+      ref
+          .read(apiProvider)
+          .catalogMemory
+          .invalidate((key) => !key.startsWith('preferences?'));
+  });
   void connect() {
     if (stopped) return;
     subscription = ref
         .read(apiProvider)
         .events()
         .listen(
-          (_) {
+          (event) {
             attempts = 0;
-            ref.read(eventRevisionProvider.notifier).state++;
-            ref.invalidate(homeProvider);
-            ref.invalidate(videosProvider);
-            ref.invalidate(collectionsProvider);
-            ref.invalidate(peopleProvider);
+            final topic = event['topic'];
+            if (topic == 'connected') return;
+            if (topic == 'jobs') {
+              // Task progress belongs to task screens, never all media catalogs.
+              ref.read(eventRevisionProvider.notifier).state++;
+              catalogRefresh.add(event);
+              return;
+            }
+            catalogRefresh.add(event);
           },
           onError: (_) {
             if (stopped) return;
             attempts++;
             final seconds = (1 << attempts.clamp(0, 5)).clamp(2, 30);
+            reconnect?.cancel();
             reconnect = Timer(Duration(seconds: seconds), connect);
           },
           onDone: () {
-            if (!stopped)
+            if (!stopped) {
+              reconnect?.cancel();
               reconnect = Timer(const Duration(seconds: 2), connect);
+            }
           },
           cancelOnError: true,
         );
@@ -201,6 +301,7 @@ final eventSyncProvider = Provider<void>((ref) {
   ref.onDispose(() {
     stopped = true;
     reconnect?.cancel();
+    catalogRefresh.dispose();
     subscription?.cancel();
   });
 });

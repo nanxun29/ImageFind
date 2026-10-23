@@ -202,9 +202,7 @@ class OpenListNativeService:
         target_path = values.get("target_path")
         if target_path is None:
             target_path = (
-                config.get("openlist_target_path")
-                or config.get("root_path")
-                or (inferred[1] if inferred else "")
+                config.get("openlist_target_path") or config.get("root_path") or (inferred[1] if inferred else "")
             )
         config.update(
             {
@@ -373,11 +371,19 @@ class OpenListNativeService:
         source = self.sources.get(source_id)
         config = self.configuration(source)
         job_root = config.local_staging_path / upload_id
+        if job_root.is_symlink():
+            raise PermissionError("加密中转目录不能包含符号链接")
         job_root.mkdir(parents=True, exist_ok=True)
         os.chmod(job_root, 0o700)
         target_key = safe_relative_path(target_key, allow_empty=False)
         if config.encrypted:
             encrypted_root = job_root / "encrypted"
+            # prepare is entered only before external_source_path is committed.
+            # Discard the previous partial encryption, never a submitted object.
+            if job_root.is_symlink() or encrypted_root.is_symlink():
+                raise PermissionError("加密中转目录不能包含符号链接")
+            if encrypted_root.exists():
+                shutil.rmtree(encrypted_root)
             encrypted_file = self.sources.rclone.encrypt_to_local(source, input_path, target_key, encrypted_root)
             physical_relative = encrypted_file.relative_to(encrypted_root).as_posix()
             local_file = encrypted_file
@@ -591,7 +597,16 @@ class OpenListNativeService:
         if config.encrypted:
             self.sources.rclone.stop(source_id)
 
-    def catalog_item(self, source_id: str, key: str, upload: dict) -> SourceItem:
+    def catalog_item(
+        self,
+        source_id: str,
+        key: str,
+        upload: dict,
+        *,
+        invalidate_remote: bool = True,
+        object_info: dict | None = None,
+        location: str | None = None,
+    ) -> SourceItem:
         """Build a logical item from the object promoted by OpenList.
 
         Native uploads keep the OpenList object path separate from the
@@ -603,7 +618,7 @@ class OpenListNativeService:
         if not physical_path:
             raise RuntimeError("OpenList 上传缺少最终对象路径")
         expected_external = int(upload.get("external_size_bytes") or upload.get("size_bytes") or 0)
-        obj = self.client(source_id).object_info(physical_path)
+        obj = object_info if object_info is not None else self.client(source_id).object_info(physical_path)
         actual_external = _object_size(obj)
         if obj is None or actual_external is None or actual_external != expected_external:
             raise RuntimeError("OpenList 最终对象不存在或长度不一致")
@@ -613,11 +628,11 @@ class OpenListNativeService:
         logical_size = int(upload.get("size_bytes") or 0)
         content_sha256 = str(upload.get("content_sha256") or "")
         object_identity = (
-            obj.get("sign")
-            or obj.get("hash")
+            obj.get("hash")
             or obj.get("etag")
             or obj.get("modified")
             or obj.get("updated_at")
+            or obj.get("sign")
             or actual_external
         )
         fingerprint = _fingerprint(content_sha256 or logical_key, object_identity, logical_size)
@@ -625,9 +640,10 @@ class OpenListNativeService:
         # Drop an existing crypt WebDAV instance before creating the logical
         # record so its VFS directory cache cannot retain a pre-promotion 404.
         # A new instance is started lazily by remote_access below.
-        if source["config"].get("mode") == "encrypted":
+        if invalidate_remote and source["config"].get("mode") == "encrypted":
             self.sources.rclone.stop(source_id)
-        location, _, _, _ = self.sources.remote_access(source_id, logical_key)
+        if location is None:
+            location, _, _, _ = self.sources.remote_access(source_id, logical_key)
         return SourceItem(
             key=logical_key,
             display_name=PurePosixPath(logical_key).name,
@@ -637,6 +653,41 @@ class OpenListNativeService:
             etag=str(obj.get("sign") or obj.get("etag") or "") or None,
             fingerprint=fingerprint,
         )
+
+    def verified_content_item(self, source_id: str, video: dict) -> SourceItem | None:
+        """Validate logical content against its native physical object, not WebDAV metadata."""
+        upload = {
+            "external_target_path": video["physical_path"],
+            "external_size_bytes": video["physical_size_bytes"],
+            "size_bytes": video["size_bytes"],
+            "content_sha256": video["content_sha256"],
+        }
+        obj = self.client(source_id).object_info(video["physical_path"])
+        # A path access token or a byte count alone cannot prove that the
+        # object still holds the previously verified content.
+        if not obj or not any(obj.get(field) for field in ("hash", "etag", "modified", "updated_at")):
+            return None
+        item = self.catalog_item(
+            source_id,
+            video["source_key"],
+            upload,
+            invalidate_remote=False,
+            object_info=obj,
+            location=video.get("location") or "",
+        )
+        if item.fingerprint == video["content_fingerprint"]:
+            return item
+        # Upgrade older signature-based records only when their stored
+        # modification identity also still matches the physical object.
+        if (
+            video.get("etag")
+            and video.get("modified_at") == item.modified_at
+            and item.modified_at
+            and _fingerprint(video["content_sha256"], video["etag"], video["size_bytes"])
+            == video["content_fingerprint"]
+        ):
+            return item
+        return None
 
     def promote(self, source_id: str, upload_id: str, staged_path: str, target_path: str, expected_size: int) -> None:
         client = self.client(source_id)

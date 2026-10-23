@@ -12,8 +12,9 @@
  * 用 Web Locks 对每个任务的发送阶段加锁；各标签页可以处理自己选择的文件，避免同一
  * 任务被多个标签页同时发送。
  */
-import { api } from "./api";
+import { api, apiUpload } from "./api";
 import { hashFile } from "./fileHash";
+import { TransferRate } from "./transferMetrics";
 
 const DB_NAME = "imagefind-upload-queue";
 const DB_VERSION = 1;
@@ -63,6 +64,9 @@ export type QueueEntry = {
   totalChunks: number;
   chunkSize: number;
   bytesSent: number;
+  liveBytesSent?: number;
+  bytesPerSecond?: number | null;
+  speedSampleAt?: number;
   error: string | null;
   createdAt: number;
   updatedAt: number;
@@ -342,6 +346,7 @@ export class UploadQueue {
   }
 
   private async persist(entry: QueueEntry): Promise<void> {
+    if (entry.status !== 'uploading') entry = {...entry, liveBytesSent: undefined, bytesPerSecond: null, speedSampleAt: undefined};
     this.entries = this.entries.map(current => (current.id === entry.id ? entry : current));
     await writeEntry(entry);
     this.notify();
@@ -450,10 +455,16 @@ export class UploadQueue {
     for (const entry of this.entries.filter(e => e.status === "failed")) await this.retry(entry.id);
   }
 
-  private async request<T>(path: string, options: RequestInit, signal: AbortSignal): Promise<T> {
+  private async request<T>(path: string, options: RequestInit, signal: AbortSignal, progress?: (sent: number) => void): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       if (signal.aborted) throw new DOMException("aborted", "AbortError");
-      try { return await api<T>(path, { ...options, signal }); }
+      try {
+        if (progress && options.body instanceof ArrayBuffer) {
+          progress(0);
+          return await apiUpload<T>(path, options.body, options.headers || {}, signal, progress);
+        }
+        return await api<T>(path, { ...options, signal });
+      }
       catch (error) {
         const migrating = (error as { status?: number }).status === 503 && (error as Error).message.includes("存储正在迁移");
         if (!this.online || (!migrating && (attempt >= 3 || !retryableUploadError(error)))) throw error;
@@ -628,30 +639,52 @@ export class UploadQueue {
         await this.persistActive(entry, controller.signal);
       }
       const received = new Set(entry.receivedChunks);
-      entry = { ...entry, stage: "sending", error: null };
+      const rate = new TransferRate();
+      const confirmedBytes = () => [...received].reduce((sum, chunk) => sum + Math.min(entry.chunkSize, entry.size - chunk * entry.chunkSize), 0);
+      rate.sample(confirmedBytes());
+      let lastNotify = 0;
+      const updateLive = (within: number, force = false) => {
+        const done = confirmedBytes() + within;
+        rate.sample(done);
+        const at = now();
+        if (!force && at - lastNotify < 200) return;
+        lastNotify = at;
+        this.entries = this.entries.map(item => item.id === entry.id && item.status === 'uploading'
+          ? {...item, stage: 'sending', liveBytesSent: done, bytesPerSecond: rate.speed(), speedSampleAt: at, progress: entry.size ? done / entry.size : 0} : item);
+        this.notify(false);
+      };
+      const speedTick = setInterval(() => updateLive(this.entries.find(item => item.id === entry.id)?.liveBytesSent !== undefined
+        ? Math.max(0, (this.entries.find(item => item.id === entry.id)?.liveBytesSent || 0) - confirmedBytes()) : 0, true), 1000);
       const serverId = entry.serverId as string;
-      for (let index = 0; index < entry.totalChunks; index += 1) {
-        if (controller.signal.aborted) throw new DOMException("aborted", "AbortError");
-        if (received.has(index)) continue;
-        const start_byte = index * entry.chunkSize;
-        const blob = file.slice(start_byte, Math.min(file.size, start_byte + entry.chunkSize));
-        const data = await blob.arrayBuffer();
-        const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
-        const digest = await chunkDigest(data);
-        if (digest) headers["X-Chunk-SHA256"] = digest;
-        await this.request(`/uploads/${serverId}/chunks/${index}`, { method: "PUT", body: data, headers }, controller.signal);
-        received.add(index);
-        const bytesSent = [...received].reduce((sum, chunk) => sum + Math.min(entry.chunkSize, entry.size - chunk * entry.chunkSize), 0);
-        entry = {
-          ...entry,
-          receivedChunks: [...received].sort((left, right) => left - right),
-          bytesSent,
-          progress: entry.size > 0 ? bytesSent / entry.size : 0,
-          updatedAt: now(),
-        };
+      try {
+        entry = { ...entry, stage: "sending", error: null };
         await this.persistActive(entry, controller.signal);
-      }
-      entry = { ...entry, stage: "completing" };
+        for (let index = 0; index < entry.totalChunks; index += 1) {
+          if (controller.signal.aborted) throw new DOMException("aborted", "AbortError");
+          if (received.has(index)) continue;
+          const start_byte = index * entry.chunkSize;
+          const blob = file.slice(start_byte, Math.min(file.size, start_byte + entry.chunkSize));
+          const data = await blob.arrayBuffer();
+          const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
+          const digest = await chunkDigest(data);
+          if (digest) headers["X-Chunk-SHA256"] = digest;
+          await this.request(`/uploads/${serverId}/chunks/${index}`, { method: "PUT", body: data, headers }, controller.signal, updateLive);
+          received.add(index);
+          const bytesSent = [...received].reduce((sum, chunk) => sum + Math.min(entry.chunkSize, entry.size - chunk * entry.chunkSize), 0);
+          entry = {
+            ...entry,
+            receivedChunks: [...received].sort((left, right) => left - right),
+            bytesSent,
+            liveBytesSent: bytesSent,
+            bytesPerSecond: rate.speed(),
+            speedSampleAt: now(),
+            progress: entry.size > 0 ? bytesSent / entry.size : 0,
+            updatedAt: now(),
+          };
+          await this.persistActive(entry, controller.signal);
+        }
+      } finally { clearInterval(speedTick); }
+      entry = { ...entry, stage: "completing", bytesPerSecond: null, liveBytesSent: undefined };
       const completed = await this.request<{ completed: boolean; missing_chunks?: number[] }>(`/uploads/${serverId}/complete`, { method: "POST", body: "{}" }, controller.signal);
       if (!completed.completed) throw new Error(`仍有 ${completed.missing_chunks?.length || 0} 个分块未确认，请重试续传`);
       this.files.delete(entry.id);

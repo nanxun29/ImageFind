@@ -81,7 +81,7 @@ class PreviewService:
         raise RuntimeError("FFmpeg 缺少 h264_vaapi、libopenh264 或 libx264 编码器")
 
     def _evict(self) -> None:
-        active = set(self._processes)
+        active = set(self._processes) | getattr(self, "_quality_pins", set())
         directories = [
             path for path in self.settings.preview_dir.iterdir() if path.is_dir() and path.name not in active
         ]
@@ -210,6 +210,9 @@ class PreviewService:
 
     def remove_video(self, video_id: str) -> None:
         """Remove cached HLS previews belonging to a deleted video."""
+        quality = getattr(self, "quality_service", None)
+        if quality is not None:
+            quality.remove_video(video_id)
         with self._lock:
             active = list(self._processes.items())
         for cache_key, (process, log) in active:

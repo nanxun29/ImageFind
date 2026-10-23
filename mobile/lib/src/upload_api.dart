@@ -77,6 +77,10 @@ class UploadTaskRecord {
     required this.receivedAt,
     this.videoId,
     this.thumbnailUrl,
+    this.transferDoneBytes,
+    this.transferTotalBytes,
+    this.transferSpeed,
+    this.transferPhase,
   });
 
   factory UploadTaskRecord.fromJson(Map<String, dynamic> json) {
@@ -90,6 +94,10 @@ class UploadTaskRecord {
       sizeBytes: _asInt(json['size_bytes']),
       received: _intSet(json['received_chunks']),
       bytesReceived: _asInt(json['bytes_received']),
+      transferDoneBytes: (json['transfer_done_bytes'] as num?)?.toInt(),
+      transferTotalBytes: (json['transfer_total_bytes'] as num?)?.toInt(),
+      transferSpeed: (json['transfer_speed'] as num?)?.toDouble(),
+      transferPhase: json['transfer_phase']?.toString(),
       progress: _asDouble(json['progress'] ?? json['receive_progress']),
       filename: '${json['filename'] ?? ''}',
       sourceId: '${json['source_id'] ?? ''}',
@@ -123,6 +131,9 @@ class UploadTaskRecord {
   final int sizeBytes;
   final Set<int> received;
   final int bytesReceived;
+  final int? transferDoneBytes, transferTotalBytes;
+  final double? transferSpeed;
+  final String? transferPhase;
   final double progress;
   final String filename;
   final String sourceId;

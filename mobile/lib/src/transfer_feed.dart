@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'update_coalescing.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,6 +33,7 @@ class UploadRow {
     this.stageLabel,
     this.stages = const [],
     this.bytesPerSecond = 0,
+    this.byteProgressUnknown = false,
     this.isDevice = false,
     this.canPause = false,
     this.canResume = false,
@@ -41,6 +43,61 @@ class UploadRow {
     this.deduplicated = false,
     this.received = false,
   });
+
+  Object get structure => [
+    key,
+    filename,
+    status,
+    sizeBytes,
+    uploadId,
+    thumbnailUrl,
+    videoId,
+    localPath,
+    title,
+    sourcePath,
+    error,
+    stageLabel,
+    stages,
+    byteProgressUnknown,
+    isDevice,
+    canPause,
+    canResume,
+    canCancel,
+    canRetry,
+    requiresReselect,
+    deduplicated,
+    received,
+  ];
+
+  UploadRow withProgress(DeviceUploadTask task) => UploadRow(
+    key: key,
+    filename: filename,
+    status: status,
+    progress: task.sizeBytes > 0
+        ? (task.bytesSent / task.sizeBytes).clamp(0, 1)
+        : 0,
+    sizeBytes: sizeBytes,
+    bytesSent: task.bytesSent,
+    bytesPerSecond: task.bytesPerSecond,
+    uploadId: uploadId,
+    thumbnailUrl: thumbnailUrl,
+    videoId: videoId,
+    localPath: localPath,
+    title: title,
+    sourcePath: sourcePath,
+    error: error,
+    stageLabel: stageLabel,
+    stages: stages,
+    byteProgressUnknown: byteProgressUnknown,
+    isDevice: isDevice,
+    canPause: canPause,
+    canResume: canResume,
+    canCancel: canCancel,
+    canRetry: canRetry,
+    requiresReselect: requiresReselect,
+    deduplicated: deduplicated,
+    received: received,
+  );
 
   /// Stable list identity.
   final String key;
@@ -54,6 +111,7 @@ class UploadRow {
   final int sizeBytes;
   final int bytesSent;
   final double bytesPerSecond;
+  final bool byteProgressUnknown;
   final String? error;
   final String? stageLabel;
   final List<Map<String, dynamic>> stages;
@@ -128,7 +186,7 @@ List<UploadRow> mergeTransferRows({
         sourcePath: task.sourcePath,
         localPath: task.localPath.isNotEmpty ? task.localPath : task.sourcePath,
         thumbnailUrl: server?.thumbnailUrl,
-        videoId: server?.videoId,
+        videoId: server?.videoId ?? task.videoId,
         deduplicated: task.deduplicated,
         status: task.status,
         progress: task.received ? 1 : task.progress,
@@ -163,8 +221,18 @@ List<UploadRow> mergeTransferRows({
         title: record.title,
         status: record.status,
         progress: record.progress,
-        sizeBytes: record.sizeBytes,
-        bytesSent: record.bytesReceived,
+        sizeBytes: record.status == 'completed'
+            ? record.sizeBytes
+            : record.transferTotalBytes ?? record.sizeBytes,
+        bytesSent: record.status == 'completed'
+            ? record.sizeBytes
+            : record.transferDoneBytes ??
+                  (record.receiving ? record.bytesReceived : 0),
+        bytesPerSecond: record.transferSpeed ?? 0,
+        byteProgressUnknown:
+            !{'completed', 'failed', 'cancelled'}.contains(record.status) &&
+            (record.transferPhase == 'external_copying' ||
+                record.transferPhase == 'external_verifying'),
         error: record.error.isNotEmpty ? record.error : record.message,
         stageLabel: record.stageLabel.isNotEmpty ? record.stageLabel : null,
         stages: record.stages,
@@ -241,7 +309,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     required void Function(String uploadId) onHandedOff,
     String? Function()? engineError,
     bool observeLifecycle = true,
-    this.activeInterval = const Duration(seconds: 2),
+    this.activeInterval = const Duration(seconds: 1),
     this.idleInterval = const Duration(seconds: 8),
   }) : _api = api,
        _deviceTasks = deviceTasks,
@@ -283,7 +351,40 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   }
 
   /// Called when the device engine reports new local progress.
+  Object? _deviceStructure;
   void onDeviceChanged(List<DeviceUploadTask> tasks) {
+    final structure = [
+      for (final t in tasks)
+        [
+          t.key,
+          t.filename,
+          t.status,
+          t.sizeBytes,
+          t.uploadId,
+          t.videoId,
+          t.sourcePath,
+          t.localPath,
+          t.error,
+          t.canResume,
+          t.deduplicated,
+        ],
+    ];
+    if (sameSnapshot(structure, _deviceStructure)) {
+      final byKey = {for (final task in tasks) task.key: task};
+      var changed = false;
+      final rows = state.uploads.map((row) {
+        final task = byKey[row.deviceKey];
+        if (task == null ||
+            (task.bytesSent == row.bytesSent &&
+                task.bytesPerSecond == row.bytesPerSecond))
+          return row;
+        changed = true;
+        return row.withProgress(task);
+      }).toList();
+      if (changed) state = state.copyWith(uploads: rows);
+      return;
+    }
+    _deviceStructure = structure;
     _publish(tasks);
     _reschedule();
   }
@@ -354,10 +455,35 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
           _items.any((record) => record.id == uploadId);
       if (mirrored) _onHandedOff(uploadId);
     }
-    return rows;
+    final previous = {for (final row in state.uploads) row.key: row};
+    return [
+      for (final row in rows)
+        if (previous[row.key] case final old?
+            when sameSnapshot(old.structure, row.structure) &&
+                old.progress == row.progress &&
+                old.bytesSent == row.bytesSent &&
+                old.bytesPerSecond == row.bytesPerSecond)
+          old
+        else
+          row,
+    ];
   }
 
+  Duration? _scheduledInterval;
+
   void _reschedule() {
+    final interval =
+        state.uploads.any(
+          (row) => !row.isDevice && (row.active || row.received),
+        )
+        ? activeInterval
+        : idleInterval;
+    final busy = state.uploads.any((row) => row.active || row.received);
+    if (_foreground &&
+        busy &&
+        _timer?.isActive == true &&
+        _scheduledInterval == interval)
+      return;
     _timer?.cancel();
     _timer = null;
     if (!_foreground) return;
@@ -370,7 +496,9 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     if (!serverBusy && !deviceBusy) return;
     // Local chunk progress arrives from the engine itself, so while only the
     // device queue is busy the server view can be polled far less often.
-    _timer = Timer(serverBusy ? activeInterval : idleInterval, () {
+    _scheduledInterval = serverBusy ? activeInterval : idleInterval;
+    _timer = Timer(_scheduledInterval!, () {
+      _timer = null;
       unawaited(refresh());
     });
   }

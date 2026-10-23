@@ -1,8 +1,8 @@
 /*
  * 页面设计文案（design chrome）
  *
- * 这里的每一条都**逐字取自**已确认的设计原型 `prototype/web-redesign/app.js`，
- * 是「设计」而不是「数据」：标题、副标题、区块名、按钮文案、分组标签、占位符。
+ * 初始文案取自已确认的设计原型 `prototype/web-redesign/app.js`，
+ * 后续按产品体验精简；是「设计」而不是「数据」：标题、副标题、区块名、按钮文案、分组标签、占位符。
  *
  * 业务数据（影片名、合集名、数量、时间、来源名、存储字节）一律**不放在这里**，
  * 由页面从真实接口取。原型里的演示数组（media/collections/jobs）绝不进入生产代码。
@@ -40,29 +40,29 @@ export const SIDEBAR = {
   /** 账户卡小字（真实昵称在上方，由数据提供）。 */
   accountHint: "个人媒体库",
   storageLabel: (used: string, total: string) => `${used} / ${total}`,
-  storageNotice: "媒体仅在本地保存",
+  storageNotice: "",
 } as const;
 
 export const FOOTER = {
-  brand: "你的影像，安心珍藏。",
+  brand: "ImageFind",
 } as const;
 
 /** 每页的 pageHead：标题 + 副标题。 */
 export const PAGE_HEAD = {
-  home: { title: "每一帧，都值得珍藏。", subtitle: "欢迎回来，接着看你的世界。" },
-  library: { title: "资料库", subtitle: "所有喜欢的影像，都在这里。" },
-  search: { title: "找到你记得的那一刻", subtitle: "描述一个画面、一句字幕，或上传一张图片。" },
-  collections: { title: "我的合集", subtitle: "为一段旅程，一个主题，留一个专属空间。" },
+  home: { title: "首页", subtitle: "" },
+  library: { title: "资料库", subtitle: "" },
+  search: { title: "搜索", subtitle: "" },
+  collections: { title: "我的合集", subtitle: "" },
   collection: { title: "合集详情", subtitle: "" },
-  tags: { title: "分类与标签", subtitle: "用熟悉的方式，整理你的影像。" },
-  people: { title: "影像中的人", subtitle: "把熟悉的面孔，和相关的记忆连在一起。" },
+  tags: { title: "分类与标签", subtitle: "" },
+  people: { title: "人物", subtitle: "" },
   // 原型 taskPage(true)：pageHead('上传中心','每一次传输，都有清晰的去向。')
   // 注意：「上传与后台下载集中管理。」是原型任务中心里那条指路链接的文案
   // （`<a href="#/uploads">上传与后台下载的进度在上传中心</a>` 一带），不是本页副标题。
-  uploads: { title: "上传中心", subtitle: "每一次传输，都有清晰的去向。" },
-  tasks: { title: "任务中心", subtitle: "让整理在后台发生，把时间留给观看。" },
-  settings: { title: "设置", subtitle: "把复杂的事安顿好，安心享受影像。" },
-  profile: { subtitle: "一个人，一座属于自己的影像馆。" },
+  uploads: { title: "上传中心", subtitle: "" },
+  tasks: { title: "任务中心", subtitle: "" },
+  settings: { title: "设置", subtitle: "" },
+  profile: { subtitle: "" },
   login: { title: "欢迎回家", subtitle: "登录，继续探索你的影像世界。" },
 } as const;
 
@@ -82,9 +82,9 @@ export const PAGE_ACTIONS = {
 
 /** 区块标题（h2）与其右侧链接。 */
 export const SECTIONS = {
-  continueWatching: { title: "继续观看", sub: "从上次停下的地方开始", link: "观看记录" },
-  recent: { title: "最近添加", sub: "为记忆留一个位置" },
-  myCollections: { title: "我的合集", sub: "让喜欢的片刻，相聚在一起" },
+  continueWatching: { title: "继续观看", sub: "", link: "观看记录" },
+  recent: { title: "最近添加", sub: "" },
+  myCollections: { title: "我的合集", sub: "" },
   recentlyAdded: { title: "最近收录" },
   categoryBrowse: { title: "分类浏览" },
   myTags: { title: "我的标签" },

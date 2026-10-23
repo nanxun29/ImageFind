@@ -76,13 +76,7 @@ def _allow_existing_absolute_local_hf_paths():
 
 
 class _OpenVINOClipImageEncoder:
-    """Small ``encode`` adapter around Optimum's CLIP OpenVINO model.
-
-    SentenceTransformers' generic OpenVINO backend is designed around text
-    feature-extraction inputs.  A CLIP image tower needs the dedicated
-    zero-shot image model so that ``pixel_values`` and ``image_embeds`` are
-    preserved during export and inference.
-    """
+    """Compile the image tower from the existing CLIP IR, preserving its output."""
 
     def __init__(self, path: Path, device: str, ov_config: dict[str, object]):
         export = path / "openvino"
@@ -91,32 +85,25 @@ class _OpenVINOClipImageEncoder:
         except ValueError as exc:
             raise ModelUnavailable(str(exc)) from exc
         try:
-            from optimum.intel.openvino import OVModelForZeroShotImageClassification
-            from transformers import AutoConfig, AutoProcessor
+            import openvino as ov
+            from transformers import AutoImageProcessor
         except ImportError as exc:
             raise ModelUnavailable("缺少 CLIP OpenVINO 图像运行依赖") from exc
         processor_path = sentence_transformer_module_path(path, "CLIPModel")
+        core = ov.Core()
+        graph = core.read_model(str(export / "openvino_model.xml"))
+        try:
+            output = next(port for port in graph.outputs if "image_embeds" in port.get_names())
+            pixels = next(port for port in graph.inputs if "pixel_values" in port.get_names())
+        except StopIteration as exc:
+            raise ModelUnavailable("图像模型缺少 image_embeds 或 pixel_values 接口，请修复模型包") from exc
+        # Preserve the existing image projection and normalization graph while
+        # excluding the unrelated CLIP text tower from compilation/inference.
+        vision = ov.Model([output], [pixels.get_node()], "imagefind-clip-vision")
+        del graph
+        self.model = core.compile_model(vision, device, ov_config)
         with _allow_existing_absolute_local_hf_paths():
-            config = AutoConfig.from_pretrained(
-                str(processor_path.resolve()), local_files_only=True
-            )
-        # Optimum 2.x's public ``from_pretrained`` always calls
-        # ``TasksManager.infer_library_from_model`` before delegating to the
-        # OpenVINO loader.  On fnOS an absolute ``/vol1/...`` model path can be
-        # handed to huggingface_hub as though it were a repository id, even
-        # when ``local_files_only`` is set.  The IR directory has already been
-        # validated above and the Transformers config is explicit, so enter
-        # the local loader directly and make any Hub/library inference
-        # impossible.
-            self.model = OVModelForZeroShotImageClassification._from_pretrained(
-                str(export.resolve()),
-                config=config,
-                file_name="openvino_model.xml",
-                local_files_only=True,
-                device=device,
-                ov_config=ov_config,
-            )
-            self.processor = AutoProcessor.from_pretrained(
+            self.processor = AutoImageProcessor.from_pretrained(
                 str(processor_path.resolve()), local_files_only=True
             )
 
@@ -125,12 +112,10 @@ class _OpenVINOClipImageEncoder:
 
         values = list(images)
         inputs = self.processor(
-            text=[""] * len(values),
             images=values,
-            return_tensors="pt",
-            padding=True,
+            return_tensors="np",
         )
-        output = self.model(**inputs).image_embeds
+        output = self.model({"pixel_values": inputs["pixel_values"]})[0]
         if hasattr(output, "detach"):
             output = output.detach()
         if hasattr(output, "cpu"):
@@ -227,22 +212,24 @@ class EmbeddingService:
             "openvino_exported": exported,
         }
 
-    def _load(self) -> None:
+    def _load(self, kind=None) -> None:
         if self.settings.embedding_backend == "hash":
             return
-        if not self.image_path.exists() or not self.text_path.exists():
+        if (kind != "text" and not self.image_path.exists()) or (kind != "image" and not self.text_path.exists()):
             raise ModelUnavailable("视觉模型尚未下载，请先在设置中安装模型包")
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as exc:
             raise ModelUnavailable("缺少 AI 运行依赖，请安装 imagefind[ai]") from exc
-        if self._image_model is None:
-            validate_sentence_transformer_root(self.image_path, "画面语义图像")
-            validate_sentence_transformer_root(self.text_path, "画面语义文本")
+        if (kind != "text" and self._image_model is None) or (kind != "image" and self._text_model is None):
+            if kind != "text":
+                validate_sentence_transformer_root(self.image_path, "画面语义图像")
+            if kind != "image":
+                validate_sentence_transformer_root(self.text_path, "画面语义文本")
             backend = "openvino" if self.settings.embedding_backend in {"auto", "openvino"} else "torch"
             device = self.accelerator.device_for("visual") if backend == "openvino" else "CPU"
             try:
-                self._build_models(SentenceTransformer, backend, device)
+                self._build_models(SentenceTransformer, backend, device, kind)
             except Exception as exc:
                 self._image_model = None
                 self._text_model = None
@@ -256,7 +243,7 @@ class EmbeddingService:
                 ):
                     logger.warning("visual GPU model load failed; retrying on CPU", exc_info=True)
                     try:
-                        self._build_models(SentenceTransformer, backend, "CPU")
+                        self._build_models(SentenceTransformer, backend, "CPU", kind)
                     except Exception as cpu_exc:
                         self._image_model = None
                         self._text_model = None
@@ -276,7 +263,7 @@ class EmbeddingService:
                     self.accelerator.mark_unavailable("visual", reason, stage=stage)
                     raise
 
-    def _build_models(self, model_class, backend: str, device: str) -> None:
+    def _build_models(self, model_class, backend: str, device: str, kind=None) -> None:
         image_path = self.image_path.resolve()
         text_path = self.text_path.resolve()
         # Optimum's public examples and Intel GPU plugin use the canonical GPU
@@ -318,29 +305,31 @@ class EmbeddingService:
                 return _load_local_openvino_sentence_transformer(model_class, path, kwargs)
             return model_class(str(path), **kwargs)
 
-        if backend == "openvino":
+        if kind != "text" and self._image_model is None:
+            if backend == "openvino":
+                try:
+                    self._image_model = _OpenVINOClipImageEncoder(
+                        image_path,
+                        compile_device,
+                        self.accelerator.ov_config(device),
+                    )
+                except ModelUnavailable:
+                    raise
+                except Exception as exc:
+                    raise VisualModelStageError(
+                        "image_encoder_compile", "画面语义图像 OpenVINO", exc
+                    ) from exc
+            else:
+                self._image_model = model_class(str(image_path), backend=backend, local_files_only=True)
+        if kind != "image" and self._text_model is None:
             try:
-                self._image_model = _OpenVINOClipImageEncoder(
-                    image_path,
-                    compile_device,
-                    self.accelerator.ov_config(device),
-                )
+                self._text_model = load_text(text_path)
             except ModelUnavailable:
                 raise
             except Exception as exc:
                 raise VisualModelStageError(
-                    "image_encoder_compile", "画面语义图像 OpenVINO", exc
+                    "text_encoder_compile", "画面语义文本 OpenVINO", exc
                 ) from exc
-        else:
-            self._image_model = model_class(str(image_path), backend=backend, local_files_only=True)
-        try:
-            self._text_model = load_text(text_path)
-        except ModelUnavailable:
-            raise
-        except Exception as exc:
-            raise VisualModelStageError(
-                "text_encoder_compile", "画面语义文本 OpenVINO", exc
-            ) from exc
         reader = getattr(self.accelerator, "execution_devices_from", None)
         execution_devices = reader(self._image_model, self._text_model) if callable(reader) else [device]
         if device.upper().startswith("GPU") and not any(
@@ -355,7 +344,7 @@ class EmbeddingService:
         self.accelerator.fall_back("visual", error, stage="inference")
         self._image_model = None
         self._text_model = None
-        self._load()
+        self._load(kind)
         model = self._text_model if kind == "text" else self._image_model
         return model.encode([value], normalize_embeddings=True)[0]
 
@@ -375,7 +364,7 @@ class EmbeddingService:
                 index = int.from_bytes(digest[:2], "big") % self.dimensions
                 values[index] += 1 if digest[2] & 1 else -1
             return normalize(values)
-        self._load()
+        self._load("text")
         try:
             vector = self._text_model.encode([text], normalize_embeddings=True)[0]
         except Exception as exc:
@@ -389,7 +378,7 @@ class EmbeddingService:
         if self.settings.embedding_backend == "hash":
             sample = image.convert("RGB").resize((32, 32)).tobytes()
             return self._hash_vector(sample)
-        self._load()
+        self._load("image")
         converted = image.convert("RGB")
         try:
             vector = self._image_model.encode([converted], normalize_embeddings=True)[0]
@@ -408,7 +397,7 @@ class EmbeddingService:
             return []
         if self.settings.embedding_backend == "hash":
             return [self.encode_image(image) for image in images]
-        self._load()
+        self._load("image")
         opened: list[Image.Image] = []
         try:
             for image in images:
@@ -425,7 +414,7 @@ class EmbeddingService:
                 self.accelerator.fall_back("visual", exc, stage="inference")
                 self._image_model = None
                 self._text_model = None
-                self._load()
+                self._load("image")
                 vectors = self._image_model.encode(opened, normalize_embeddings=True)
             return [[float(value) for value in vector] for vector in vectors]
         finally:

@@ -3,6 +3,10 @@ package com.imagefind.mobile
 import android.app.Activity
 import android.content.Intent
 import android.content.Context
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import android.provider.OpenableColumns
 import android.os.Handler
 import android.os.Looper
 import android.net.Uri
@@ -20,14 +24,16 @@ import java.util.concurrent.ConcurrentHashMap
  * A tree picked with `ACTION_OPEN_DOCUMENT_TREE` is readable without any
  * storage permission, which is why folder upload uses SAF instead of walking a
  * POSIX path: on modern Android the app cannot list shared storage directly.
- * Selected documents are copied into the app's private staging directory from
- * native code, so a multi-GB file never travels through the method channel.
+ * Durable, seekable documents are opened directly for Dart file reads. Other
+ * providers use native staging so payload bytes never cross the method channel.
  */
 class SafFolderChannel(context: Context, private val activity: Activity? = context as? Activity) : MethodChannel.MethodCallHandler {
 
     companion object {
         const val CHANNEL = "imagefind/saf"
         const val PICK_TREE_REQUEST = 0x1F01
+        const val PICK_FILES_REQUEST = 0x1F02
+        const val SAVE_FILE_REQUEST = 0x1F03
 
         private val VIDEO_EXTENSIONS = setOf(
             "3gp", "asf", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg",
@@ -41,6 +47,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var pendingResult: MethodChannel.Result? = null
+    private var exportSource: File? = null
     private var stager: DocumentStagerFactory? = null
     private val io = Executors.newSingleThreadExecutor()
     private val cancelled = ConcurrentHashMap.newKeySet<String>()
@@ -56,7 +63,17 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         io.execute { work(reply) }
     }
 
-    fun close() { io.shutdown() }
+    private val handles = ConcurrentHashMap<String, ParcelFileDescriptor>()
+    private val hashes = UploadHashSessions()
+
+    fun close() {
+        hashes.close()
+        pendingResult?.error("activity-closed", "文件选择已关闭，请重试", null)
+        pendingResult = null
+        exportSource = null
+        io.execute { handles.values.forEach { it.close() }; handles.clear() }
+        io.shutdown()
+    }
 
     /** Owns the staging directory used by the Dart side. */
     fun interface DocumentStagerFactory {
@@ -69,8 +86,34 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "uploadHashStart" -> background(result) { reply ->
+                try {
+                    val path = requireNotNull(call.argument<String>("path"))
+                    val key = requireNotNull(call.argument<String>("key"))
+                    val size = requireNotNull(call.argument<Number>("size")).toLong()
+                    reply.success(hashes.start(key, size) {
+                        if (path.startsWith("content://"))
+                            context.contentResolver.openInputStream(Uri.parse(path)) ?: throw IOException("无法读取文件")
+                        else java.io.FileInputStream(path)
+                    })
+                } catch (error: Exception) {
+                    reply.error(if (error is IOException || error is SecurityException) "hash-read" else "hash-internal", error.message, null)
+                }
+            }
+            "uploadHashStatus" -> result.success(hashes.status(call.argument<String>("key") ?: ""))
+            "uploadHashPause" -> { hashes.pause(call.argument<String>("key") ?: ""); result.success(null) }
+            "uploadHashDispose" -> { hashes.dispose(call.argument<String>("key") ?: ""); result.success(null) }
+            "uploadHashForget" -> { hashes.forget(call.argument<String>("key") ?: ""); result.success(null) }
             "isSupported" -> result.success(true)
             "pickDirectory" -> pickDirectory(result)
+            "pickVideos" -> pickVideos(result)
+            "pickVideoFiles" -> pickVideos(result, fromFiles = true)
+            "saveDocument" -> saveDocument(call, result)
+            "openDocument" -> background(result) { openDocument(call.argument<String>("uri"), it) }
+            "closeDocument" -> background(result) {
+                handles.remove(call.argument<String>("handle"))?.close()
+                it.success(null)
+            }
             "listVideos" -> background(result) { listVideos(call.argument<String>("treeUri"), it) }
             "stageDocument" -> background(result) { stageDocument(call, it) }
             "cancelStage" -> { call.argument<String>("key")?.let { cancelled.add(it) }; result.success(null) }
@@ -98,28 +141,117 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         pickerActivity.startActivityForResult(intent, PICK_TREE_REQUEST)
     }
 
-    /** Returns the picked tree uri, or null when the user cancelled. */
+    private fun pickVideos(result: MethodChannel.Result, fromFiles: Boolean = false) {
+        val host = activity ?: run { result.error("no-activity", "请在应用中选择文件", null); return }
+        if (pendingResult != null) { result.error("busy", "已有文件选择正在进行", null); return }
+        pendingResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            // Browsing all documents exposes storage folders even on OEM
+            // pickers that route video/* straight into the media gallery.
+            type = if (fromFiles) "*/*" else "video/*"
+            putExtra(Intent.EXTRA_TITLE, if (fromFiles) "选择视频文件（可多选）" else "选择视频（可多选）")
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try { host.startActivityForResult(intent, PICK_FILES_REQUEST) }
+        catch (error: Exception) { pendingResult = null; result.error("picker-failed", error.message, null) }
+    }
+
+    private fun saveDocument(call: MethodCall, result: MethodChannel.Result) {
+        val host = activity ?: run { result.error("no-activity", "请在应用中保存备份", null); return }
+        if (pendingResult != null) { result.error("busy", "已有文件选择正在进行", null); return }
+        val source = call.argument<String>("path")?.let { File(it).canonicalFile }
+        if (source == null || !source.isFile || !source.path.startsWith(context.cacheDir.canonicalPath + File.separator)) {
+            result.error("bad-file", "备份临时文件不可用", null); return
+        }
+        pendingResult = result
+        exportSource = source
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/vnd.imagefind.backup"
+            putExtra(Intent.EXTRA_TITLE, call.argument<String>("filename") ?: source.name)
+        }
+        try { host.startActivityForResult(intent, SAVE_FILE_REQUEST) }
+        catch (error: Exception) { pendingResult = null; exportSource = null; result.error("picker-failed", error.message, null) }
+    }
+
     fun handleActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != PICK_TREE_REQUEST) return false
+        if (requestCode != PICK_TREE_REQUEST && requestCode != PICK_FILES_REQUEST && requestCode != SAVE_FILE_REQUEST) return false
         val result = pendingResult ?: return true
         pendingResult = null
-        val uri = data?.data
-        if (resultCode != Activity.RESULT_OK || uri == null) {
-            result.success(null)
+        val source = exportSource
+        exportSource = null
+        if (resultCode != Activity.RESULT_OK || data == null) { result.success(null); return true }
+        if (requestCode == SAVE_FILE_REQUEST) {
+            val uri = data.data
+            background(result) { reply ->
+                try {
+                    requireNotNull(source) { "备份临时文件不可用" }
+                    requireNotNull(uri) { "未选择保存位置" }
+                    val output = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("无法写入保存位置")
+                    output.use { sink -> source.inputStream().use { it.copyTo(sink, 1024 * 1024) } }
+                    reply.success(uri.toString())
+                } catch (error: Exception) {
+                    if (uri != null) try { DocumentsContract.deleteDocument(context.contentResolver, uri) } catch (_: Exception) {}
+                    reply.error("save-failed", error.message ?: "保存备份失败，请重试", null)
+                }
+            }
             return true
         }
-        try {
-            // Keep the grant across restarts so a queued folder can still be
-            // staged after the app was killed.
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        } catch (_: SecurityException) {
-            // A non-persistable grant still works for this process.
+        val uris = linkedSetOf<Uri>()
+        data.data?.let { uris.add(it) }
+        data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+        uris.forEach { uri ->
+            try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            catch (_: SecurityException) { /* A temporary grant will use the staging fallback. */ }
         }
-        result.success(uri.toString())
+        if (requestCode == PICK_TREE_REQUEST) result.success(uris.firstOrNull()?.toString())
+        else background(result) { reply ->
+            try {
+                reply.success(uris.map { uri ->
+                    var name = "video.mp4"
+                    var size = 0L
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                        if (it.moveToFirst()) { name = it.getString(0) ?: name; if (!it.isNull(1)) size = it.getLong(1) }
+                    }
+                    if (!isVideo(name) && context.contentResolver.getType(uri)?.startsWith("video/") != true) {
+                        throw IOException("请选择视频文件：$name 不是支持的视频")
+                    }
+                    mapOf("uri" to uri.toString(), "name" to name, "size" to size, "relativePath" to "")
+                })
+            } catch (error: Exception) { reply.error("read-failed", error.message, null) }
+        }
         return true
+    }
+
+    private fun openDocument(raw: String?, result: MethodChannel.Result) {
+        var descriptor: ParcelFileDescriptor? = null
+        try {
+            val uri = Uri.parse(requireNotNull(raw))
+            val durable = context.contentResolver.persistedUriPermissions.any { grant ->
+                grant.isReadPermission && (grant.uri == uri ||
+                    (DocumentsContract.isTreeUri(grant.uri) && DocumentsContract.isTreeUri(uri) &&
+                        grant.uri.authority == uri.authority &&
+                        DocumentsContract.getTreeDocumentId(grant.uri) == DocumentsContract.getTreeDocumentId(uri)))
+            }
+            if (!durable) { result.success(null); return }
+            descriptor = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("无法读取原文件")
+            Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_SET)
+            val size = descriptor.statSize
+            if (size <= 0) { descriptor.close(); result.success(null); return }
+            val path = "/proc/self/fd/${descriptor.fd}"
+            // Confirm Dart's file reader can reopen the descriptor before opting into direct access.
+            java.io.FileInputStream(path).use { it.channel.position(0) }
+            val handle = java.util.UUID.randomUUID().toString()
+            handles[handle] = descriptor
+            val stat = Os.fstat(descriptor.fileDescriptor)
+            result.success(mapOf("handle" to handle, "path" to path, "size" to size,
+                "identity" to "$uri:${stat.st_dev}:${stat.st_ino}:${stat.st_mtime}:${stat.st_ctime}"))
+        } catch (_: Exception) {
+            descriptor?.close()
+            result.success(null)
+        }
     }
 
     private fun listVideos(treeUri: String?, result: MethodChannel.Result) {

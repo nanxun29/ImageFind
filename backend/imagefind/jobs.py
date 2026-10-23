@@ -26,12 +26,12 @@ JOB_LANES = {
     "refresh_path": "transfer",
     "aria2_download": "download",
     "scan_source": "scan",
-    "set_video_cover": "scan",
+    "set_video_cover": "cover",
     "backup_export": "transfer",
 }
 LANE_KINDS = {
     lane: frozenset(kind for kind, value in JOB_LANES.items() if value == lane)
-    for lane in ("ai", "transfer", "download", "scan")
+    for lane in ("ai", "transfer", "download", "scan", "cover")
 }
 
 
@@ -723,6 +723,8 @@ class JobQueue:
                 conn.execute("UPDATE jobs SET cancel_requested=1,message='正在安全停止' WHERE id=?", (job_id,))
             else:
                 raise ValueError("该任务已经结束")
+        if row["kind"] == "set_video_cover" and row["status"] == "queued" and getattr(self, "cover_cancelled", None):
+            self.cover_cancelled(job_id)
         if self.events is not None:
             self.events.publish("jobs", job_id=job_id, action="cancel")
 
@@ -973,8 +975,13 @@ class JobQueue:
         lane_name = lane or "ai"
         if lane and allowed_kinds is None:
             allowed_kinds = LANE_KINDS[lane]
-        if self.governor is not None and self.governor.pressure_reason(lane=lane_name):
-            return None
+        if self.governor is not None:
+            reason = self.governor.pressure_reason(lane=lane_name)
+            if reason:
+                if lane_name == "cover":
+                    with self.db.transaction() as conn:
+                        conn.execute("UPDATE jobs SET pause_reason=?,message=? WHERE kind='set_video_cover' AND status='queued'", (reason, reason))
+                return None
         filters = ["status='queued'", "cancel_requested=0", "run_after<=?"]
         parameters: list[str] = [utcnow()]
         if allowed_kinds:
@@ -1074,6 +1081,11 @@ class JobQueue:
         finally:
             if gate is not None and admitted:
                 gate.leave()
+            if kind == "set_video_cover" and getattr(self, "cover_cancelled", None):
+                try:
+                    await asyncio.to_thread(self.cover_cancelled, job_id)
+                except Exception:
+                    logger.exception("Unable to clean cancelled cover job %s", job_id)
             self._clear_runtime_state(job_id)
             if self.events is not None:
                 self.events.publish("jobs", job_id=job_id, action="finished")

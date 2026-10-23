@@ -12,6 +12,7 @@ from PIL import Image
 
 from .ai import EmbeddingService, ModelUnavailable, difference_hash, hash_similarity
 from .database import Database
+from .search_timing import measure, search_trace
 from .text import chinese_variants, normalize_text, search_tokens
 
 
@@ -61,9 +62,7 @@ class SearchService:
         now = time.monotonic()
         session_id = uuid.uuid4().hex
         with self._session_guard:
-            self._sessions = {
-                key: value for key, value in self._sessions.items() if value[0] > now
-            }
+            self._sessions = {key: value for key, value in self._sessions.items() if value[0] > now}
             while len(self._sessions) >= 32:
                 oldest = min(self._sessions, key=lambda key: self._sessions[key][0])
                 self._sessions.pop(oldest, None)
@@ -81,7 +80,8 @@ class SearchService:
             except ModelUnavailable:
                 pass
         if image_path:
-            vector = self.embeddings.encode_image(image_path)
+            with measure("image_encoding_ms"):
+                vector = self.embeddings.encode_image(image_path)
             rankings.append([hit.id for hit in self.vectors.search("frames", vector, 500, source_ids)])
         return [item for ranking in rankings for item in ranking]
 
@@ -100,12 +100,10 @@ class SearchService:
         def quote(token: str) -> str:
             return f"'{token.replace(chr(39), chr(39) * 2)}'"
 
-        partial_query = " | ".join(quote(token) for token in dict.fromkeys(
-            token for tokens in variant_tokens for token in tokens
-        ))
-        complete_query = " | ".join(
-            f"({' & '.join(quote(token) for token in tokens)})" for tokens in variant_tokens
+        partial_query = " | ".join(
+            quote(token) for token in dict.fromkeys(token for tokens in variant_tokens for token in tokens)
         )
+        complete_query = " | ".join(f"({' & '.join(quote(token) for token in tokens)})" for tokens in variant_tokens)
         with self.db.read() as conn:
             frame_ids: dict[str, list[str]] = defaultdict(list)
             match_details: dict[str, list[dict]] = defaultdict(list)
@@ -126,17 +124,19 @@ class SearchService:
                     source_filter = f" AND v.source_id IN ({','.join('?' for _ in source_ids)})"
                     args.extend(source_ids)
                 rows = conn.execute(
-                    "SELECT e.id,e.video_id,coalesce(e.frame_id,nearest.id) AS resolved_frame_id,"
+                    "WITH matched AS MATERIALIZED (SELECT e.id,e.video_id,e.frame_id,"
                     "e.start_ms,e.end_ms,e.kind,e.raw_text,"
                     f"CASE WHEN ({phrase_checks}) THEN 3 "
                     "WHEN e.search_vector @@ to_tsquery('simple',?) THEN 2 ELSE 1 END AS match_tier,"
                     "ts_rank_cd(e.search_vector,to_tsquery('simple',?)) AS rank "
                     "FROM text_entries e JOIN videos v ON v.id=e.video_id "
-                    "LEFT JOIN LATERAL (SELECT f.id FROM frames f WHERE f.video_id=e.video_id "
-                    "ORDER BY abs(f.timestamp_ms-e.start_ms),f.id LIMIT 1) nearest ON TRUE "
                     "WHERE e.kind=? AND e.search_vector @@ to_tsquery('simple',?) AND v.available=1 "
                     + source_filter
-                    + " ORDER BY match_tier DESC,rank DESC,e.start_ms LIMIT 500",
+                    + " ORDER BY match_tier DESC,rank DESC,e.start_ms,e.id LIMIT 500) "
+                    "SELECT e.*,coalesce(e.frame_id,nearest.id) AS resolved_frame_id FROM matched e "
+                    "LEFT JOIN LATERAL (SELECT f.id FROM frames f WHERE e.frame_id IS NULL AND f.video_id=e.video_id "
+                    "ORDER BY abs(f.timestamp_ms-e.start_ms),f.id LIMIT 1) nearest ON TRUE "
+                    "ORDER BY e.match_tier DESC,e.rank DESC,e.start_ms,e.id",
                     args,
                 ).fetchall()
                 for row in rows:
@@ -168,8 +168,11 @@ class SearchService:
             rows = conn.execute(
                 "SELECT DISTINCT f.frame_id FROM people p JOIN faces f ON f.person_id=p.id "
                 "JOIN videos v ON v.id=f.video_id WHERE p.is_named=1 AND p.hidden=0 "
-                + ("AND (p.normalized_name = ? OR lower(p.name) = lower(?)) AND v.available=1 " if exact else
-                   "AND (p.normalized_name ILIKE ? OR p.name ILIKE ?) AND v.available=1 ")
+                + (
+                    "AND (p.normalized_name = ? OR lower(p.name) = lower(?)) AND v.available=1 "
+                    if exact
+                    else "AND (p.normalized_name ILIKE ? OR p.name ILIKE ?) AND v.available=1 "
+                )
                 + source_filter
                 + " LIMIT 500",
                 args,
@@ -201,9 +204,7 @@ class SearchService:
                 "AS frame_id FROM videos v LEFT JOIN video_metadata vm ON vm.video_id=v.id "
                 "LEFT JOIN video_actors va ON va.video_id=v.id LEFT JOIN actors a ON a.id=va.actor_id "
                 "LEFT JOIN video_tags vt ON vt.video_id=v.id LEFT JOIN tags t ON t.id=vt.tag_id "
-                "WHERE v.available=1 AND " + condition
-                + source_filter
-                + " LIMIT 500",
+                "WHERE v.available=1 AND " + condition + source_filter + " LIMIT 500",
                 args,
             ).fetchall()
         return [row["frame_id"] for row in rows if row["frame_id"]]
@@ -220,7 +221,11 @@ class SearchService:
                 scores[item_id] += 1 / (constant + rank)
         return scores
 
-    def search(
+    def search(self, **kwargs) -> dict:
+        with search_trace():
+            return self._search(**kwargs)
+
+    def _search(
         self,
         *,
         text: str | None,
@@ -261,8 +266,7 @@ class SearchService:
             compact = "".join(character for character in text.strip() if character.isalnum())
             cjk_count = sum("\u3400" <= character <= "\u9fff" for character in compact)
             short_exact = bool(compact) and (
-                (cjk_count == len(compact) and cjk_count < 2)
-                or (cjk_count == 0 and len(compact) < 3)
+                (cjk_count == len(compact) and cjk_count < 2) or (cjk_count == 0 and len(compact) < 3)
             )
             text_kinds = set()
             if "ocr" in allowed_types and not short_exact:
@@ -271,7 +275,8 @@ class SearchService:
                 text_kinds.add("subtitle")
             if "metadata" in allowed_types and not short_exact:
                 text_kinds.update(("filename", "path"))
-            text_rankings, text_details = self._text_rankings(text, source_ids, text_kinds)
+            with measure("text_matching_ms"):
+                text_rankings, text_details = self._text_rankings(text, source_ids, text_kinds)
             for frame_id, details in text_details.items():
                 match_details[frame_id].extend(details)
             for kind, ranking in text_rankings.items():
@@ -283,7 +288,8 @@ class SearchService:
                 add_ranking("metadata", self._metadata_ranking(text, source_ids, exact=short_exact))
             if "visual" in allowed_types and not short_exact:
                 try:
-                    vector = self.embeddings.encode_text(text)
+                    with measure("text_encoding_ms"):
+                        vector = self.embeddings.encode_text(text)
                     add_ranking(
                         "semantic",
                         [hit.id for hit in self.vectors.search("frames", vector, 500, source_ids)],
@@ -296,11 +302,13 @@ class SearchService:
                 raise ValueError("以图搜索必须启用画面语义类型")
             with Image.open(image_path) as image:
                 query_hash = difference_hash(image)
-            vector = self.embeddings.encode_image(image_path)
+            with measure("image_encoding_ms"):
+                vector = self.embeddings.encode_image(image_path)
             add_ranking(
                 "image",
                 [hit.id for hit in self.vectors.search("frames", vector, 800, source_ids)],
             )
+        merge_started = time.perf_counter()
         scores = self._rrf(rankings)
         if not scores:
             return {"items": [], "next_cursor": None, "total_candidates": 0}
@@ -336,8 +344,7 @@ class SearchService:
                 "vm.catalog_code,v.source_key,"
                 "v.duration_ms,v.width,v.height,v.source_id,v.updated_at,s.name AS source_name,s.kind AS source_kind "
                 "FROM frames f JOIN videos v ON v.id=f.video_id JOIN sources s ON s.id=v.source_id "
-                "LEFT JOIN video_metadata vm ON vm.video_id=v.id WHERE "
-                + " AND ".join(where),
+                "LEFT JOIN video_metadata vm ON vm.video_id=v.id WHERE " + " AND ".join(where),
                 args,
             ).fetchall()
         candidates = []
@@ -404,4 +411,8 @@ class SearchService:
             item["playback_url"] = f"/api/v1/videos/{item['video_id']}/stream"
             item.pop("thumbnail_path", None)
             item.pop("perceptual_hash", None)
+        from .search_timing import timings
+
+        if timings.get() is not None:
+            timings.get()["result_merge_ms"] = (time.perf_counter() - merge_started) * 1000
         return self._store_page(merged, limit)

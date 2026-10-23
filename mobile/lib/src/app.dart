@@ -92,6 +92,8 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
       GoRoute(
         path: '/player/:id',
         builder: (_, state) => PlayerScreen(
+          key: ValueKey(state.uri.toString()),
+          collectionId: state.uri.queryParameters['collection'],
           videoId: state.pathParameters['id']!,
           initialVideo: state.extra is VideoRecord
               ? state.extra! as VideoRecord
@@ -99,6 +101,7 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
           startMs: int.tryParse(state.uri.queryParameters['t'] ?? '') ?? 0,
         ),
       ),
+      GoRoute(path: '/favorites', builder: (_, _) => const FavoritesScreen()),
       GoRoute(path: '/workbench', builder: (_, _) => const WorkbenchScreen()),
       GoRoute(
         path: '/manage/:section',
@@ -152,7 +155,7 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
     ref.watch(eventSyncProvider);
     // Kept alive app-wide so a cold start reconnects interrupted uploads
     // instead of leaving them on the server until their staging space expires.
-    ref.watch(deviceUploadProvider);
+    ref.watch(deviceUploadProvider.notifier);
     final themeMode = ref.watch(themeModeProvider);
     return MaterialApp.router(
       title: 'ImageFind',

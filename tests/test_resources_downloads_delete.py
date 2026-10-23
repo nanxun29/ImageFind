@@ -52,7 +52,7 @@ def test_resource_governor_hysteresis_and_manual_pause(tmp_path: Path, monkeypat
     sample["cpu_percent"] = 50
     assert governor.pressure_reason() is None
     governor.set_manual_pause(True)
-    assert governor.pressure_reason() == "管理员已暂停后台任务"
+    assert governor.pressure_reason() == "管理员已暂停 AI 与扫描"
     governor.set_manual_pause(False)
     assert governor.pressure_reason() is None
 
@@ -139,8 +139,16 @@ def test_resource_governor_prioritizes_transfer_and_download_under_cpu_pressure(
     assert "CPU" in governor.pressure_reason(lane="scan")
 
     governor.set_manual_pause(True)
-    for lane in ("ai", "transfer", "download", "scan"):
-        assert governor.pressure_reason(lane=lane) == "管理员已暂停后台任务"
+    for lane in ("ai", "scan"):
+        assert governor.pressure_reason(lane=lane) == "管理员已暂停 AI 与扫描"
+    for lane in ("transfer", "download"):
+        assert governor.pressure_reason(lane=lane) is None
+    governor.set_manual_transfer_pause(True)
+    for lane in ("transfer", "download"):
+        assert governor.pressure_reason(lane=lane) == "管理员已暂停传输任务"
+    governor.set_manual_transfer_pause(False)
+    assert governor.pressure_reason(lane="transfer") is None
+    assert governor.pressure_reason(lane="ai") == "管理员已暂停 AI 与扫描"
 
 
 def test_running_ai_does_not_pause_itself_on_its_own_cpu_load(tmp_path: Path, monkeypatch):
@@ -175,7 +183,7 @@ def test_resource_api_and_aria2_unavailable(tmp_path: Path, monkeypatch):
             status = await client.get("/api/v1/system/resources", headers=headers)
             assert status.status_code == 200
             assert status.json()["profile"] == "balanced"
-            assert set(status.json()["lanes"]) == {"ai", "transfer", "download", "scan"}
+            assert set(status.json()["lanes"]) == {"ai", "transfer", "download", "scan", "cover"}
             assert status.json()["database"]["engine"] == "postgresql"
             assert status.json()["database"]["journal_mode"] == "server"
             assert status.json()["database"]["writer_queue_depth"] >= 0

@@ -28,6 +28,18 @@ android {
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
+        ndk {
+            val requested = (project.findProperty("target-platform") as? String)
+                ?.split(",") ?: listOf("android-arm", "android-arm64", "android-x64")
+            abiFilters += requested.mapNotNull { platform ->
+                when (platform) {
+                    "android-arm" -> "armeabi-v7a"
+                    "android-arm64" -> "arm64-v8a"
+                    "android-x64" -> "x86_64"
+                    else -> null
+                }
+            }
+        }
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -40,6 +52,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    // Flutter provides build-type defaults; explicitly apply the requested
+    // ABIs there too so helper libraries cannot advertise unsupported CPUs.
+    buildTypes.forEach { type ->
+        type.ndk.abiFilters.clear()
+        type.ndk.abiFilters.addAll(defaultConfig.ndk.abiFilters)
     }
 
     packaging {

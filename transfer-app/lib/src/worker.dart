@@ -1,0 +1,805 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'cloud139.dart';
+import 'crypt_writer.dart';
+import 'crypt_names.dart';
+import 'direct_media.dart';
+import 'queue_store.dart';
+import 'saf_documents.dart';
+import 'system_api.dart';
+import 'upload_api.dart';
+import 'transfer_progress.dart';
+
+const workerChannel = MethodChannel('imagefind/transfer_worker');
+const terminalStates = {
+  'completed',
+  'registered',
+  'deduplicated',
+  'cancelled',
+  'deleting',
+};
+bool pendingTask(Map<String, dynamic> task) =>
+    !terminalStates.contains(task['status']) &&
+    !{'paused', 'failed'}.contains(task['status']);
+
+Future<void> startTransferWorker() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final worker = TransferWorker(await QueueStore.open());
+  await worker.initialize();
+  workerChannel.setMethodCallHandler(
+    (call) => worker.handle(
+      call.method,
+      Map<String, dynamic>.from(call.arguments as Map? ?? {}),
+    ),
+  );
+  await workerChannel.invokeMethod<dynamic>('ready');
+}
+
+class TransferWorker {
+  TransferWorker(this.store);
+  final QueueStore store;
+  final api = TransferApi();
+  Map<String, dynamic> config = {};
+  final running = <String, UploadCancellationToken>{};
+  final cloudClients = <String, Cloud139>{};
+  final stager = PlatformDocumentStager();
+  bool switching = false;
+  bool connected = false,
+      wifi = false,
+      leased = false,
+      closed = false,
+      ticking = false;
+  int epoch = 0;
+  Timer? timer;
+  DateTime lastMediaPoll = DateTime(2000);
+  Future<void> initialize() async {
+    await reload();
+    for (final row in store.all()) {
+      if (pendingTask(row)) {
+        row['status'] = 'waiting_system';
+        store.put(row);
+      }
+    }
+    timer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(tick()),
+    );
+  }
+
+  Future<void> stopRunning() async {
+    switching = true;
+    for (final token in running.values) {
+      token.cancel();
+    }
+    while (running.isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> reload() async {
+    final nextApi = TransferApi();
+    await nextApi.restore();
+    final nextConfig = Map<String, dynamic>.from(
+      jsonDecode(
+            await TransferApi.storage.read(key: 'transfer_binding') ?? '{}',
+          )
+          as Map,
+    );
+    if (nextApi.root != api.root ||
+        nextConfig['binding_id'] != config['binding_id'])
+      await stopRunning();
+    api.root = nextApi.root;
+    api.session = nextApi.session;
+    config = nextConfig;
+    switching = false;
+  }
+
+  bool owned(Map<String, dynamic> row) =>
+      row['server'] == api.root &&
+      row['source_id'] == config['source_id'] &&
+      row['cloud_root_id'] == config['cloud_root_id'] &&
+      row['cloud_account'] == config['cloud_account'];
+  String? blocked(Map<String, dynamic> row) {
+    if (api.root.isEmpty || !owned(row)) return 'login_required';
+    if (!connected) return 'offline';
+    if (!wifi && row['cellular'] != true) return 'waiting_wifi';
+    if (!leased) return 'waiting_system';
+    return null;
+  }
+
+  Future<dynamic> handle(String method, Map<String, dynamic> args) async {
+    if (method == 'shutdown') {
+      closed = true;
+      timer?.cancel();
+      for (final token in running.values) {
+        token.cancel();
+      }
+      while (running.isNotEmpty || ticking) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      store.close();
+      return null;
+    }
+    if (method == 'network') {
+      epoch = (args['epoch'] as num?)?.toInt() ?? 0;
+      connected = args['connected'] == true;
+      wifi = args['wifi'] == true;
+      leased = args['leased'] == true;
+      for (final row in store.all()) {
+        if (running.containsKey(row['id']) && blocked(row) != null)
+          running[row['id']]?.cancel();
+      }
+    }
+    if (method == 'bind' ||
+        (method == 'command' && args['action'] == 'refresh'))
+      await reload();
+    if (method == 'command') {
+      final action = args['action'];
+      if (action == 'add') {
+        final rows = args['tasks'] as List;
+        for (final raw in rows) {
+          final row = Map<String, dynamic>.from(raw as Map);
+          row.addAll({
+            'server': api.root,
+            'binding_id': config['binding_id'],
+            'source_id': config['source_id'],
+            'cloud_account': config['cloud_account'],
+            'cloud_root_id': config['cloud_root_id'],
+            'status': 'queued',
+            'done': 0,
+          });
+          if (config['binding_id'] == null || api.root.isEmpty)
+            throw StateError('请先完成库目录绑定');
+          store.put(row);
+        }
+      } else if (action == 'deleteTasks') {
+        for (final id in (args['keys'] as List? ?? [])) {
+          final row = store.get('$id');
+          if (row == null) continue;
+          row['status_before_delete'] = row['status'];
+          row.remove('error');
+          if (!owned(row) && !canDeleteOffline(row))
+            row['error'] = '请连接任务所属媒体库后继续清理';
+          row['status'] = 'deleting';
+          row['delete_local'] = args['delete_local'] == true;
+          store.put(row);
+          running[row['id']]?.cancel();
+        }
+      } else if (action == 'pauseAll' || action == 'cancelAll') {
+        for (final row in store.all()) {
+          if (!terminalStates.contains(row['status']))
+            await change(row, action == 'pauseAll' ? 'paused' : 'cancelled');
+        }
+      } else if (action == 'sessionLost') {
+        await stopRunning();
+        api.root = '';
+        api.session = {};
+        config = {};
+        switching = false;
+      } else if (args['key'] != null) {
+        final row = store.get('${args['key']}');
+        if (row != null) {
+          if (action == 'destinationLabel') {
+            row['destination_label'] = args['label'];
+            row['collection_id'] = args['collection_id'];
+            row['collection_parent_id'] = args['parent_id'];
+            row.remove('organization_error');
+            store.put(row);
+          }
+          if (action == 'pause') await change(row, 'paused');
+          if (action == 'cancel') await change(row, 'cancelled');
+          if (action == 'resume' && !terminalStates.contains(row['status'])) {
+            row['status'] = 'queued';
+            row.remove('error');
+            store.put(row);
+          }
+          if (action == 'cellular') {
+            row['cellular'] = args['allowed'] == true;
+            store.put(row);
+          }
+        }
+      }
+    }
+    await tick();
+    return null;
+  }
+
+  Future<void> change(Map<String, dynamic> row, String status) async {
+    if (status == 'cancelled' && row['promoted'] == true) return;
+    row['status'] = status;
+    store.put(row);
+    running[row['id']]?.cancel();
+    if (status == 'cancelled')
+      unawaited(
+        cleanup(row).catchError((Object _) {
+          row['cleanup_pending'] = true;
+          save(row);
+        }),
+      );
+  }
+
+  bool canDeleteOffline(Map<String, dynamic> row) =>
+      row['kind'] == 'download' ||
+      {'registered', 'deduplicated'}.contains(row['status_before_delete']);
+
+  Future<void> deleteTask(Map<String, dynamic> row) async {
+    if (row['kind'] == 'upload' &&
+        row['promoted'] != true &&
+        !{'registered', 'deduplicated'}.contains(row['status_before_delete'])) {
+      if (row['cloud_session'] is Map &&
+          row['cloud_session']['fileId'] != null) {
+        final provider = await cloud(row);
+        try {
+          await provider.trash('${row['cloud_session']['fileId']}');
+        } finally {
+          provider.close();
+        }
+      }
+      if (row['registration_id'] != null)
+        await api.request(
+          'direct-transfers/${row['registration_id']}',
+          method: 'DELETE',
+        );
+    }
+    if (row['kind'] == 'upload' &&
+        row['promoted'] == true &&
+        row['registration_id'] != null &&
+        row['status_before_delete'] != 'registered') {
+      await api.map(
+        'direct-transfers/${row['registration_id']}/complete',
+        method: 'POST',
+        data: {
+          'cloud_file_id': row['cloud_session']['fileId'],
+          'ciphertext_sha256': row['cipher_sha'],
+        },
+      );
+    }
+    final dir = await store.directory(row['id'] as String);
+    if (row['kind'] == 'download' &&
+        row['download_path'] != null &&
+        row['delete_local'] != true) {
+      final file = File(row['download_path'] as String);
+      if (await file.exists()) {
+        final base = await getApplicationSupportDirectory();
+        final retained = Directory('${base.path}/downloads');
+        await retained.create(recursive: true);
+        await file.rename('${retained.path}/${row['id']}-${row['name']}');
+      }
+    }
+    if (row['kind'] == 'upload') await discardLocal(row);
+    if (await dir.exists()) await dir.delete(recursive: true);
+    store.delete(row['id'] as String);
+  }
+
+  Future<Cloud139> cloud(Map<String, dynamic> row) =>
+      Cloud139.restore(expectedAccount: '${row['cloud_account']}');
+
+  Future<void> cleanup(Map<String, dynamic> row) async {
+    while (running.containsKey(row['id'])) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (!owned(row)) return;
+    final provider = await cloud(row);
+    try {
+      if (row['promoted'] != true &&
+          row['cloud_session'] is Map &&
+          row['cloud_session']['fileId'] != null)
+        await provider.trash('${row['cloud_session']['fileId']}');
+      if (row['registration_id'] != null && row['promoted'] != true)
+        await api.request(
+          'direct-transfers/${row['registration_id']}',
+          method: 'DELETE',
+        );
+      row['cleanup_pending'] = false;
+      final dir = await store.directory(row['id'] as String);
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {
+      row['cleanup_pending'] = true;
+    } finally {
+      provider.close();
+      final current = store.get(row['id'] as String);
+      if (current != null && current['status'] != 'deleting') store.put(row);
+    }
+  }
+
+  Future<void> tick() async {
+    if (closed || ticking || switching) return;
+    ticking = true;
+    try {
+      for (final row in store.all().where(
+        (r) => r['status'] == 'deleting' && (owned(r) || canDeleteOffline(r)),
+      )) {
+        if ((row['delete_retry_at'] as int? ?? 0) >
+            DateTime.now().millisecondsSinceEpoch)
+          continue;
+        if (!running.containsKey(row['id'])) {
+          try {
+            await deleteTask(row);
+          } catch (_) {
+            row['error'] = '清理失败，联网后自动重试';
+            row['delete_retry_at'] =
+                DateTime.now().millisecondsSinceEpoch + 30000;
+            store.put(row);
+          }
+        }
+      }
+      for (final row in store.all().reversed) {
+        if (!pendingTask(row) || running.containsKey(row['id'])) continue;
+        final reason = blocked(row);
+        if (reason != null) {
+          row['status'] = reason;
+          store.put(row);
+          continue;
+        }
+        if ((row['retry_at'] as int? ?? 0) >
+            DateTime.now().millisecondsSinceEpoch)
+          continue;
+        if (running.length >= 2) break;
+        final token = UploadCancellationToken();
+        running[row['id'] as String] = token;
+        unawaited(run(row, token));
+      }
+      if (connected &&
+          DateTime.now().difference(lastMediaPoll).inSeconds >= 15) {
+        lastMediaPoll = DateTime.now();
+        for (final row in store.all()) {
+          if (!{'registered', 'deduplicated'}.contains(row['status']) ||
+              row['registration_id'] == null ||
+              !owned(row))
+            continue;
+          try {
+            final state = await api.map(
+              'direct-transfers/${row['registration_id']}',
+            );
+            row['media_status'] = state['media_status'] ?? 'pending';
+            row['video_id'] = state['video_id'];
+            row['organization_error'] = state['organization_error'];
+            store.put(row);
+          } catch (_) {
+            /* File transfer is already committed. */
+          }
+        }
+      }
+      await publish();
+    } catch (error) {
+      debugPrint('Transfer worker: ${error.runtimeType}');
+    } finally {
+      ticking = false;
+    }
+  }
+
+  Future<void> publish() async {
+    if (closed) return;
+    final rows = store.all();
+    final pending = rows
+        .where((r) => owned(r) && (pendingTask(r) || r['status'] == 'deleting'))
+        .toList();
+    Map<String, dynamic> summary(String kind) {
+      final items = rows
+          .where(
+            (r) => owned(r) && r['kind'] == kind && r['status'] != 'cancelled',
+          )
+          .toList();
+      final size = items.fold<int>(
+        0,
+        (n, r) => n + ((r['size'] as num?)?.toInt() ?? 0),
+      );
+      final done = items.fold<int>(
+        0,
+        (n, r) => n + ((r['done'] as num?)?.toInt() ?? 0),
+      );
+      return {
+        'count': items.length,
+        'pending': items.where(pendingTask).length,
+        'failed': items.where((r) => r['status'] == 'failed').length,
+        'totalBytes': size,
+        'doneBytes': done,
+        'bytesPerSecond': items.fold<double>(
+          0,
+          (n, r) => n + ((r['speed'] as num?)?.toDouble() ?? 0),
+        ),
+        'percent': size == 0 ? 0 : (100 * done / size).clamp(0, 100).round(),
+        'indeterminate': size == 0,
+      };
+    }
+
+    await workerChannel.invokeMethod<void>('progress', {
+      'tasks': rows,
+      'networkEpoch': epoch,
+      'active': running.length,
+      'runnable': pending.where((r) => blocked(r) == null).length,
+      'wifiPending': pending.where((r) => r['cellular'] != true).length,
+      'cellularPending': pending.where((r) => r['cellular'] == true).length,
+      'uploadProgress': summary('upload'),
+      'downloadProgress': summary('download'),
+    });
+  }
+
+  void save(Map<String, dynamic> row, {String? status}) {
+    final latest = store.get(row['id'] as String);
+    if (latest == null) return;
+    if ({'paused', 'cancelled', 'deleting'}.contains(latest['status']))
+      row['status'] = latest['status'];
+    else if (status != null) {
+      if (row['status'] != status) {
+        row['speed'] = null;
+        row['speed_sample_at'] = null;
+      }
+      row['status'] = status;
+    }
+    if (latest['status'] == 'deleting') {
+      row['delete_local'] = latest['delete_local'];
+      row['status_before_delete'] = latest['status_before_delete'];
+    }
+    row['cellular'] = latest['cellular'] ?? row['cellular'];
+    store.put(row);
+  }
+
+  Future<void> run(
+    Map<String, dynamic> row,
+    UploadCancellationToken token,
+  ) async {
+    Cloud139? provider;
+    Timer? heartbeat;
+    try {
+      provider = await cloud(row);
+      cloudClients[row['id'] as String] = provider;
+      if (row['kind'] == 'download') {
+        await download(row, provider, token);
+        return;
+      }
+      final dir = await store.directory(row['id'] as String);
+      File? source;
+      if (row['cipher_sha'] == null && row['promoted'] != true) {
+        save(row, status: 'preparing');
+        if (row['local_path'] == null) {
+          token.onCancel(() {
+            unawaited(stager.cancel(row['id'] as String));
+          });
+          row['local_path'] = await stager.stage(
+            key: row['id'] as String,
+            uri: row['uri'] as String,
+            filename: row['name'] as String,
+          );
+          save(row);
+        }
+        source = File(row['local_path'] as String);
+        if (row['plain_sha'] == null) {
+          save(row, status: 'hashing');
+          final stream = source.openRead().map((bytes) {
+            if (token.isCancelled) throw const UploadPaused();
+            return bytes;
+          });
+          row['plain_sha'] = (await sha256.bind(stream).first).toString();
+          row['size'] = await source.length();
+          save(row);
+        }
+      }
+      if (token.isCancelled) throw const UploadPaused();
+      if (row['registration_id'] == null) {
+        final plan = await api.map(
+          'direct-transfers/prepare',
+          method: 'POST',
+          data: {
+            'client_id': row['id'],
+            'binding_id': row['binding_id'],
+            'source_id': row['source_id'],
+            'directory': row['directory'] ?? '',
+            'collection_id': row['collection_id'],
+            'collection_parent_id': row['collection_parent_id'],
+            'filename': row['name'],
+            'plaintext_sha256': row['plain_sha'],
+            'plaintext_size': row['size'],
+          },
+        );
+        if (plan['status'] == 'deduplicated') {
+          row['existing_path'] = plan['target_key'];
+          row['registration_id'] = plan['registration_id'];
+          row['done'] = row['size'];
+          save(row, status: 'deduplicated');
+          await discardLocal(row);
+          return;
+        }
+        if (plan['status'] == 'waiting_duplicate') {
+          row['retry_at'] = DateTime.now()
+              .add(const Duration(seconds: 30))
+              .millisecondsSinceEpoch;
+          save(row, status: 'waiting_duplicate');
+          return;
+        }
+        row.addAll({
+          'registration_id': plan['id'],
+          'physical_key': plan['physical_key'],
+          'target_key': plan['target_key'],
+          'key_version': plan['key_version'],
+        });
+        save(row);
+      }
+      await api.map(
+        'direct-transfers/${row['registration_id']}/heartbeat',
+        method: 'POST',
+      );
+      heartbeat = Timer.periodic(const Duration(minutes: 5), (_) async {
+        try {
+          await api.map(
+            'direct-transfers/${row['registration_id']}/heartbeat',
+            method: 'POST',
+          );
+        } catch (_) {
+          token.cancel();
+        }
+      });
+      final config = await api.crypto(row['source_id'] as String);
+      if (config['key_version'] != row['key_version'])
+        throw StateError('密钥版本已变化，请重新绑定并创建任务');
+      final localPhysical = await encodePath(
+        config,
+        row['target_key'] as String,
+      );
+      if (localPhysical != row['physical_key'])
+        throw StateError('手机与系统的路径加密配置不一致');
+      var encrypted = File('${dir.path}/payload.crypt');
+      if (row['cipher_sha'] == null) {
+        save(row, status: 'encrypting');
+        num? free;
+        try {
+          free = await const MethodChannel(
+            'imagefind/transfer_permissions',
+          ).invokeMethod<num>('freeBytes');
+          if (free == null || free < 0) throw StateError('空间查询无效');
+        } catch (_) {
+          throw StateError('无法查询手机可用空间，请重试');
+        }
+        if (free < encryptedSize(row['size'] as int) + 32 * 1024 * 1024)
+          throw StateError('手机空间不足，无法准备加密文件');
+        final nonce = row['nonce'] == null
+            ? List.generate(24, (_) => Random.secure().nextInt(256))
+            : base64Decode(row['nonce'] as String);
+        row['nonce'] = base64Encode(nonce);
+        save(row);
+        if (config['encoding'] == 'identity') {
+          encrypted = source!;
+          row['cipher_path'] = source.path;
+          row['cipher_sha'] = row['plain_sha'];
+        } else {
+          var lastPreparationSave = DateTime.now();
+          row['cipher_sha'] = await encryptVideo(
+            source: source!,
+            output: encrypted,
+            expectedPlainSha: row['plain_sha'] as String,
+            keyBytes: base64Decode(config['crypt']['data_key_b64'] as String),
+            nonce: Uint8List.fromList(nonce),
+            token: token,
+            progress: (n, total) {
+              row['preparation_progress'] = n / total;
+              if (DateTime.now()
+                      .difference(lastPreparationSave)
+                      .inMilliseconds >=
+                  1000) {
+                save(row);
+                lastPreparationSave = DateTime.now();
+              }
+            },
+          );
+          row['cipher_path'] = encrypted.path;
+        }
+        save(row);
+      } else {
+        encrypted = File(row['cipher_path'] as String);
+      }
+      if (token.isCancelled) throw const UploadPaused();
+      if (row['promoted'] != true) {
+        final stageName = '.imagefind-upload-${row['id']}';
+        final staging = await provider.directory(
+          row['cloud_root_id'] as String,
+          stageName,
+          create: true,
+        );
+        final physical = row['physical_key'] as String;
+        final fileName = physical.split('/').last;
+        final session = Map<String, dynamic>.from(
+          row['cloud_session'] as Map? ?? {},
+        );
+        row['cloud_session'] = session;
+        save(row, status: 'uploading');
+        var last = DateTime.now();
+        final rate = TransferRate()
+          ..sample((row['done'] as num?)?.toInt() ?? 0);
+        await provider.upload(
+          encrypted,
+          staging,
+          fileName,
+          row['cipher_sha'] as String,
+          session,
+          token: token,
+          checkpoint: () async {
+            save(row);
+          },
+          progress: (n, total) {
+            final now = DateTime.now();
+            row['done'] = ((row['size'] as int) * n / total).floor();
+            rate.sample(row['done'] as int);
+            if (now.difference(last).inMilliseconds >= 1000) {
+              row['speed'] = rate.bytesPerSecond;
+              row['speed_sample_at'] = now.millisecondsSinceEpoch;
+              last = now;
+              save(row);
+            }
+          },
+        );
+        if (token.isCancelled) throw const UploadPaused();
+        await api.map(
+          'direct-transfers/${row['registration_id']}/heartbeat',
+          method: 'POST',
+        );
+        final parts = physical.split('/');
+        parts.removeLast();
+        final target = await provider.directory(
+          row['cloud_root_id'] as String,
+          parts.join('/'),
+          create: true,
+        );
+        final existing = await provider.child(target, fileName);
+        if (existing != null && existing['fileId'] != session['fileId'])
+          throw StateError('目标文件已存在，已保留暂存文件，请重新选择目标');
+        if (token.isCancelled) throw const UploadPaused();
+        if (existing == null)
+          await provider.move('${session['fileId']}', target);
+        row['promoted'] = true;
+        save(row, status: 'registering');
+        // Empty temporary folders may be removed independently of final file registration.
+        try {
+          await provider.trash(staging);
+        } catch (_) {
+          /* Empty folder only. */
+        }
+      }
+      save(row, status: 'registering');
+      final receipt = await api.map(
+        'direct-transfers/${row['registration_id']}/complete',
+        method: 'POST',
+        data: {
+          'cloud_file_id': row['cloud_session']['fileId'],
+          'ciphertext_sha256': row['cipher_sha'],
+        },
+      );
+      row['media_status'] = receipt['media_status'] ?? 'pending';
+      row['done'] = row['size'];
+      row['speed'] = 0;
+      save(row, status: 'registered');
+      await discardLocal(row);
+    } catch (error) {
+      final state = store.get(row['id'] as String)?['status'];
+      if ({'paused', 'cancelled'}.contains(state)) {
+        row['status'] = state;
+        save(row);
+      } else if (token.isCancelled)
+        save(row, status: blocked(row) ?? 'waiting_system');
+      else {
+        row['error'] = errorMessage(error);
+        row['speed'] = 0;
+        final retryable =
+            error is SocketException ||
+            (error is DioException &&
+                (error.response == null ||
+                    {
+                      408,
+                      409,
+                      429,
+                      500,
+                      502,
+                      503,
+                      504,
+                    }.contains(error.response?.statusCode)));
+        final retries = (row['retries'] as int? ?? 0) + 1;
+        row['retries'] = retries;
+        if ((row['promoted'] == true || retryable) && retries <= 8) {
+          row['retry_at'] = DateTime.now()
+              .add(Duration(seconds: min(300, 2 << retries)))
+              .millisecondsSinceEpoch;
+          save(
+            row,
+            status: row['promoted'] == true ? 'registering' : 'retrying',
+          );
+        } else
+          save(row, status: 'failed');
+      }
+    } finally {
+      heartbeat?.cancel();
+      provider?.close();
+      cloudClients.remove(row['id']);
+      running.remove(row['id']);
+      if (!closed) await publish();
+    }
+  }
+
+  Future<void> discardLocal(Map<String, dynamic> row) async {
+    for (final path in [
+      row['local_path'],
+      row['cipher_path'],
+    ].whereType<String>().toSet()) {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    }
+  }
+
+  Future<void> download(
+    Map<String, dynamic> row,
+    Cloud139 provider,
+    UploadCancellationToken token,
+  ) async {
+    if (row['video_id'] != null && row['key'] == null) {
+      final resolved = await api.map(
+        'direct-transfers/catalog/videos/${row['video_id']}?source_id=${Uri.encodeComponent(row['source_id'] as String)}',
+      );
+      row['key'] = resolved['key'];
+      row['size'] = resolved['size'];
+      row['name'] = resolved['name'];
+      store.put(row);
+    }
+    final config = await api.crypto(row['source_id'] as String);
+    final physical = await encodePath(config, row['key'] as String);
+    final pieces = physical.split('/');
+    final fileName = pieces.removeLast();
+    final parent = await provider.directory(
+      row['cloud_root_id'] as String,
+      pieces.join('/'),
+    );
+    final file = await provider.child(parent, fileName);
+    if (file == null || file['type'] == 'folder') throw StateError('网盘文件不存在');
+    Future<DirectAccessManifest> manifest() async {
+      final current = await api.crypto(row['source_id'] as String);
+      if (current['key_version'] != config['key_version'])
+        throw StateError('下载期间库密钥已变化');
+      return DirectAccessManifest.fromJson({
+        'encoding': current['encoding'],
+        'url': await provider.downloadUrl('${file['fileId']}'),
+        'headers': <String, String>{},
+        'file_name': row['name'],
+        'content_type': 'video/mp4',
+        'plaintext_size': row['size'],
+        'ciphertext_size': file['size'],
+        'crypt': current['crypt'],
+        'sha256': row['plain_sha'],
+      });
+    }
+
+    final dir = await store.directory(row['id'] as String);
+    final partial = File('${dir.path}/download.part');
+    save(row, status: 'downloading');
+    var last = DateTime.now();
+    final offset = await partial.exists() ? await partial.length() : 0;
+    final rate = TransferRate()..sample(offset);
+    await downloadDirectMedia(
+      manifest: await manifest(),
+      refresh: manifest,
+      partialPath: partial.path,
+      offset: offset,
+      cancelled: token,
+      onProgress: (n, total) {
+        row['done'] = n;
+        final now = DateTime.now();
+        rate.sample(n);
+        if (now.difference(last).inMilliseconds >= 1000) {
+          row['speed'] = rate.bytesPerSecond;
+          row['speed_sample_at'] = now.millisecondsSinceEpoch;
+          last = now;
+          save(row);
+        }
+      },
+    );
+    if (token.isCancelled) throw const UploadPaused();
+    final complete = await partial.rename('${dir.path}/${row['name']}');
+    row['download_path'] = complete.path;
+    row['done'] = row['size'];
+    row['speed'] = 0;
+    save(row, status: 'completed');
+  }
+}

@@ -1,5 +1,5 @@
 appname=imagefind
-version=0.5.50
+version=0.5.68
 display_name=ImageFind
 desc=支持本地、AList 加密与直连的私有 AI 媒体库
 platform=x86

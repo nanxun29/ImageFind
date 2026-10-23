@@ -17,6 +17,7 @@ export type Video = {
   id: string; source_id: string; display_name: string; title: string; source_key: string;
   source_name: string; source_kind: string; source_driver: string; source_mode?: string;
   size_bytes: number; modified_at?: string; duration_ms?: number; width?: number; height?: number;
+  codec?: string; video_bitrate_bps?: number; container_bitrate_bps?: number;
   status: string; available: boolean; error?: string; catalog_code?: string; studio?: string;
   series?: string; release_date?: string; description?: string;
   /**
@@ -30,7 +31,7 @@ export type Video = {
   tags: Array<string | { id: string; name: string }>;
   collection_id?: string; collection_name?: string; collection_position?: number;
   collection_item_id?: string; collection_parent_id?: string | null; collection_path?: string[];
-  tag_items: TagItem[]; liked: boolean; favorited: boolean; progress_ms: number; completed: boolean;
+  tag_items: TagItem[]; liked: boolean; favorited: boolean; favorited_at?: string|null; progress_ms: number; completed: boolean;
   last_played_at?: string; created_at?: string; updated_at?: string;
   thumbnail_url?: string; cover_version?:string; playback_url: string; download_url: string;
 };
@@ -84,7 +85,7 @@ export type JobSort = "recent" | "oldest" | "failed_first";
 export type FileItem = { key: string; name: string; is_dir: boolean; size_bytes: number; modified_at?: string };
 export type TrashItem = { id: string; source_id: string; display_name: string; original_key: string; size_bytes: number; deleted_at: string; expires_at: string };
 export type TagItem = { id: string; name: string; group_id: string; group_name: string; selection_mode: "single" | "multi" };
-export type Tag = TagItem & { ai_enabled: boolean; ai_method: "visual" | "text"; ai_description: string; ai_threshold: number; match_terms: string[]; video_count: number };
+export type Tag = TagItem & { ai_enabled: boolean; ai_method: "visual" | "text" | "examples"; example_threshold?:number; ai_description: string; ai_threshold: number; match_terms: string[]; video_count: number };
 export type TagGroup = { id: string; name: string; selection_mode: "single" | "multi"; sort_order: number; tag_count: number; video_count: number; tags: Tag[] };
 export type Suggestion = { id: string; video_id: string; video_title?: string; tag_id: string; tag_name: string; group_id: string; group_name: string; selection_mode: "single" | "multi"; confidence: number; status: string; evidence: Array<{ kind: string; text?: string; frame_id?: string; thumbnail_url?: string; timestamp_ms?: number; start_ms?: number; score?: number }> };
 
@@ -115,7 +116,7 @@ export type DatabaseResourceStatus = { engine: "postgresql"; journal_mode: "serv
 export type ResourceProfile = "quiet" | "balanced" | "turbo";
 export type ResourceIoStatus = { supported: boolean; state: "normal" | "paused" | "emergency"; scope?: "data_volume" | "system"; some_avg10: number; some_avg60: number; full_avg10: number; full_avg60: number; effective_limit_bytes: number; volume_supported?: boolean; volume_sampled?: boolean; volume_device?: string; volume_mount_point?: string; volume_in_flight?: number; volume_utilization_percent?: number };
 export type AiGpuMode = "low" | "balanced" | "throughput";
-export type ResourceStatus = { profile: ResourceProfile; ai_gpu_mode?: AiGpuMode; ai_gpu_profile?: { mode: AiGpuMode; selected_mode?: AiGpuMode; degraded?: boolean; hint: string; streams: number; batch_size: number }; gpu?: { supported: boolean; utilization_percent?: number | null; engines: Record<string, number | null>; memory_supported: boolean; memory_total_bytes?: number | null; memory_used_bytes?: number | null; collector?: string | null; reason?: string | null; collected_at: string }; manual_pause: boolean; pressure_reason?: string; running_jobs: number; paused_jobs: number; cpu_percent: number; memory_total_bytes: number; memory_available_bytes: number; disk_available_bytes: number; database?: DatabaseResourceStatus; lanes?: Record<JobLane, ResourceLaneStatus>; policy: { cpu_pause_percent: number; cpu_resume_percent: number; memory_reserve_mb: number; memory_reserve_percent: number; disk_reserve_gb: number }; io?: ResourceIoStatus; remote_cache?: { limit_bytes: number; used_bytes: number; active_bytes: number; evictable_bytes: number; entries: number; downloading: number }; rclone?: { managed: number; orphaned: number; draining: number; verifying: number; unresolved: number; reclaimed: number; last_checked_at?: string; next_check_seconds: number; reasons: Record<string, number>; cache_bytes: number; vfs_cache_bytes?: number; active_cache_bytes?: number; reclaimable_cache_bytes?: number; runtime_bytes?: number; encryption_staging_bytes?: number; instances?: StorageEntry["instances"] } };
+export type ResourceStatus = { profile: ResourceProfile; ai_gpu_mode?: AiGpuMode; ai_gpu_profile?: { mode: AiGpuMode; selected_mode?: AiGpuMode; degraded?: boolean; hint: string; streams: number; batch_size: number }; gpu?: { supported: boolean; utilization_percent?: number | null; engines: Record<string, number | null>; memory_supported: boolean; memory_total_bytes?: number | null; memory_used_bytes?: number | null; collector?: string | null; reason?: string | null; collected_at: string }; manual_pause: boolean; manual_transfer_pause?: boolean; pressure_reason?: string; running_jobs: number; paused_jobs: number; cpu_percent: number; memory_total_bytes: number; memory_available_bytes: number; disk_available_bytes: number; database?: DatabaseResourceStatus; lanes?: Record<JobLane, ResourceLaneStatus>; policy: { cpu_pause_percent: number; cpu_resume_percent: number; memory_reserve_mb: number; memory_reserve_percent: number; disk_reserve_gb: number }; io?: ResourceIoStatus; remote_cache?: { limit_bytes: number; used_bytes: number; active_bytes: number; evictable_bytes: number; entries: number; downloading: number }; rclone?: { managed: number; orphaned: number; draining: number; verifying: number; unresolved: number; reclaimed: number; last_checked_at?: string; next_check_seconds: number; reasons: Record<string, number>; cache_bytes: number; vfs_cache_bytes?: number; active_cache_bytes?: number; reclaimable_cache_bytes?: number; runtime_bytes?: number; encryption_staging_bytes?: number; instances?: StorageEntry["instances"] } };
 
 export type WebDavServerConfig = { enabled: boolean; source_id: string | null; relative_path: string; url: string; username: string; direct_access: boolean; direct_port: number; gateway_supported: false };
 

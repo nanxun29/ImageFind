@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +27,9 @@ Future<bool> confirmInsecureEncryptedAccess(
     context: context,
     barrierDismissible: false,
     builder: (context) => AlertDialog(
+      scrollable: true,
+      titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       title: const Text('加密直连安全提示'),
       content: const Text(
         '当前 ImageFind 使用 HTTP。播放或下载所需的解密密钥会通过局域网明文传输，请只在可信网络中继续。',
@@ -54,6 +58,18 @@ Future<bool> downloadOfflineWithFallback(
   WidgetRef ref,
   VideoRecord video,
 ) async {
+  final existing = await ref
+      .read(offlineDatabaseProvider)
+      .downloadFor(video.id);
+  final cached =
+      existing?.status == 'completed' &&
+      existing != null &&
+      await File(existing.localPath).exists();
+  if (!context.mounted) return false;
+  if (cached) {
+    showMessage(context, '此视频已保存到本机，可在离线内容中播放');
+    return false;
+  }
   final controller = ref.read(offlineDownloadControllerProvider.notifier);
   if (ref.read(offlineDownloadControllerProvider).contains(video.id)) {
     showMessage(context, '正在下载，可在传输中心查看进度');
@@ -89,6 +105,9 @@ Future<bool> downloadOfflineWithFallback(
     final proxy = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
+        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
         title: const Text('直连下载失败'),
         content: Text(
           '${error is ApiException ? error.message : '无法读取云盘直链。'}\n\n是否改为经 ImageFind 服务器下载？',

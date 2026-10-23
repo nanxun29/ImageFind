@@ -219,7 +219,7 @@ class VideoDeletionService:
                     for person_id, count, centroid, is_named in people_updates:
                         if not count:
                             if not is_named:
-                                conn.execute("DELETE FROM people WHERE id=?", (person_id,))
+                                conn.execute("DELETE FROM people WHERE id=? AND NOT EXISTS(SELECT 1 FROM person_reference_samples r WHERE r.person_id=people.id)", (person_id,))
                             else:
                                 conn.execute(
                                     "UPDATE people SET centroid_blob=NULL,face_count=0,updated_at=? WHERE id=?",

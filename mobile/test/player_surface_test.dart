@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -12,6 +13,380 @@ class FakeStreams extends Mock implements PlayerStream {}
 class FakeVideoController extends Mock implements VideoController {}
 
 void main() {
+  setUpAll(() => registerFallbackValue(Duration.zero));
+  testWidgets(
+    'lock blocks playback gestures and buffering hides center controls',
+    (tester) async {
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      final buffering = StreamController<bool>.broadcast();
+      addTearDown(buffering.close);
+      var state = const PlayerState(
+        playing: true,
+        duration: Duration(minutes: 2),
+      );
+      when(() => player.state).thenAnswer((_) => state);
+      when(() => player.stream).thenReturn(streams);
+      when(() => streams.position).thenAnswer((_) => const Stream.empty());
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => buffering.stream);
+      when(() => streams.buffer).thenAnswer((_) => const Stream.empty());
+      when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              height: 300,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: '测试视频',
+                loading: false,
+                fullscreen: false,
+                onFullscreen: () {},
+                onBack: () {},
+                onRecovery: () {},
+                frameBuilder: (_) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('锁定播放器'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(180, 150));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(const Offset(180, 150));
+      await tester.pump();
+      verifyNever(() => player.playOrPause());
+      verifyNever(() => player.seek(any()));
+      await tester.tap(find.byTooltip('解锁播放器'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('锁定播放器'), findsOneWidget);
+      state = const PlayerState(
+        playing: true,
+        buffering: true,
+        duration: Duration(minutes: 2),
+      );
+      buffering.add(true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('正在缓冲'), findsOneWidget);
+      expect(find.byTooltip('后退 10 秒'), findsNothing);
+      expect(find.byTooltip('快进 10 秒'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'short portrait surface keeps transport and settings inside bounds',
+    (tester) async {
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      when(() => player.state).thenReturn(
+        const PlayerState(
+          playing: false,
+          duration: Duration(hours: 6),
+          position: Duration(hours: 1),
+        ),
+      );
+      when(() => player.stream).thenReturn(streams);
+      when(() => streams.position).thenAnswer((_) => const Stream.empty());
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+      var full = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 280,
+              height: 180,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: '竖屏视频',
+                loading: false,
+                fullscreen: false,
+                onBack: () {},
+                onFullscreen: () => full = true,
+                onRecovery: () {},
+                frameBuilder: (_) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final bounds = tester.getRect(find.byType(PlayerSurface));
+      final fullscreen = tester.getRect(find.byTooltip('全屏'));
+      expect(bounds.contains(fullscreen.center), isTrue);
+      final play = tester.getRect(find.byTooltip('播放'));
+      final slider = tester.getRect(find.byType(Slider));
+      expect(play.bottom, lessThanOrEqualTo(slider.top));
+      await tester.tap(find.byTooltip('全屏'));
+      expect(full, isTrue);
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('画面设置'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+  testWidgets(
+    'hidden controls detach position updates and reconnect when shown',
+    (tester) async {
+      var listeners = 0;
+      final positions = StreamController<Duration>.broadcast(
+        onListen: () => listeners++,
+        onCancel: () => listeners--,
+      );
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      when(() => player.state).thenReturn(
+        const PlayerState(playing: true, duration: Duration(hours: 1)),
+      );
+      when(() => player.stream).thenReturn(streams);
+      when(() => streams.position).thenAnswer((_) => positions.stream);
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+      when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 300,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: 'long',
+                loading: false,
+                fullscreen: false,
+                onBack: () {},
+                onFullscreen: () {},
+                onRecovery: () {},
+                frameBuilder: (_) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(listeners, 1);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump();
+      expect(listeners, 0);
+      await tester.tapAt(const Offset(400, 150));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      expect(listeners, 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(listeners, 0);
+      unawaited(positions.close());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'buffer feedback uses real cached duration and information stays in player',
+    (tester) async {
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      when(() => player.state).thenReturn(
+        const PlayerState(
+          playing: false,
+          buffering: true,
+          position: Duration(seconds: 5),
+          buffer: Duration(seconds: 13),
+          duration: Duration(hours: 1),
+        ),
+      );
+      when(() => player.stream).thenReturn(streams);
+      when(() => streams.position).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffer).thenAnswer((_) => const Stream.empty());
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+      when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              height: 240,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: '长视频',
+                loading: false,
+                fullscreen: false,
+                onBack: () {},
+                onFullscreen: () {},
+                onRecovery: () {},
+                information: () => {
+                  '播放方式': '直链',
+                  '当前播放地址': 'https://media.example.test/long.mp4',
+                },
+                frameBuilder: (_) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('缓冲 99%'), findsOneWidget);
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pump();
+      expect(find.text('视频与播放信息'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pump();
+      expect(find.text('视频与播放信息'), findsNothing);
+      expect(find.byType(PlayerSurface), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  for (final scale in [1.0, 2.0])
+    testWidgets('collection, quality and timeline fit text scale $scale', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(scale == 1 ? 320 : 430, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      when(() => player.state).thenReturn(
+        const PlayerState(
+          playing: false,
+          duration: Duration(seconds: 120),
+          position: Duration(seconds: 30),
+        ),
+      );
+      when(() => player.stream).thenReturn(streams);
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.position).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+      when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+      String? route, quality;
+      Duration? seek;
+      var next = 0;
+      var fit = BoxFit.contain;
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SizedBox(
+              height: 260,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: '合集视频',
+                loading: false,
+                fullscreen: false,
+                onBack: () {},
+                onRecovery: () {},
+                onFullscreen: () {},
+                collectionPlayback: true,
+                onNext: () => next++,
+                qualityOptions: const ['original', '720p', '480p'],
+                onQuality: (value) => quality = value,
+                positionOffsetMs: 60000,
+                knownDurationMs: 120000,
+                onSeek: (value) async {
+                  seek = value;
+                },
+                routeLabel: '直连',
+                onRoute: (value) => route = value,
+                frameBuilder: (value) {
+                  fit = value;
+                  return const ColoredBox(color: Colors.blueGrey);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (w) => w is IconButton && w.tooltip == '上一集',
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byTooltip('下一集'));
+      expect(next, 1);
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('播放线路'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('服务端中转'));
+      await tester.pumpAndSettle();
+      expect(route, 'proxy');
+      expect(find.text('1:30 / 2:00'), findsOneWidget);
+      await tester.tap(find.byTooltip('播放设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('画质'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('720P'));
+      await tester.pumpAndSettle();
+      expect(quality, '720p');
+      tester.widget<Slider>(find.byType(Slider).first).onChangeEnd!(110000);
+      await tester.pump();
+      expect(seek, const Duration(seconds: 110));
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('画面设置'));
+      await tester.tap(find.text('画面设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('顺时针旋转 90° · 当前 0°'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns,
+        1,
+      );
+      await tester.tap(find.text('拉伸'));
+      await tester.pumpAndSettle();
+      expect(fit, BoxFit.fill);
+      await tester.tap(find.text('铺满'));
+      await tester.pumpAndSettle();
+      expect(fit, BoxFit.cover);
+      expect(
+        tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns,
+        1,
+      );
+      await tester.ensureVisible(find.text('重置画面'));
+      await tester.tap(find.text('重置画面'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<RotatedBox>(find.byType(RotatedBox)).quarterTurns,
+        0,
+      );
+      expect(fit, BoxFit.contain);
+      await tester.ensureVisible(find.text('自定义'));
+      await tester.tap(find.text('自定义'));
+      await tester.pumpAndSettle();
+      expect(fit, BoxFit.contain);
+      expect(find.text('缩放 100%'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+
   test('seeking clamps to the media endpoints', () {
     expect(
       boundedSeek(

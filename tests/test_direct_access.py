@@ -326,6 +326,7 @@ def test_video_detail_matches_list_record_and_requires_authentication():
         "release_date": None,
         "description": None,
         "frame_id": None,
+        "cover_version": 0,
         "actor_names": None,
         "tag_names": None,
         "liked": 0,
@@ -342,9 +343,12 @@ def test_video_detail_matches_list_record_and_requires_authentication():
         def fetchall(self):
             return self.rows
 
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+
     class Connection:
         def execute(self, query, args=()):
-            if query.startswith("SELECT vt.video_id"):
+            if query.startswith(("SELECT vt.video_id", "SELECT * FROM video_metadata", "SELECT c.id,c.name,ci.parent_id FROM collection_videos")):
                 return Result([])
             requested_id = args[0] if args and isinstance(args[0], str) else None
             return Result([row] if requested_id in {None, "video"} else [])
@@ -374,7 +378,11 @@ def test_video_detail_matches_list_record_and_requires_authentication():
             unauthorized = await client.get("/api/v1/videos/video")
 
         assert detail.status_code == 200
-        assert detail.json() == listed.json()[0]
+        listed_record = listed.json()[0]
+        assert {key: detail.json()[key] for key in listed_record} == listed_record
+        assert detail.json()["metadata"] == {}
+        assert detail.json()["collections"] == []
+        assert detail.json()["metadata_patch_mode"] == "partial"
         assert detail.json()["duration_ms"] == 120_000
         assert missing.status_code == 404
         assert unauthorized.status_code == 401

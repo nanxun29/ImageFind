@@ -14,9 +14,10 @@ import 'api.dart';
 import 'offline_database.dart';
 import 'saf_documents.dart';
 import 'upload_api.dart';
+import 'native_upload_hash.dart';
 
 /// Shown when the staged payload is gone and the video must be picked again.
-const String uploadReselectMessage = '本地暂存文件已丢失，请重新选择文件。';
+const String uploadReselectMessage = '原文件不可读取或暂存文件已丢失，请重新选择文件。';
 
 /// Chunk send attempts before a task is reported as failed.
 const int uploadChunkMaxAttempts = 4;
@@ -77,22 +78,38 @@ String chunkDigest(Uint8List bytes) => sha256.convert(bytes).toString();
 Future<String> chunkDigestAsync(Uint8List bytes) =>
     Isolate.run(() => sha256.convert(bytes).toString());
 
-void _hashFileIsolate((String, SendPort) request) async {
-  final (path, port) = request;
+void _hashFileIsolate((String, int?, SendPort) request) async {
+  final (path, expectedSize, port) = request;
   try {
-    final file = File(path);
-    final total = await file.length();
+    final file = await File(path).open();
     final output = _DigestSink();
     final input = sha256.startChunkedConversion(output);
     var read = 0;
     var lastReported = 0;
-    await for (final block in file.openRead()) {
-      input.add(block);
-      read += block.length;
-      if (read - lastReported >= 4 * 1024 * 1024 || read == total) {
-        port.send(read / total);
-        lastReported = read;
+    try {
+      final total = await file.length();
+      if (expectedSize != null && total != expectedSize) {
+        throw FileSystemException(
+          '文件长度不一致：预期 $expectedSize 字节，实际 $total 字节',
+          path,
+        );
       }
+      await file.setPosition(0);
+      port.send({'ready': true});
+      while (read < total) {
+        final block = await file.read(min(256 * 1024, total - read));
+        if (block.isEmpty) {
+          throw FileSystemException('文件读取提前结束：已读取 $read / $total 字节', path);
+        }
+        input.add(block);
+        read += block.length;
+        if (read - lastReported >= 4 * 1024 * 1024 || read == total) {
+          port.send(read / total);
+          lastReported = read;
+        }
+      }
+    } finally {
+      await file.close();
     }
     input.close();
     port.send(output.value.toString());
@@ -114,47 +131,121 @@ class _DigestSink implements Sink<Digest> {
 
 /// Stream the file on a separate isolate. Killing the isolate makes pause and
 /// cancellation responsive even during a large local hash pass.
-Future<String> hashUploadFile(
-  String path, {
-  void Function(double)? onProgress,
-  bool Function()? isCancelled,
-}) async {
-  if (isCancelled?.call() == true) throw const UploadPaused();
+class _HashSession {
   final port = ReceivePort();
-  final completion = Completer<String>();
-  final isolate = await Isolate.spawn(_hashFileIsolate, (path, port.sendPort));
-  final subscription = port.listen((message) {
-    if (completion.isCompleted) return;
-    if (isCancelled?.call() == true) {
-      completion.completeError(const UploadPaused());
-      return;
-    }
-    if (message is double) {
-      onProgress?.call(message);
-    } else if (message is String) {
-      completion.complete(message);
-    } else if (message is Map) {
-      completion.completeError(
-        FileSystemException('无法读取文件：${message['error']}', path),
-      );
-    }
-  });
-  final timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-    if (isCancelled?.call() == true && !completion.isCompleted)
-      completion.completeError(const UploadPaused());
-  });
-  try {
-    return await completion.future;
-  } finally {
-    timer.cancel();
-    isolate.kill(priority: Isolate.immediate);
+  final result = Completer<String>();
+  final ready = Completer<void>();
+  late final Future<Isolate> isolate;
+  late final StreamSubscription<dynamic> subscription;
+  Capability? pauseToken;
+  double progress = 0;
+  _HashSession(String path, int? expectedSize) {
+    isolate = Isolate.spawn(_hashFileIsolate, (
+      path,
+      expectedSize,
+      port.sendPort,
+    ));
+    subscription = port.listen((message) {
+      if (message is double) {
+        progress = message;
+      } else if (message is String && !result.isCompleted) {
+        result.complete(message);
+      } else if (message is Map && message['ready'] == true) {
+        if (!ready.isCompleted) ready.complete();
+      } else if (message is Map && !result.isCompleted) {
+        result.completeError(
+          FileSystemException('无法读取文件：${message['error']}', path),
+        );
+      }
+    });
+    result.future.ignore();
+  }
+  Future<void> dispose() async {
+    (await isolate).kill(priority: Isolate.immediate);
     await subscription.cancel();
     port.close();
   }
 }
 
-/// Owns the durable half of the upload queue: the Drift rows and the staged
-/// payload files in the app support directory.
+final _hashSessions = <String, _HashSession>{};
+
+void forgetHashSessions(String key) {
+  if (Platform.isAndroid) unawaited(const NativeUploadHasher().forget(key));
+  for (final name
+      in _hashSessions.keys
+          .where((name) => name.startsWith('$key:'))
+          .toList()) {
+    unawaited(_hashSessions.remove(name)!.dispose());
+  }
+}
+
+Future<String> hashUploadFile(
+  String path, {
+  int? expectedSize,
+  void Function(double)? onProgress,
+  bool Function()? isCancelled,
+  String? cacheKey,
+}) async {
+  if (isCancelled?.call() == true) throw const UploadPaused();
+  if (Platform.isAndroid) {
+    return const NativeUploadHasher().hash(
+      path,
+      size: expectedSize ?? await File(path).length(),
+      cacheKey: cacheKey,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
+    );
+  }
+  if (cacheKey != null && !_hashSessions.containsKey(cacheKey)) {
+    final prefix = '${cacheKey.split(':').first}:';
+    for (final name in _hashSessions.keys.toList()) {
+      final previous = _hashSessions[name]!;
+      if (previous.pauseToken != null &&
+          (name.startsWith(prefix) || _hashSessions.length >= 8)) {
+        _hashSessions.remove(name);
+        await previous.dispose();
+      }
+    }
+  }
+  final session = cacheKey == null
+      ? _HashSession(path, expectedSize)
+      : _hashSessions.putIfAbsent(
+          cacheKey,
+          () => _HashSession(path, expectedSize),
+        );
+  final isolate = await session.isolate;
+  if (session.pauseToken != null) {
+    isolate.resume(session.pauseToken!);
+    session.pauseToken = null;
+  }
+  final paused = Completer<String>();
+  final timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+    onProgress?.call(session.progress);
+    if (isCancelled?.call() == true && !paused.isCompleted) {
+      // Wait until the isolate owns its own file handle before its caller closes SAF.
+      if (session.ready.isCompleted && !session.result.isCompleted) {
+        if (cacheKey != null) session.pauseToken = isolate.pause();
+        paused.completeError(const UploadPaused());
+      }
+    }
+  });
+  var keep = false;
+  try {
+    final digest = await Future.any([session.result.future, paused.future]);
+    onProgress?.call(1);
+    return digest;
+  } on UploadPaused {
+    keep = cacheKey != null;
+    rethrow;
+  } finally {
+    timer.cancel();
+    if (!keep) {
+      if (cacheKey != null) _hashSessions.remove(cacheKey);
+      await session.dispose();
+    }
+  }
+}
+
 class UploadStore {
   UploadStore(this._database, {DocumentStager? documents})
     : _documents = documents ?? PlatformDocumentStager();
@@ -178,11 +269,43 @@ class UploadStore {
     return value['sha256'] as String?;
   }
 
-  Future<void> rememberContentHash(String key, String digest) async {
+  Future<String> payloadFingerprint(String path) async {
+    final source = await openReadable(path);
+    try {
+      final stat = await File(source.path).stat();
+      return jsonEncode([
+        path,
+        source.identity,
+        stat.size,
+        stat.modified.microsecondsSinceEpoch,
+        stat.changed.microsecondsSinceEpoch,
+      ]);
+    } finally {
+      await source.close();
+    }
+  }
+
+  Future<String?> reusableContentHash(String key, String path) async {
+    final file = await _hashRecord(key);
+    if (!await file.exists()) return null;
+    final value = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    return value['fingerprint'] == await payloadFingerprint(path)
+        ? value['sha256'] as String?
+        : null;
+  }
+
+  Future<void> rememberContentHash(
+    String key,
+    String digest, {
+    String? fingerprint,
+  }) async {
     final file = await _hashRecord(key);
     await file.parent.create(recursive: true);
     final part = File('${file.path}.part');
-    await part.writeAsString(jsonEncode({'sha256': digest}), flush: true);
+    await part.writeAsString(
+      jsonEncode({'sha256': digest, 'fingerprint': fingerprint}),
+      flush: true,
+    );
     if (await file.exists()) await file.delete();
     await part.rename(file.path);
   }
@@ -210,7 +333,22 @@ class UploadStore {
     required String key,
     required String uri,
     required String filename,
+    void Function()? onStaging,
+    bool allowDirect = true,
+    int? expectedSize,
   }) async {
+    final documents = _documents;
+    if (allowDirect && documents is PlatformDocumentStager) {
+      final source = await documents.openDocument(uri);
+      if (source != null) {
+        try {
+          return StagedUpload(key: key, path: uri, sizeBytes: source.sizeBytes);
+        } finally {
+          await source.close();
+        }
+      }
+    }
+    onStaging?.call();
     final path = await _documents.stage(key: key, uri: uri, filename: filename);
     final target = File(path);
     if (!await target.exists()) {
@@ -220,7 +358,7 @@ class UploadStore {
     if (actual <= 0) {
       throw const ApiException('所选视频为空或无法读取，请重新选择。');
     }
-    return StagedUpload(key: key, path: target.path, sizeBytes: actual);
+    return _finishAdoption(key, target, expectedSize ?? actual);
   }
 
   static final Random _random = Random.secure();
@@ -307,7 +445,16 @@ class UploadStore {
   }
 
   /// Removes the row and its staged payload.
-  Future<void> release(String key) async {
+  Future<void> release(String key, {bool completed = false}) async {
+    forgetHashSessions(key);
+    final row = await _database.uploadFor(key);
+    if (completed && row?.uploadId != null)
+      await _database.linkUploadHistory(row!.uploadId!, key);
+    await _database.finishUploadProgress(
+      key,
+      row?.sizeBytes ?? 0,
+      completed: completed,
+    );
     await _database.removeUpload(key);
     await discardPayload(key);
     final hash = await _hashRecord(key);
@@ -372,7 +519,11 @@ class UploadStore {
     final cutoff = DateTime.now().subtract(maxAge);
     var pruned = 0;
     for (final row in await _database.uploadQueue()) {
-      if (row.localPath.isEmpty) continue;
+      if (row.localPath.isEmpty ||
+          !row.localPath.startsWith(
+            '${(await root()).path}${Platform.pathSeparator}',
+          ))
+        continue;
       if (!const {'failed', 'paused'}.contains(row.status)) continue;
       if (row.updatedAt.isAfter(cutoff)) continue;
       await discardPayload(row.key);
@@ -400,13 +551,17 @@ class UploadStore {
   }) async {
     final path = file.path;
     if (path != null && path.isNotEmpty) {
-      return adoptPath(
-        key: key,
-        sourcePath: path,
-        filename: file.name,
+      final source = File(path);
+      final declared = await source.length();
+      final target = await _targetFile(key, file.name);
+      await _copyFile(
+        source,
+        target,
+        total: declared,
         onProgress: onProgress,
         isCancelled: isCancelled,
       );
+      return _finishAdoption(key, target, declared);
     }
     final declared = await file.length();
     if (declared <= 0) {
@@ -440,36 +595,20 @@ class UploadStore {
     if (declared <= 0) {
       throw const ApiException('无法读取所选视频，请重新选择。');
     }
-    final target = await _targetFile(key, filename);
-    if (target.path != source.path) {
-      final stopwatch = Stopwatch()..start();
-      var moved = false;
-      try {
-        await source.rename(target.path);
-        moved = true;
-      } on FileSystemException {
-        moved = false;
-      }
-      if (!moved) {
-        await _copyFile(
-          source,
-          target,
-          total: declared,
-          onProgress: onProgress,
-          isCancelled: isCancelled,
-        );
-        try {
-          await source.delete();
-        } on FileSystemException {
-          // The picker's own cache copy is disposable; the OS reclaims it.
-        }
-      }
-      debugPrint(
-        '[if-upload] adopt $key ${moved ? 'rename' : 'copy'} '
-        '${declared}B in ${stopwatch.elapsedMilliseconds}ms',
-      );
+    // Borrow the original. Cleanup only owns upload_queue/<key>, never this path.
+    return StagedUpload(key: key, path: source.path, sizeBytes: declared);
+  }
+
+  Future<ReadableDocument> openReadable(String path) async {
+    if (!path.startsWith('content://')) {
+      return ReadableDocument(path, await File(path).length(), () async {});
     }
-    return _finishAdoption(key, target, declared);
+    final documents = _documents;
+    final source = documents is PlatformDocumentStager
+        ? await documents.openDocument(path)
+        : null;
+    if (source == null) throw const ApiException(uploadReselectMessage);
+    return source;
   }
 
   Future<void> _streamToFile(
@@ -568,9 +707,16 @@ class UploadStore {
   /// True when the staged payload still matches the recorded size.
   Future<bool> payloadIntact(UploadEntry row) async {
     if (row.localPath.isEmpty) return false;
-    final file = File(row.localPath);
-    if (!await file.exists()) return false;
-    return await file.length() == row.sizeBytes;
+    try {
+      final source = await openReadable(row.localPath);
+      try {
+        return source.sizeBytes == row.sizeBytes;
+      } finally {
+        await source.close();
+      }
+    } on Object {
+      return false;
+    }
   }
 
   /// Drops staging directories the queue no longer knows about and marks rows
@@ -595,12 +741,12 @@ class UploadStore {
     }
     for (final row in rows) {
       if (row.localPath.isEmpty) continue;
-      if (await File(row.localPath).exists()) continue;
+      if (await payloadIntact(row)) continue;
       await patch(
         row.key,
         localPath: '',
         status: 'failed',
-        error: '本地暂存文件已丢失，请重新选择文件。',
+        error: uploadReselectMessage,
       );
     }
     return removed;

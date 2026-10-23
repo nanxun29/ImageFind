@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api.dart';
 import 'upload_api.dart';
@@ -130,3 +131,13 @@ String? transferBlockingReason({
       ? schedulerReason
       : 'waiting_system';
 }
+
+final transferSnapshotProvider = StreamProvider<Map<String, dynamic>>((
+  ref,
+) async* {
+  if (!AndroidTransferHost.supported) return;
+  final host = AndroidTransferHost.instance;
+  await host.initialize();
+  yield host.snapshot;
+  yield* host.changes.stream;
+});

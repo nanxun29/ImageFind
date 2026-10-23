@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imagefind_mobile/src/api.dart';
@@ -96,35 +97,157 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(api.createCount, 0);
     await engine.setConnectivity(true);
-    await waitFor(() => engine.state.any((task) => task.received), description: 'network reconnected');
+    await waitFor(
+      () => engine.state.any((task) => task.received),
+      description: 'network reconnected',
+    );
     expect(api.createCount, 1);
     expect(api.completeCount, 1);
   });
 
-  test('full content hash and client identity enable instant skip without chunks', () async {
-    final file = await seedRow();
-    final expectedHash = await hashUploadFile(file.path);
-    api.instantDuplicate = true;
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
-    engine.onAuthenticated();
-    await waitFor(() => engine.state.any((task) => task.received), description: 'instant skip');
-    expect(api.createdHashes.single, expectedHash);
-    expect(api.createdClientIds.single, isNotEmpty);
-    expect(api.chunkLog, isEmpty);
-    expect(api.completeCount, 0);
-    expect(engine.state.single.deduplicated, isTrue);
-  });
+  for (final truncatedCopy in [false, true]) {
+    test(
+      'SAF short read falls back once; truncated copy=$truncatedCopy',
+      () async {
+        const channel = MethodChannel('imagefind/test-document-recovery');
+        const uri =
+            'content://com.android.providers.media.documents/document/video%3A61239';
+        final incomplete = await writePayload(sandbox, 'short.mp4', 3);
+        final original = await writePayload(sandbox, 'original.mp4', 12);
+        var stages = 0;
+        var opens = 0;
+        var closes = 0;
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'openDocument') {
+            opens++;
+            return {
+              'handle': '$opens',
+              'path': incomplete.path,
+              'size': 12,
+              'identity': 'same-document',
+            };
+          }
+          if (call.method == 'closeDocument') {
+            closes++;
+            return null;
+          }
+          if (call.method == 'stageDocument') {
+            stages++;
+            final dir = Directory('${sandbox.path}/upload_queue/k1');
+            await dir.create(recursive: true);
+            return (await (truncatedCopy ? incomplete : original).copy(
+              '${dir.path}/movie.mp4',
+            )).path;
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        await seedRow();
+        await store.patch('k1', sourcePath: uri, localPath: uri);
+        final engine = buildEngine(
+          documents: PlatformDocumentStager(channel: channel),
+        );
+        addTearDown(engine.dispose);
+        engine.onAuthenticated();
+        await waitFor(
+          () => engine.state.any(
+            (task) => truncatedCopy ? task.status == 'failed' : task.received,
+          ),
+          description: 'document recovery outcome',
+        );
+        expect(stages, 1);
+        expect(opens, closes);
+        expect(api.createCount, truncatedCopy ? 0 : 1);
+        if (!truncatedCopy) {
+          expect(api.createdHashes.single, await hashUploadFile(original.path));
+          expect(api.completeCount, 1);
+        }
+        expect(await original.exists(), isTrue);
+      },
+    );
+  }
+
+  test(
+    'full content hash and client identity enable instant skip without chunks',
+    () async {
+      final file = await seedRow();
+      final expectedHash = await hashUploadFile(file.path);
+      api.instantDuplicate = true;
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.any((task) => task.received),
+        description: 'instant skip',
+      );
+      expect(api.createdHashes.single, expectedHash);
+      expect(api.createdClientIds.single, isNotEmpty);
+      expect(api.chunkLog, isEmpty);
+      expect(api.completeCount, 0);
+      expect(engine.state.single.deduplicated, isTrue);
+      expect(engine.state.single.videoId, 'existing-video');
+    },
+  );
+
+  test(
+    'reselecting identical content after controller restart sends no new chunks',
+    () async {
+      await seedRow(key: 'first');
+      final firstEngine = buildEngine();
+      firstEngine.onAuthenticated();
+      await waitFor(
+        () => firstEngine.state.any((task) => task.received),
+        description: 'first upload',
+      );
+      final initialChunks = api.chunkLog.length;
+      expect(initialChunks, greaterThan(0));
+      firstEngine.dispose();
+      api.instantDuplicate = true;
+      await seedRow(key: 'second', filename: 'renamed.mp4');
+      final secondEngine = buildEngine();
+      addTearDown(secondEngine.dispose);
+      secondEngine.onAuthenticated();
+      await waitFor(
+        () => secondEngine.state.any(
+          (task) => task.key == 'second' && task.received,
+        ),
+        description: 'duplicate after restart',
+      );
+      expect(api.createdHashes.first, api.createdHashes.last);
+      expect(api.chunkLog.length, initialChunks);
+      expect(api.completeCount, 1);
+      expect(
+        secondEngine.state
+            .firstWhere((task) => task.key == 'second')
+            .deduplicated,
+        isTrue,
+      );
+    },
+  );
 
   test('reselect rejects same-name same-size different content', () async {
     await seedRow();
-    await store.rememberContentHash('k1', await hashUploadFile((await store.adoptPath(key: 'k1', sourcePath: '${sandbox.path}/picked-k1.mp4', filename: 'movie.mp4')).path));
+    await store.rememberContentHash(
+      'k1',
+      await hashUploadFile(
+        (await store.adoptPath(
+          key: 'k1',
+          sourcePath: '${sandbox.path}/picked-k1.mp4',
+          filename: 'movie.mp4',
+        )).path,
+      ),
+    );
     await store.patch('k1', status: 'failed');
     final engine = buildEngine();
     addTearDown(engine.dispose);
     final wrong = File('${sandbox.path}/wrong.mp4');
     await wrong.writeAsBytes(List.filled(12, 255));
-    await expectLater(engine.reselect('k1', FakePlatformFile(wrong.path, name: 'movie.mp4')), throwsA(isA<ApiException>()));
+    await expectLater(
+      engine.reselect('k1', FakePlatformFile(wrong.path, name: 'movie.mp4')),
+      throwsA(isA<ApiException>()),
+    );
     expect((await store.row('k1'))!.status, 'failed');
   });
 
@@ -192,48 +315,52 @@ void main() {
     expect(api.chunkLog.first, startsWith('upload-1:'));
   });
 
-  test('a transient chunk failure is retried instead of failing the task',
-      () async {
-    await seedRow();
-    api.chunkFailuresRemaining = 2;
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
+  test(
+    'a transient chunk failure is retried instead of failing the task',
+    () async {
+      await seedRow();
+      api.chunkFailuresRemaining = 2;
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => engine.state.any((task) => task.received),
-      description: 'hand-off after retries',
-      timeout: const Duration(seconds: 20),
-    );
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.any((task) => task.received),
+        description: 'hand-off after retries',
+        timeout: const Duration(seconds: 20),
+      );
 
-    expect(api.chunkLog.length, 3);
-    expect(engine.state.single.status, 'received');
-  });
+      expect(api.chunkLog.length, 3);
+      expect(engine.state.single.status, 'received');
+    },
+  );
 
-  test('a fatal server rejection fails the task and keeps the payload',
-      () async {
-    await seedRow();
-    api.chunkFailuresRemaining = 9;
-    api.chunkFailureStatus = 400;
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
+  test(
+    'a fatal server rejection fails the task and keeps the payload',
+    () async {
+      await seedRow();
+      api.chunkFailuresRemaining = 9;
+      api.chunkFailureStatus = 400;
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => engine.state.any((task) => task.failed),
-      description: 'failure',
-    );
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.any((task) => task.failed),
+        description: 'failure',
+      );
 
-    expect(
-      api.chunkLog,
-      isEmpty,
-      reason: 'a 400 must not be retried or recorded as progress',
-    );
-    final row = (await store.row('k1'))!;
-    expect(row.status, 'failed');
-    expect(row.localPath, isNotEmpty, reason: 'payload stays for a retry');
-    expect(engine.state.single.canResume, isTrue);
-  });
+      expect(
+        api.chunkLog,
+        isEmpty,
+        reason: 'a 400 must not be retried or recorded as progress',
+      );
+      final row = (await store.row('k1'))!;
+      expect(row.status, 'failed');
+      expect(row.localPath, isNotEmpty, reason: 'payload stays for a retry');
+      expect(engine.state.single.canResume, isTrue);
+    },
+  );
 
   test('complete reports missing chunks and they are re-sent', () async {
     await seedRow();
@@ -283,60 +410,59 @@ void main() {
     expect(api.chunkLog.length, 25);
   });
 
-  test('cancel discards the server task and the staged payload', () async {
-    await seedRow();
-    api.blockChunks = Completer<void>();
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
+  test(
+    'cancel discards the server task and preserves the borrowed original',
+    () async {
+      await seedRow();
+      api.blockChunks = Completer<void>();
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => engine.state.any(
-        (task) => task.status == 'uploading' && task.uploadId != null,
-      ),
-      description: 'upload start',
-    );
-    final staged = (await store.row('k1'))!.localPath;
-    await engine.cancel('k1');
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.any(
+          (task) => task.status == 'uploading' && task.uploadId != null,
+        ),
+        description: 'upload start',
+      );
+      final staged = (await store.row('k1'))!.localPath;
+      await engine.cancel('k1');
 
-    expect(api.cancelCount, 1);
-    expect(await store.row('k1'), isNull);
-    expect(await File(staged).exists(), isFalse);
-    expect(engine.state.where((task) => task.key == 'k1'), isEmpty);
-  });
+      expect(api.cancelCount, 1);
+      expect(await store.row('k1'), isNull);
+      expect(await File(staged).exists(), isTrue);
+      expect(engine.state.where((task) => task.key == 'k1'), isEmpty);
+    },
+  );
 
-  test('enqueue records rows before any copying and streams pathless picks',
-      () async {
-    final first = await writePayload(sandbox, 'one.mp4', 8);
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
+  test(
+    'enqueue records rows before any copying and streams pathless picks',
+    () async {
+      final first = await writePayload(sandbox, 'one.mp4', 8);
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
 
-    await engine.enqueue(
-      [
+      await engine.enqueue([
         FakePlatformFile(first.path, name: 'one.mp4'),
         FakePlatformFile(
           null,
           name: 'two.mp4',
           bytes: await File(first.path).readAsBytes(),
         ),
-      ],
-      sourceId: 's1',
-    );
+      ], sourceId: 's1');
 
-    expect(engine.state.length, 2);
-    expect(
-      engine.state.map((task) => task.filename),
-      ['one.mp4', 'two.mp4'],
-    );
+      expect(engine.state.length, 2);
+      expect(engine.state.map((task) => task.filename), ['one.mp4', 'two.mp4']);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => engine.state.where((task) => task.received).length == 2,
-      description: 'both uploads handed off',
-    );
-    expect(api.createCount, 2);
-    expect(api.createdSizes, [8, 8]);
-  });
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.where((task) => task.received).length == 2,
+        description: 'both uploads handed off',
+      );
+      expect(api.createCount, 2);
+      expect(api.createdSizes, [8, 8]);
+    },
+  );
 
   test('a restart reconnects a partially uploaded task', () async {
     // First process: rows exist, the payload is staged, some chunks are in.
@@ -382,39 +508,41 @@ void main() {
     expect(api.createCount, 0);
   });
 
-  test('a gateway error page during task lookup is retried, not fatal',
-      () async {
-    await seedRow(uploadId: 'upload-5');
-    api.tasks['upload-5'] = {
-      'id': 'upload-5',
-      'status': 'receiving',
-      'chunk_size': 4,
-      'total_chunks': 3,
-      'size_bytes': 12,
-      'received_chunks': <int>[0, 1],
-      'bytes_received': 8,
-      'progress': 0.66,
-      'filename': 'movie.mp4',
-      'source_id': 's1',
-    };
-    // The first lookup answers with an HTML page, as a router/gateway does.
-    api.nonJsonLookupsRemaining = 1;
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
+  test(
+    'a gateway error page during task lookup is retried, not fatal',
+    () async {
+      await seedRow(uploadId: 'upload-5');
+      api.tasks['upload-5'] = {
+        'id': 'upload-5',
+        'status': 'receiving',
+        'chunk_size': 4,
+        'total_chunks': 3,
+        'size_bytes': 12,
+        'received_chunks': <int>[0, 1],
+        'bytes_received': 8,
+        'progress': 0.66,
+        'filename': 'movie.mp4',
+        'source_id': 's1',
+      };
+      // The first lookup answers with an HTML page, as a router/gateway does.
+      api.nonJsonLookupsRemaining = 1;
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => engine.state.any((task) => task.received),
-      description: 'hand-off despite the gateway page',
-    );
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.any((task) => task.received),
+        description: 'hand-off despite the gateway page',
+      );
 
-    expect(api.chunkLog, ['upload-5:2']);
-    expect(
-      api.createCount,
-      0,
-      reason: 'the existing task must survive a transient gateway error',
-    );
-  });
+      expect(api.chunkLog, ['upload-5:2']);
+      expect(
+        api.createCount,
+        0,
+        reason: 'the existing task must survive a transient gateway error',
+      );
+    },
+  );
 
   test('a hung task lookup becomes a retryable timeout', () async {
     await seedRow(uploadId: 'upload-6');
@@ -447,67 +575,71 @@ void main() {
     expect(api.createCount, 0);
   });
 
-  test('cancel frees the local copy even when the server is unreachable',
-      () async {
-    await seedRow(uploadId: 'upload-8');
-    api.tasks['upload-8'] = {
-      'id': 'upload-8',
-      'status': 'receiving',
-      'chunk_size': 4,
-      'total_chunks': 3,
-      'size_bytes': 12,
-      'received_chunks': <int>[],
-      'bytes_received': 0,
-      'progress': 0.0,
-      'filename': 'movie.mp4',
-      'source_id': 's1',
-    };
-    api.blockChunks = Completer<void>();
-    api.cancelError = const ApiException('服务器不可用', statusCode: 503);
-    final engine = buildEngine();
-    addTearDown(engine.dispose);
+  test(
+    'cancel preserves the original even when the server is unreachable',
+    () async {
+      await seedRow(uploadId: 'upload-8');
+      api.tasks['upload-8'] = {
+        'id': 'upload-8',
+        'status': 'receiving',
+        'chunk_size': 4,
+        'total_chunks': 3,
+        'size_bytes': 12,
+        'received_chunks': <int>[],
+        'bytes_received': 0,
+        'progress': 0.0,
+        'filename': 'movie.mp4',
+        'source_id': 's1',
+      };
+      api.blockChunks = Completer<void>();
+      api.cancelError = const ApiException('服务器不可用', statusCode: 503);
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => engine.state.any((task) => task.status == 'uploading'),
-      description: 'upload start',
-    );
-    final staged = (await store.row('k1'))!.localPath;
+      engine.onAuthenticated();
+      await waitFor(
+        () => engine.state.any((task) => task.status == 'uploading'),
+        description: 'upload start',
+      );
+      final staged = (await store.row('k1'))!.localPath;
 
-    await expectLater(engine.cancel('k1'), throwsA(isA<ApiException>()));
+      await expectLater(engine.cancel('k1'), throwsA(isA<ApiException>()));
 
-    expect(await store.row('k1'), isNull);
-    expect(await File(staged).exists(), isFalse);
-  });
+      expect(await store.row('k1'), isNull);
+      expect(await File(staged).exists(), isTrue);
+    },
+  );
 
-  test('a batch uploads several files in parallel and aggregates progress',
-      () async {
-    await seedRow(key: 'a', sizeBytes: 8);
-    await seedRow(key: 'b', sizeBytes: 8);
-    api.blockChunks = Completer<void>();
-    final engine = buildEngine(concurrency: 2);
-    addTearDown(engine.dispose);
+  test(
+    'a batch uploads several files in parallel and aggregates progress',
+    () async {
+      await seedRow(key: 'a', sizeBytes: 8);
+      await seedRow(key: 'b', sizeBytes: 8);
+      api.blockChunks = Completer<void>();
+      final engine = buildEngine(concurrency: 2);
+      addTearDown(engine.dispose);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => api.tasks.length == 2,
-      description: 'two server tasks in flight',
-    );
+      engine.onAuthenticated();
+      await waitFor(
+        () => api.tasks.length == 2,
+        description: 'two server tasks in flight',
+      );
 
-    // Concurrency 2 means both files are being staged/sent at the same time.
-    expect(
-      engine.state.where((task) => task.status == 'uploading').length,
-      2,
-    );
-    expect(engine.state.length, 2);
+      // Concurrency 2 means both files are being staged/sent at the same time.
+      expect(
+        engine.state.where((task) => task.status == 'uploading').length,
+        2,
+      );
+      expect(engine.state.length, 2);
 
-    // Release the parked chunks so both workers unwind and close their handles.
-    api.blockChunks!.complete();
-    await waitFor(
-      () => engine.state.where((task) => task.received).length == 2,
-      description: 'both handed off',
-    );
-  });
+      // Release the parked chunks so both workers unwind and close their handles.
+      api.blockChunks!.complete();
+      await waitFor(
+        () => engine.state.where((task) => task.received).length == 2,
+        description: 'both handed off',
+      );
+    },
+  );
 
   test('concurrency 1 keeps later files queued behind the first', () async {
     await seedRow(key: 'a', sizeBytes: 8);
@@ -535,16 +667,16 @@ void main() {
     );
   });
 
-  test('a batch reports aggregate progress and can be paused, retried, cancelled',
-      () async {
-    final first = await writePayload(sandbox, 'one.mp4', 8);
-    final second = await writePayload(sandbox, 'two.mp4', 16);
-    api.blockChunks = Completer<void>();
-    final engine = buildEngine(concurrency: 1);
-    addTearDown(engine.dispose);
+  test(
+    'a batch reports aggregate progress and can be paused, retried, cancelled',
+    () async {
+      final first = await writePayload(sandbox, 'one.mp4', 8);
+      final second = await writePayload(sandbox, 'two.mp4', 16);
+      api.blockChunks = Completer<void>();
+      final engine = buildEngine(concurrency: 1);
+      addTearDown(engine.dispose);
 
-    await engine.enqueueCandidates(
-      [
+      await engine.enqueueCandidates([
         UploadCandidate.fromFile(
           FakePlatformFile(first.path, name: 'one.mp4'),
           relativePath: '旅行',
@@ -555,129 +687,128 @@ void main() {
           declaredSize: 16,
           relativePath: '旅行/第一天',
         ),
-      ],
-      sourceId: 's1',
-    );
+      ], sourceId: 's1');
 
-    // The aggregate is complete before any bytes move: sizes come from the
-    // selection, not from staging.
-    expect(engine.batch!.total, 2);
-    expect(engine.batch!.bytesTotal, 24);
-    expect(engine.batch!.pending, 2);
-    expect(engine.batch!.settled, 0);
-    expect(engine.batch!.progress, 0);
+      // The aggregate is complete before any bytes move: sizes come from the
+      // selection, not from staging.
+      expect(engine.batch!.total, 2);
+      expect(engine.batch!.bytesTotal, 24);
+      expect(engine.batch!.pending, 2);
+      expect(engine.batch!.settled, 0);
+      expect(engine.batch!.progress, 0);
 
-    engine.onAuthenticated();
-    await waitFor(
-      () => api.tasks.length == 1,
-      description: 'first file in flight',
-    );
+      engine.onAuthenticated();
+      await waitFor(
+        () => api.tasks.length == 1,
+        description: 'first file in flight',
+      );
 
-    await engine.pauseBatch();
-    // The running worker parks on its cancelled token, so give it a beat to
-    // write its own paused status.
-    await waitFor(
-      () => engine.state.every(
-        (task) => !task.inFlight,
-      ),
-      description: 'workers unwound after pausing',
-    );
-    expect(engine.batch!.pending, 2);
-    expect(engine.batch!.failed, 0);
-    expect(
-      (await store.queue()).map((row) => row.status).toSet(),
-      {'paused'},
-    );
+      await engine.pauseBatch();
+      // The running worker parks on its cancelled token, so give it a beat to
+      // write its own paused status.
+      await waitFor(
+        () => engine.state.every((task) => !task.inFlight),
+        description: 'workers unwound after pausing',
+      );
+      expect(engine.batch!.pending, 2);
+      expect(engine.batch!.failed, 0);
+      expect((await store.queue()).map((row) => row.status).toSet(), {
+        'paused',
+      });
 
-    // Nothing failed yet, so retrying failures is a no-op.
-    await engine.resumeFailedBatch();
-    await engine.pauseBatch();
+      // Nothing failed yet, so retrying failures is a no-op.
+      await engine.resumeFailedBatch();
+      await engine.pauseBatch();
 
-    await engine.cancelBatch();
-    final batch = engine.batch!;
-    expect(batch.cancelled, 2);
-    expect(batch.pending, 0);
-    expect(batch.finished, isTrue);
-    expect(await store.queue(), isEmpty);
+      await engine.cancelBatch();
+      final batch = engine.batch!;
+      expect(batch.cancelled, 2);
+      expect(batch.pending, 0);
+      expect(batch.finished, isTrue);
+      expect(await store.queue(), isEmpty);
 
-    // Release the parked chunk so any worker unwinds and closes its handle.
-    if (!api.blockChunks!.isCompleted) api.blockChunks!.complete();
-  });
+      // Release the parked chunk so any worker unwinds and closes its handle.
+      if (!api.blockChunks!.isCompleted) api.blockChunks!.complete();
+    },
+  );
 
-  test('enqueue keeps each candidate sub-directory for folder uploads',
-      () async {
-    final payload = await writePayload(sandbox, 'clip.mp4', 8);
-    final engine = buildEngine(concurrency: 1);
-    addTearDown(engine.dispose);
+  test(
+    'enqueue keeps each candidate sub-directory for folder uploads',
+    () async {
+      final payload = await writePayload(sandbox, 'clip.mp4', 8);
+      final engine = buildEngine(concurrency: 1);
+      addTearDown(engine.dispose);
 
-    await engine.enqueueCandidates(
-      [
+      await engine.enqueueCandidates([
         UploadCandidate.fromFile(
           FakePlatformFile(payload.path, name: 'clip.mp4'),
           relativePath: '旅行/第一天',
         ),
-      ],
-      sourceId: 's1',
-    );
+      ], sourceId: 's1');
 
-    final row = (await store.queue()).single;
-    expect(row.relativePath, '旅行/第一天');
-    expect(row.filename, 'clip.mp4');
-  });
+      final row = (await store.queue()).single;
+      expect(row.relativePath, '旅行/第一天');
+      expect(row.filename, 'clip.mp4');
+    },
+  );
 
-  test('a folder import keeps sub-directories and stages every document',
-      () async {
-    final stager = FakeDocumentStager(
-      sandbox: sandbox,
-      tree: 'content://tree/travel',
-      videos: const [
-        FolderVideo(uri: 'content://doc/1', name: 'a.mp4', sizeBytes: 8, relativePath: ''),
-        FolderVideo(
-          uri: 'content://doc/2',
-          name: 'b.mp4',
-          sizeBytes: 12,
-          relativePath: '第一天',
-        ),
-        FolderVideo(
-          uri: 'content://doc/3',
-          name: 'c.mp4',
-          sizeBytes: 8,
-          relativePath: '第一天/傍晚',
-        ),
-      ],
-    );
-    final engine = buildEngine(concurrency: 2, documents: stager);
-    addTearDown(engine.dispose);
-    engine.onAuthenticated();
+  test(
+    'a folder import keeps sub-directories and stages every document',
+    () async {
+      final stager = FakeDocumentStager(
+        sandbox: sandbox,
+        tree: 'content://tree/travel',
+        videos: const [
+          FolderVideo(
+            uri: 'content://doc/1',
+            name: 'a.mp4',
+            sizeBytes: 8,
+            relativePath: '',
+          ),
+          FolderVideo(
+            uri: 'content://doc/2',
+            name: 'b.mp4',
+            sizeBytes: 12,
+            relativePath: '第一天',
+          ),
+          FolderVideo(
+            uri: 'content://doc/3',
+            name: 'c.mp4',
+            sizeBytes: 8,
+            relativePath: '第一天/傍晚',
+          ),
+        ],
+      );
+      final engine = buildEngine(concurrency: 2, documents: stager);
+      addTearDown(engine.dispose);
+      engine.onAuthenticated();
 
-    final result = await engine.enqueueFolder(sourceId: 's1');
+      final result = await engine.enqueueFolder(sourceId: 's1');
 
-    expect(result.total, 3);
-    expect(result.nested, 2);
-    expect(stager.pickCount, 1);
+      expect(result.total, 3);
+      expect(result.nested, 2);
+      expect(stager.pickCount, 1);
 
-    final rows = await store.queue();
-    expect(
-      rows.map((row) => row.relativePath),
-      ['', '第一天', '第一天/傍晚'],
-    );
-    expect(
-      rows.every((row) => row.sourcePath.startsWith('content://')),
-      isTrue,
-    );
-    // Sizes come from the SAF listing so the batch total is known immediately.
-    expect(engine.batch!.bytesTotal, 28);
+      final rows = await store.queue();
+      expect(rows.map((row) => row.relativePath), ['', '第一天', '第一天/傍晚']);
+      expect(
+        rows.every((row) => row.sourcePath.startsWith('content://')),
+        isTrue,
+      );
+      // Sizes come from the SAF listing so the batch total is known immediately.
+      expect(engine.batch!.bytesTotal, 28);
 
-    await waitFor(
-      () => stager.staged.length == 3,
-      description: 'every document staged through the bridge',
-    );
-    await waitFor(
-      () => engine.state.where((task) => task.received).length == 3,
-      description: 'folder contents handed off',
-    );
-    expect(engine.batch!.uploaded, 3);
-  });
+      await waitFor(
+        () => stager.staged.length == 3,
+        description: 'every document staged through the bridge',
+      );
+      await waitFor(
+        () => engine.state.where((task) => task.received).length == 3,
+        description: 'folder contents handed off',
+      );
+      expect(engine.batch!.uploaded, 3);
+    },
+  );
 
   test('folder import reports an unsupported platform clearly', () async {
     final engine = buildEngine(

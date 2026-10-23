@@ -23,6 +23,7 @@ from .jobs import JobCancelled, JobQueue
 from .remote import safe_relative_path
 from .sources import VIDEO_EXTENSIONS
 from .storage import StorageService
+from .transfer_metrics import TransferRates, public_metrics
 
 logger = logging.getLogger(__name__)
 
@@ -34,7 +35,10 @@ class Aria2Unavailable(RuntimeError):
 class DownloadService:
     """Private loopback aria2 controller and persistent transfer queue."""
 
-    def __init__(self, db: Database, settings, jobs: JobQueue, storage: StorageService):
+    def __init__(self, db: Database, settings, jobs: JobQueue, storage: StorageService, secrets=None):
+        from .download_proxy import DownloadProxy
+        self.proxy = DownloadProxy(db, secrets or getattr(getattr(storage, "sources", None), "secrets", None))
+        self._rates = TransferRates()
         self.db = db
         self.settings = settings
         self.jobs = jobs
@@ -132,12 +136,11 @@ class DownloadService:
                 "--continue=true",
                 "--auto-file-renaming=true",
                 "--allow-overwrite=false",
+                "--no-conf=true",
                 "--follow-torrent=mem",
                 "--seed-time=0",
                 "--file-allocation=none",
-                f"--input-file={self._session}",
-                f"--save-session={self._session}",
-                "--save-session-interval=30",
+
                 f"--dir={self.settings.download_staging_dir}",
             ]
             self._process = subprocess.Popen(
@@ -147,6 +150,7 @@ class DownloadService:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
                 preexec_fn=self._demote,
+                env={key: value for key, value in os.environ.items() if key.lower() not in {"http_proxy", "https_proxy", "ftp_proxy", "all_proxy"}},
             )
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
@@ -167,12 +171,13 @@ class DownloadService:
             "method": method,
             "params": [f"token:{self._secret}", *(parameters or [])],
         }
-        response = httpx.post(self._rpc_url, json=payload, timeout=10)
+        with httpx.Client(trust_env=False) as client:
+            response = client.post(self._rpc_url, json=payload, timeout=10)
         response.raise_for_status()
         result = response.json()
         if result.get("error"):
             message = str(result["error"].get("message") or "aria2 请求失败")
-            raise RuntimeError(message[:500])
+            raise RuntimeError("aria2 代理配置请求失败" if method == "aria2.changeOption" else message[:500])
         return result.get("result")
 
     def _discard_gid(self, gid: str, *, active: bool) -> None:
@@ -221,7 +226,7 @@ class DownloadService:
         if total >= int(self.settings.upload_staging_gb * 1024**3):
             raise OSError("后台下载暂存空间已达到 100 GiB 上限")
 
-    def create(self, uri: str, source_id: str, relative_path: str = "") -> dict:
+    def create(self, uri: str, source_id: str, relative_path: str = "", proxy: dict | None = None) -> dict:
         uri = uri.strip()
         if not uri or len(uri) > 8192:
             raise ValueError("下载地址无效")
@@ -230,6 +235,7 @@ class DownloadService:
         relative = safe_relative_path(relative_path)
         self._check_capacity()
         task_id = str(uuid.uuid4())
+        self.proxy.save(proxy or {}, task_id)
         task_dir = self.settings.download_staging_dir / task_id
         task_dir.mkdir(mode=0o700)
         name = "磁力下载" if kind == "magnet" else Path(unquote(urlparse(uri).path)).name or "后台下载"
@@ -249,13 +255,14 @@ class DownloadService:
             conn.execute("UPDATE downloads SET job_id=? WHERE id=?", (job_id, task_id))
         return self.get(task_id)
 
-    def create_torrent(self, content: bytes, filename: str, source_id: str, relative_path: str = "") -> dict:
+    def create_torrent(self, content: bytes, filename: str, source_id: str, relative_path: str = "", proxy: dict | None = None) -> dict:
         if not content or len(content) > 100 * 1024**2:
             raise ValueError("Torrent 文件必须小于 100 MiB")
         self.storage.require_writable(source_id)
         relative = safe_relative_path(relative_path)
         self._check_capacity()
         task_id = str(uuid.uuid4())
+        self.proxy.save(proxy or {}, task_id)
         task_dir = self.settings.download_staging_dir / task_id
         task_dir.mkdir(mode=0o700)
         torrent_path = task_dir / "source.torrent"
@@ -283,16 +290,21 @@ class DownloadService:
         if not row:
             raise KeyError(download_id)
         value = dict(row)
+        value["proxy"] = self.proxy.read(download_id)
         value["files"] = json.loads(value.pop("files_json") or "[]")
         # A local torrent staging path and full remote URL are operational
         # details; the UI only needs the safe kind and display name.
         value.pop("source_uri", None)
         value.pop("staging_path", None)
+        value.update(public_metrics(value, active=value["status"] in {"downloading", "transferring"}))
         return value
 
     def list(self) -> list[dict]:
         with self.db.read() as conn:
-            ids = [row["id"] for row in conn.execute("SELECT id FROM downloads ORDER BY created_at DESC")]
+            ids = [
+                row["id"]
+                for row in conn.execute("SELECT id FROM downloads WHERE history_hidden=FALSE ORDER BY created_at DESC")
+            ]
         return [self.get(task_id) for task_id in ids]
 
     def _row(self, download_id: str) -> dict:
@@ -304,11 +316,26 @@ class DownloadService:
 
     def _set_status(self, download_id: str, status: str, **values) -> None:
         allowed = {
-            "gid", "progress", "total_bytes", "completed_bytes", "download_speed", "files_json",
-            "error", "finished_at", "job_id",
+            "gid",
+            "progress",
+            "total_bytes",
+            "completed_bytes",
+            "download_speed",
+            "files_json",
+            "error",
+            "finished_at",
+            "job_id",
         }
         fields = {key: value for key, value in values.items() if key in allowed}
+        if status == "downloading" and "completed_bytes" in fields:
+            fields["transfer_metrics_json"] = self._rates.sample(
+                download_id, "downloading", fields["completed_bytes"], fields.get("total_bytes", 0)
+            )
+        if status == "transferring" and "download_speed" in values:
+            fields["transfer_metrics_json"] = "{}"
         fields.update({"status": status, "updated_at": utcnow()})
+        if status in {"queued", "downloading"}:
+            fields["history_hidden"] = False
         assignments = ",".join(f"{key}=?" for key in fields)
         with self.db.transaction() as conn:
             conn.execute(
@@ -329,9 +356,7 @@ class DownloadService:
                 relative = resolved.relative_to(root)
             except (OSError, ValueError):
                 raise ValueError("aria2 返回了暂存目录之外的文件") from None
-            if path.is_symlink() or not resolved.is_file() or any(
-                part in {"", ".", ".."} for part in relative.parts
-            ):
+            if path.is_symlink() or not resolved.is_file() or any(part in {"", ".", ".."} for part in relative.parts):
                 raise ValueError("下载内容包含不安全的文件路径")
             if relative.name == "source.torrent" or relative.name.endswith(".aria2"):
                 continue
@@ -342,6 +367,7 @@ class DownloadService:
         transferred: list[str] = []
         total = sum(path.stat().st_size for path, _ in files)
         completed = 0
+        last_metric_write = 0.0
         for index, (path, relative) in enumerate(files):
             self.jobs.checkpoint(job_id, f"写入媒体库 {index + 1}/{len(files)}")
             parent = posixpath.dirname(relative)
@@ -350,11 +376,27 @@ class DownloadService:
             completed_before = completed
 
             def progress(sent: int, size: int, *, offset: int = completed_before) -> None:
+                nonlocal last_metric_write
+                metrics = self._rates.sample(row["id"], "transferring", offset + sent, total)
+                if time.monotonic() - last_metric_write < 1 and sent < size:
+                    return
+                last_metric_write = time.monotonic()
+                self.db.write_with_retry(
+                    lambda conn: conn.execute(
+                        "UPDATE downloads SET transfer_metrics_json=?,updated_at=? WHERE id=?",
+                        (metrics, utcnow(), row["id"]),
+                    )
+                )
                 value = (offset + sent) / total if total else 1
                 self.jobs.update(job_id, 0.9 + value * 0.09, f"写入媒体库 {value:.0%}")
 
             key = self.storage.write_file(
-                row["source_id"], destination, path.name, path, conflict="rename", progress=progress,
+                row["source_id"],
+                destination,
+                path.name,
+                path,
+                conflict="rename",
+                progress=progress,
                 cancelled=lambda: self.jobs._cancel_requested(job_id),
             )
             completed += path.stat().st_size
@@ -362,7 +404,8 @@ class DownloadService:
                 transferred.append(key)
                 if Path(key).suffix.lower() in VIDEO_EXTENSIONS:
                     self.jobs.enqueue(
-                        "refresh_path", {"source_id": row["source_id"], "key": key},
+                        "refresh_path",
+                        {"source_id": row["source_id"], "key": key},
                         dedupe_key=f"refresh:{row['source_id']}:{key}",
                     )
         return transferred
@@ -372,8 +415,13 @@ class DownloadService:
         task_dir = Path(row["staging_path"])
         self._start()
         gid = row.get("gid")
+        if gid:
+            try:
+                self._rpc('aria2.tellStatus', [gid, ['status']])
+            except RuntimeError:
+                gid = None
         if not gid:
-            options = {"dir": str(task_dir), "seed-time": "0"}
+            options = {"dir": str(task_dir), "seed-time": "0", **self.proxy.options(download_id)}
             if row["kind"] == "torrent":
                 content = Path(row["source_uri"]).read_bytes()
                 gid = self._rpc("aria2.addTorrent", [base64.b64encode(content).decode(), [], options])
@@ -415,8 +463,14 @@ class DownloadService:
                     [
                         gid,
                         [
-                            "gid", "status", "totalLength", "completedLength", "downloadSpeed",
-                            "files", "followedBy", "errorMessage",
+                            "gid",
+                            "status",
+                            "totalLength",
+                            "completedLength",
+                            "downloadSpeed",
+                            "files",
+                            "followedBy",
+                            "errorMessage",
                         ],
                     ],
                 )
@@ -431,8 +485,12 @@ class DownloadService:
                 files_json = json.dumps(status.get("files") or [], ensure_ascii=False)
                 state = "paused" if status["status"] == "paused" else "downloading"
                 self._set_status(
-                    download_id, state, progress=progress, total_bytes=total,
-                    completed_bytes=completed, download_speed=int(status.get("downloadSpeed") or 0),
+                    download_id,
+                    state,
+                    progress=progress,
+                    total_bytes=total,
+                    completed_bytes=completed,
+                    download_speed=int(status.get("downloadSpeed") or 0),
                     files_json=files_json,
                 )
                 self.jobs.update(job_id, progress * 0.9, f"后台下载 {progress:.0%}")
@@ -448,8 +506,13 @@ class DownloadService:
             self._set_status(download_id, "transferring", download_speed=0)
             transferred = self._transfer(job_id, row, files)
             self._set_status(
-                download_id, "completed", progress=1, download_speed=0,
-                files_json=json.dumps(transferred, ensure_ascii=False), finished_at=utcnow(), error=None,
+                download_id,
+                "completed",
+                progress=1,
+                download_speed=0,
+                files_json=json.dumps(transferred, ensure_ascii=False),
+                finished_at=utcnow(),
+                error=None,
             )
             shutil.rmtree(task_dir, ignore_errors=True)
         except JobCancelled:
@@ -464,6 +527,13 @@ class DownloadService:
         import asyncio
 
         await asyncio.to_thread(self.run, job_id, payload["download_id"])
+
+    def set_proxy(self, download_id: str, body: dict) -> dict:
+        row = self._row(download_id)
+        if row['status'] not in {'paused', 'queued', 'failed'}:
+            raise ValueError('请先暂停下载，再修改代理')
+        self.proxy.save(body, download_id)
+        return self.get(download_id)
 
     def pause(self, download_id: str) -> dict:
         row = self._row(download_id)
@@ -487,8 +557,15 @@ class DownloadService:
         job_id = row.get("job_id")
         if row.get("gid"):
             self._start()
-            self._rpc("aria2.unpause", [row["gid"]])
-        else:
+            try:
+                self._rpc("aria2.tellStatus", [row["gid"], ['status']])
+            except RuntimeError:
+                row['gid'] = None
+                self._set_status(download_id, 'paused', gid=None)
+            if row.get('gid'):
+                self._rpc("aria2.changeOption", [row["gid"], self.proxy.options(download_id)])
+                self._rpc("aria2.unpause", [row["gid"]])
+        if not row.get('gid'):
             job_id = self.jobs.enqueue(
                 "aria2_download", {"download_id": download_id}, dedupe_key=f"download:{download_id}"
             )
@@ -531,13 +608,23 @@ class DownloadService:
                 connection=conn,
             )
             conn.execute(
-                "UPDATE downloads SET gid=NULL,status='queued',error=NULL,finished_at=NULL,"
+                "UPDATE downloads SET history_hidden=FALSE,transfer_metrics_json='{}',gid=NULL,"
+                "status='queued',error=NULL,finished_at=NULL,"
                 "download_speed=0,job_id=?,updated_at=? WHERE id=?",
                 (job_id, utcnow(), download_id),
             )
         if row.get("gid"):
             self._discard_gid(row["gid"], active=False)
         return self.get(download_id)
+
+    def clear_history(self, download_id: str) -> None:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT status FROM downloads WHERE id=? FOR UPDATE", (download_id,)).fetchone()
+            if not row:
+                raise KeyError(download_id)
+            if row["status"] not in {"completed", "failed", "cancelled"}:
+                raise ValueError("只能清理已结束的任务记录")
+            conn.execute("UPDATE downloads SET history_hidden=TRUE WHERE id=?", (download_id,))
 
     def delete(self, download_id: str) -> None:
         row = self._row(download_id)
@@ -554,6 +641,7 @@ class DownloadService:
         shutil.rmtree(Path(row["staging_path"]), ignore_errors=True)
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM downloads WHERE id=?", (download_id,))
+            conn.execute("DELETE FROM settings WHERE key=?", (self.proxy.key(download_id),))
 
     def close(self) -> None:
         with self._lock:

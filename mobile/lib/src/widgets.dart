@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'api.dart';
 import 'models.dart';
 import 'theme.dart';
+import 'state.dart';
 
 abstract final class AppSpacing {
   static const phoneGutter = 6.0;
@@ -267,7 +269,7 @@ class MediaCard extends StatelessWidget {
   );
 }
 
-class MediaCover extends StatelessWidget {
+class MediaCover extends ConsumerWidget {
   const MediaCover({
     super.key,
     required this.api,
@@ -277,6 +279,7 @@ class MediaCover extends StatelessWidget {
     this.progress = 0,
     this.tags = const [],
     this.borderRadius = 12,
+    this.fit = BoxFit.cover,
   });
   final ImageFindApi api;
   final String? url;
@@ -285,9 +288,11 @@ class MediaCover extends StatelessWidget {
   final double progress;
   final List<String> tags;
   final double borderRadius;
+  final BoxFit fit;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final masked = ref.watch(maskCoversProvider).valueOrNull ?? false;
     final uri = api.thumbnailUri(url);
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
@@ -298,18 +303,32 @@ class MediaCover extends StatelessWidget {
             color: context.isDark
                 ? const Color(0xFF202632)
                 : const Color(0xFFDDE4EF),
-            child: uri.hasScheme
-                ? Image.network(
-                    uri.toString(),
-                    headers: api.mediaHeaders,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => CustomPaint(
-                      painter: _CoverPainter(treatment, context.isDark),
+            child: masked
+                ? const Center(
+                    child: Icon(
+                      Icons.visibility_off_outlined,
+                      semanticLabel: '封面已遮罩',
                     ),
                   )
-                : CustomPaint(
-                    painter: _CoverPainter(treatment, context.isDark),
-                  ),
+                : url?.isNotEmpty == true && uri.hasScheme
+                ? LayoutBuilder(
+                    builder: (context, constraints) => Image.network(
+                      uri.toString(),
+                      headers: api.mediaHeaders,
+                      fit: fit,
+                      cacheWidth:
+                          (constraints.maxWidth *
+                                  MediaQuery.devicePixelRatioOf(context))
+                              .clamp(1, 1024)
+                              .round(),
+                      loadingBuilder: (_, child, progress) => progress == null
+                          ? child
+                          : const _CoverPlaceholder(label: '封面加载中'),
+                      errorBuilder: (_, _, _) =>
+                          const _CoverPlaceholder(label: '封面加载失败'),
+                    ),
+                  )
+                : const _CoverPlaceholder(label: '暂无封面'),
           ),
           if (tags.isNotEmpty)
             Positioned(
@@ -379,63 +398,39 @@ class MediaCover extends StatelessWidget {
   }
 }
 
-class _CoverPainter extends CustomPainter {
-  const _CoverPainter(this.treatment, this.dark);
-  final int treatment;
-  final bool dark;
+class _CoverPlaceholder extends StatelessWidget {
+  const _CoverPlaceholder({required this.label});
+  final String label;
   @override
-  void paint(Canvas canvas, Size size) {
-    final base = Paint()
-      ..color = treatment == 0
-          ? (dark ? const Color(0xFF25324A) : const Color(0xFFCBD7EA))
-          : (dark ? const Color(0xFF3B2C43) : const Color(0xFFE6D6E2));
-    canvas.drawRect(Offset.zero & size, base);
-    if (treatment == 0) {
-      canvas.drawCircle(
-        Offset(size.width * .78, size.height * .72),
-        size.height * .34,
-        Paint()
-          ..color = dark ? const Color(0xFF6081A8) : const Color(0xFF7896BC),
-      );
-      final path = Path()
-        ..moveTo(0, size.height)
-        ..lineTo(size.width * .54, size.height * .32)
-        ..lineTo(size.width, size.height)
-        ..close();
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = dark ? const Color(0xFF172033) : const Color(0xFFA7B8D1),
-      );
-    } else {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(
-            size.width * .1,
-            size.height * .18,
-            size.width * .42,
-            size.height * .64,
-          ),
-          const Radius.circular(18),
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    excludeSemantics: true,
+    child: LayoutBuilder(
+      builder: (context, constraints) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.video_library_outlined,
+              size: constraints.maxHeight < 36 ? 16 : 24,
+              color: context.colors.onSurfaceVariant,
+            ),
+            if (constraints.maxHeight >= 56 && constraints.maxWidth >= 80) ...[
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.labelSmall?.copyWith(
+                  color: context.colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
         ),
-        Paint()
-          ..color = dark ? const Color(0xFF71516B) : const Color(0xFFB47B9A),
-      );
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(size.width * .73, size.height * .48),
-          width: size.width * .43,
-          height: size.height * .36,
-        ),
-        Paint()
-          ..color = dark ? const Color(0xFFB87968) : const Color(0xFFD8A189),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CoverPainter oldDelegate) =>
-      oldDelegate.treatment != treatment || oldDelegate.dark != dark;
+      ),
+    ),
+  );
 }
 
 class AsyncPane<T> extends StatelessWidget {
@@ -452,21 +447,24 @@ class AsyncPane<T> extends StatelessWidget {
   final String emptyMessage;
 
   @override
-  Widget build(BuildContext context) => value.when(
-    loading: () => const Padding(
-      padding: EdgeInsets.all(36),
-      child: Center(child: CircularProgressIndicator()),
-    ),
-    error: (error, _) => EmptyState(
-      icon: Icons.cloud_off_outlined,
-      title: '暂时无法载入',
-      message: '$error',
-      action: onRetry == null
-          ? null
-          : FilledButton.tonal(onPressed: onRetry, child: const Text('重试')),
-    ),
-    data: data,
-  );
+  Widget build(BuildContext context) {
+    if (value.hasValue) return data(value.value as T);
+    return value.when(
+      loading: () => const Padding(
+        padding: EdgeInsets.all(36),
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (error, _) => EmptyState(
+        icon: Icons.cloud_off_outlined,
+        title: '暂时无法载入',
+        message: '$error',
+        action: onRetry == null
+            ? null
+            : FilledButton.tonal(onPressed: onRetry, child: const Text('重试')),
+      ),
+      data: data,
+    );
+  }
 }
 
 class EmptyState extends StatelessWidget {
@@ -474,7 +472,7 @@ class EmptyState extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.message,
+    this.message = '',
     this.action,
   });
   final IconData icon;
@@ -497,14 +495,16 @@ class EmptyState extends StatelessWidget {
               textAlign: TextAlign.center,
               style: context.text.titleLarge,
             ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: context.text.bodyMedium?.copyWith(
-                color: context.colors.onSurfaceVariant,
+            if (message.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: context.text.bodyMedium?.copyWith(
+                  color: context.colors.onSurfaceVariant,
+                ),
               ),
-            ),
+            ],
             if (action != null) ...[const SizedBox(height: 20), action!],
           ],
         ),
@@ -635,5 +635,227 @@ void showMessage(BuildContext context, String message, {bool error = false}) {
       backgroundColor: error ? context.colors.error : null,
       behavior: SnackBarBehavior.floating,
     ),
+  );
+}
+
+/// Retains previous content while a cached read is revalidated.
+class CatalogFutureBuilder<T> extends StatefulWidget {
+  const CatalogFutureBuilder({
+    super.key,
+    required this.api,
+    required this.path,
+    required this.load,
+    required this.builder,
+    this.query,
+  });
+  final ImageFindApi api;
+  final String path;
+  final Map<String, dynamic>? query;
+  final Future<T> Function(bool force) load;
+  final AsyncWidgetBuilder<T> builder;
+  @override
+  State<CatalogFutureBuilder<T>> createState() =>
+      _CatalogFutureBuilderState<T>();
+}
+
+class _CatalogFutureBuilderState<T> extends State<CatalogFutureBuilder<T>> {
+  late Future<T> _future;
+  bool _visible = true, _sessionChanged = false;
+  T? _lastData;
+  late int _session;
+  StreamSubscription<String>? _subscription;
+  String get _key => widget.api.catalogKey(widget.path, widget.query);
+  Future<T> _request(bool force) {
+    final future = Future<T>.sync(() => widget.load(force));
+    // A cache notification may replace this future before the next frame.
+    unawaited(future.then<void>((_) {}, onError: (Object _, StackTrace _) {}));
+    return future;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api.catalogMemory.pin(_key);
+    _session = widget.api.catalogMemory.generation;
+    _future = _request(false);
+    _listen();
+  }
+
+  void _listen() {
+    _subscription = widget.api.catalogMemory.changes.listen((key) {
+      if (!mounted || (key != _key && key != '*')) return;
+      if (_session != widget.api.catalogMemory.generation) {
+        _session = widget.api.catalogMemory.generation;
+        _lastData = null;
+        setState(() => _sessionChanged = true);
+        return;
+      }
+      if (!_visible) return;
+      if (widget.api.catalogMemory.error(key) != null &&
+          widget.api.catalogMemory.peek<Object>(key) == null)
+        return;
+      setState(() {
+        _future = _request(false);
+      });
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible != _visible) {
+      if (visible) {
+        widget.api.catalogMemory.pin(_key);
+        _sessionChanged = false;
+        _future = _request(false);
+      } else {
+        widget.api.catalogMemory.unpin(_key);
+      }
+    }
+    _visible = visible;
+  }
+
+  @override
+  void didUpdateWidget(covariant CatalogFutureBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path ||
+        oldWidget.api != widget.api ||
+        oldWidget.api.catalogKey(oldWidget.path, oldWidget.query) != _key) {
+      if (_visible) {
+        oldWidget.api.catalogMemory.unpin(
+          oldWidget.api.catalogKey(oldWidget.path, oldWidget.query),
+        );
+        widget.api.catalogMemory.pin(_key);
+      }
+      _lastData = null;
+      _sessionChanged = false;
+      _session = widget.api.catalogMemory.generation;
+      if (oldWidget.api != widget.api) {
+        _subscription?.cancel();
+        _listen();
+      }
+      _future = _request(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    if (_visible) widget.api.catalogMemory.unpin(_key);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _sessionChanged
+      ? const EmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: '会话已切换',
+          message: '请重新进入页面。',
+        )
+      : CatalogFeedback(
+          api: widget.api,
+          path: widget.path,
+          query: widget.query,
+          retry: () => setState(() {
+            _future = _request(true);
+          }),
+          child: FutureBuilder<T>(
+            key: ValueKey('$_session:$_key'),
+            future: _future,
+            builder: (context, snapshot) {
+              if (snapshot.hasData) _lastData = snapshot.data;
+              if (!snapshot.hasData && _lastData != null)
+                return widget.builder(
+                  context,
+                  AsyncSnapshot<T>.withData(
+                    snapshot.connectionState,
+                    _lastData as T,
+                  ),
+                );
+              return widget.builder(context, snapshot);
+            },
+          ),
+        );
+}
+
+class CatalogFeedback extends StatelessWidget {
+  const CatalogFeedback({
+    super.key,
+    required this.api,
+    required this.path,
+    required this.child,
+    required this.retry,
+    this.query,
+  });
+  final ImageFindApi api;
+  final String path;
+  final Map<String, dynamic>? query;
+  final Widget child;
+  final VoidCallback retry;
+  @override
+  Widget build(BuildContext context) {
+    final key = api.catalogKey(path, query);
+    return StreamBuilder<String>(
+      stream: api.catalogMemory.changes.where((changed) => changed == key),
+      builder: (context, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (api.catalogMemory.error(key) != null &&
+              api.catalogMemory.peek<Object>(key) != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  const Expanded(child: Text('更新失败，已保留当前内容')),
+                  TextButton(onPressed: retry, child: const Text('重试')),
+                ],
+              ),
+            ),
+          Flexible(fit: FlexFit.loose, child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class CatalogListPane<T> extends StatelessWidget {
+  const CatalogListPane({
+    super.key,
+    required this.api,
+    required this.path,
+    required this.load,
+    required this.data,
+  });
+  final ImageFindApi api;
+  final String path;
+  final Future<T> Function(bool) load;
+  final Widget Function(T) data;
+  @override
+  Widget build(BuildContext context) => CatalogFutureBuilder<T>(
+    api: api,
+    path: path,
+    load: load,
+    builder: (context, snapshot) {
+      if (snapshot.hasData) return data(snapshot.data as T);
+      if (snapshot.hasError)
+        return EmptyState(
+          icon: Icons.cloud_off_outlined,
+          title: '暂时无法载入',
+          message: '${snapshot.error}',
+          action: TextButton(
+            onPressed: () => api.catalogMemory.invalidate(
+              (key) => key == api.catalogKey(path),
+            ),
+            child: const Text('重试'),
+          ),
+        );
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(36),
+          child: CircularProgressIndicator(),
+        ),
+      );
+    },
   );
 }

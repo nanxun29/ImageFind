@@ -1,4 +1,10 @@
+import '../overlay_sheet.dart';
+import 'tag_ai.dart';
+import 'person_management.dart';
+import 'video_picker.dart';
+import '../scroll_to_top.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,218 +12,164 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../api.dart';
+import '../bulk_cover.dart';
+import 'catalog_actions.dart';
 import '../models.dart';
+import '../paged_catalog.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../video_actions.dart';
 import '../widgets.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final feed = ref.watch(homeProvider);
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  int selected = 0;
+  @override
+  Widget build(BuildContext context) {
     final api = ref.watch(apiProvider);
+    final active = selected == 4 ? 2 : selected;
     return Scaffold(
-      body: RefreshIndicator(
-        onRefresh: () => ref.refresh(homeProvider.future),
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverAppBar(
-              pinned: true,
-              floating: true,
-              toolbarHeight: 62,
-              titleSpacing: 6,
-              title: Row(
-                children: [
-                  Semantics(
-                    button: true,
-                    label: '我的',
-                    child: InkWell(
-                      onTap: () => context.go('/profile'),
+      appBar: AppBar(
+        toolbarHeight: 62,
+        titleSpacing: 6,
+        title: Row(
+          children: [
+            if (MediaQuery.sizeOf(context).width < 600)
+              Semantics(
+                button: true,
+                label: '我的',
+                child: InkWell(
+                  onTap: () => context.go('/profile'),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: context.colors.primary,
                       borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: context.colors.primary,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        alignment: Alignment.center,
-                        child: const Text(
-                          '南',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      '南',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => context.go('/search'),
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        height: 44,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        decoration: BoxDecoration(
-                          color: context.colors.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: Theme.of(context).dividerColor,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.search_rounded,
-                              size: 21,
-                              color: context.colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                '搜画面、字幕或人物',
-                                overflow: TextOverflow.ellipsis,
-                                style: context.text.bodySmall?.copyWith(
-                                  color: context.colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 3),
-                  IconButton(
-                    onPressed: () => context.push('/manage/activity'),
-                    tooltip: '资料库活动',
-                    icon: const Icon(Icons.notifications_none_rounded),
-                  ),
-                ],
+                ),
               ),
-              bottom: PreferredSize(
-                preferredSize: const Size.fromHeight(46),
-                child: _HomeChannels(
-                  onSelected: (value) {
-                    if (value == 2) context.go('/library?tab=collections');
-                    if (value == 3) context.go('/library?tab=people');
-                    if (value == 4) context.go('/library?tab=videos');
-                  },
+            if (MediaQuery.sizeOf(context).width < 600)
+              const SizedBox(width: 9),
+            Expanded(
+              child: InkWell(
+                onTap: () => context.go('/search'),
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: context.colors.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: Theme.of(context).dividerColor),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.search_rounded,
+                        size: 21,
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '搜画面、字幕或人物',
+                          overflow: TextOverflow.ellipsis,
+                          style: context.text.bodySmall?.copyWith(
+                            color: context.colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-                  0,
-                  MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-                  22,
-                ),
-                child: AsyncPane<HomeFeed>(
-                  value: feed,
-                  onRetry: () => ref.invalidate(homeProvider),
-                  data: (value) {
-                    if (value.recent.isEmpty &&
-                        value.continueWatching.isEmpty) {
-                      return EmptyState(
-                        icon: Icons.video_library_outlined,
-                        title: '资料库还是空的',
-                        message: '添加本地目录、WebDAV 或 AList，扫描完成后就能浏览和搜索自己的影像。',
-                        action: FilledButton(
-                          onPressed: () => context.push('/manage/sources'),
-                          child: const Text('添加第一个数据源'),
-                        ),
-                      );
-                    }
-                    return Column(
-                      children: [
-                        if (value.continueWatching.isNotEmpty) ...[
-                          SectionHeading(
-                            title: '继续观看',
-                            subtitle:
-                                '${value.continueWatching.length} 个未看完的视频',
-                          ),
-                          MediaGrid(
-                            items: value.continueWatching,
-                            api: api,
-                            maxItems: 6,
-                            onLongPress: (video) =>
-                                showVideoActions(context, ref, video),
-                          ),
-                        ],
-                        SectionHeading(
-                          title: '最近加入',
-                          subtitle: '你的私人媒体库',
-                          action: '查看全部',
-                          onAction: () => context.go('/library'),
-                        ),
-                        MediaGrid(
-                          items: value.recent,
-                          api: api,
-                          maxItems: 10,
-                          onLongPress: (video) =>
-                              showVideoActions(context, ref, video),
-                        ),
-                        if (value.collections.isNotEmpty) ...[
-                          const SectionHeading(title: '合集'),
-                          _CollectionStrip(items: value.collections, api: api),
-                        ],
-                        if (value.people.isNotEmpty) ...[
-                          const SectionHeading(title: '人物'),
-                          _PeopleStrip(items: value.people, api: api),
-                        ],
-                        if (value.unorganized.isNotEmpty) ...[
-                          const SectionHeading(
-                            title: '待整理',
-                            subtitle: '还没有系列、人物或标签的信息',
-                          ),
-                          MediaGrid(
-                            items: value.unorganized,
-                            api: api,
-                            maxItems: 6,
-                            onLongPress: (video) =>
-                                showVideoActions(context, ref, video),
-                          ),
-                        ],
-                      ],
-                    );
-                  },
-                ),
-              ),
+            const SizedBox(width: 3),
+            IconButton(
+              onPressed: () => context.push('/manage/activity'),
+              tooltip: '资料库活动',
+              icon: const Icon(Icons.notifications_none_rounded),
             ),
           ],
         ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(46),
+          child: _HomeChannels(
+            selected: selected,
+            onSelected: (value) {
+              if (value == 2) {
+                context.go('/library?tab=collections');
+                return;
+              }
+              if (value == 3) {
+                context.go('/library?tab=people');
+                return;
+              }
+              setState(() => selected = value);
+            },
+          ),
+        ),
+      ),
+      body: IndexedStack(
+        index: active,
+        children: [
+          for (final entry in [
+            'recommended',
+            'latest',
+            'unorganized',
+          ].asMap().entries)
+            PagedCatalog<VideoRecord>(
+              key: ValueKey('${api.serverRoot}:${entry.value}'),
+              active: active == entry.key,
+              memory: api.catalogMemory,
+              cacheKey: 'feed:${entry.value}',
+              load: (cursor) => api.homePage(entry.value, cursor: cursor),
+              identity: (video) => video.id,
+              emptyTitle: entry.value == 'unorganized' ? '没有待整理的视频' : '暂无视频',
+              itemBuilder: (context, video, index) => MediaCard(
+                video: video,
+                api: api,
+                treatment: index % 2,
+                onTap: () => context.push('/player/${video.id}', extra: video),
+                onLongPress: () => showVideoActions(context, ref, video),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _HomeChannels extends StatefulWidget {
-  const _HomeChannels({required this.onSelected});
+class _HomeChannels extends StatelessWidget {
+  const _HomeChannels({required this.onSelected, required this.selected});
+  final int selected;
   final ValueChanged<int> onSelected;
-  @override
-  State<_HomeChannels> createState() => _HomeChannelsState();
-}
-
-class _HomeChannelsState extends State<_HomeChannels> {
-  int selected = 0;
   @override
   Widget build(BuildContext context) => SizedBox(
     height: 46,
     child: Row(
-      children: ['推荐', '最近', '合集', '人物', '待整理'].asMap().entries.map((entry) {
+      children: ['推荐', '最新', '合集', '人物', '待整理'].asMap().entries.map((entry) {
         final active = selected == entry.key;
         return Expanded(
           child: InkWell(
             onTap: () {
-              setState(() => selected = entry.key);
-              widget.onSelected(entry.key);
+              onSelected(entry.key);
             },
             child: Container(
               alignment: Alignment.center,
@@ -257,10 +209,30 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _loading = false;
   bool _searched = false;
   String? _error;
+  String _submittedText = '', _resultLabel = '';
+  String? _submittedImagePath, _submittedImageId;
   List<SearchHit> _hits = const [];
   String _type = 'all';
+  int _searchSequence = 0;
+  ImageFindApi? _searchApi;
+  final _searchOwner = Object();
+  bool _searchVisible = true;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (!visible && _searchVisible) {
+      _searchSequence++;
+      _searchApi?.cancelSearch(owner: _searchOwner);
+      _loading = false;
+    }
+    _searchVisible = visible;
+  }
+
   @override
   void dispose() {
+    _searchSequence++;
+    _searchApi?.cancelSearch(owner: _searchOwner);
     _query.dispose();
     super.dispose();
   }
@@ -302,10 +274,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
                 const SizedBox(width: 4),
-                TextButton(
-                  onPressed: _loading ? null : _search,
-                  child: const Text('搜索'),
-                ),
+                TextButton(onPressed: _search, child: const Text('搜索')),
               ],
             ),
           ),
@@ -334,30 +303,42 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ],
           ),
         ),
+        if (_hits.isNotEmpty && (_loading || _error != null))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(
+              children: [
+                if (_loading) const LinearProgressIndicator(),
+                Text(
+                  '${_loading ? '正在更新，当前显示' : '当前显示'}：$_resultLabel',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (_error != null) _searchFailure(),
+              ],
+            ),
+          ),
         Expanded(
-          child: _loading
+          child: _loading && _hits.isEmpty
               ? const Center(child: CircularProgressIndicator())
-              : _error != null
+              : _error != null && _hits.isEmpty
               ? EmptyState(
                   icon: Icons.search_off_rounded,
                   title: '搜索没有完成',
-                  message: _error!,
-                  action: FilledButton.tonal(
-                    onPressed: _search,
-                    child: const Text('重试'),
-                  ),
+                  message: '',
+                  action: _searchFailure(),
                 )
               : !_searched
               ? const EmptyState(
                   icon: Icons.manage_search_rounded,
-                  title: '找到记忆里的那一刻',
-                  message: '可以描述画面、输入字幕文字、人物或片名；结果会告诉你为什么命中。',
+                  title: '搜索视频',
+                  message: '输入关键词或选择图片',
                 )
               : filtered.isEmpty
               ? const EmptyState(
                   icon: Icons.search_off_rounded,
                   title: '没有找到相关内容',
-                  message: '换一个更完整的描述，或减少筛选条件再试。',
+                  message: '换个关键词或减少筛选条件',
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(6, 4, 6, 22),
@@ -374,7 +355,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       ],
     );
     if (MediaQuery.sizeOf(context).width < 840 || filtered.isEmpty)
-      return Scaffold(body: searchPane);
+      return ScrollToTopRegion(child: Scaffold(body: searchPane));
     return Scaffold(
       body: Row(
         children: [
@@ -388,27 +369,89 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
   }
 
-  Future<void> _search({String? imageId}) async {
+  Widget _searchFailure() => Wrap(
+    alignment: WrapAlignment.center,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    children: [
+      Text(_error == '图片已不可用，请重新选择' ? '请重新选择图片' : '搜索失败'),
+      TextButton(
+        onPressed: _error == '图片已不可用，请重新选择' ? _pickImage : _retrySearch,
+        child: Text(_error == '图片已不可用，请重新选择' ? '选择图片' : '重试'),
+      ),
+      TextButton(
+        onPressed: () => showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            scrollable: true,
+            titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            title: const Text('错误详情'),
+
+            content: SelectableText(_error ?? ''),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('关闭'),
+              ),
+            ],
+          ),
+        ),
+        child: const Text('详情'),
+      ),
+    ],
+  );
+
+  Future<void> _retrySearch() async {
+    if (_submittedImagePath != null && _submittedImageId == null) {
+      await _uploadSearchImage(_submittedImagePath!, _submittedText);
+    } else {
+      await _search(
+        imageId: _submittedImageId,
+        text: _submittedText,
+        retry: true,
+      );
+    }
+  }
+
+  Future<void> _search({
+    String? imageId,
+    int? sequence,
+    String? text,
+    bool retry = false,
+  }) async {
     FocusScope.of(context).unfocus();
-    if (_query.text.trim().isEmpty && imageId == null) return;
+    final query = text ?? _query.text.trim();
+    if (query.isEmpty && imageId == null) return;
+    if (!retry && sequence == null) {
+      _submittedText = query;
+      _submittedImagePath = null;
+      _submittedImageId = imageId;
+    }
+    final ticket = sequence ?? ++_searchSequence;
+    if (ticket != _searchSequence || !mounted) return;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final results = await ref
-          .read(apiProvider)
-          .search(_query.text, imageId: imageId);
-      if (mounted)
+      _searchApi = ref.read(apiProvider);
+      final results = await _searchApi!.search(
+        query,
+        imageId: imageId,
+        owner: _searchOwner,
+      );
+      if (mounted && ticket == _searchSequence)
         setState(() {
+          _resultLabel = imageId != null ? '图片搜索' : query;
           _hits = results;
           _searched = true;
           _loading = false;
         });
-    } on ApiException catch (error) {
-      if (mounted)
+    } catch (error) {
+      if (mounted && ticket == _searchSequence)
         setState(() {
-          _error = error.message;
+          _error = error is ApiException ? error.message : '搜索失败，请重试';
           _loading = false;
           _searched = true;
         });
@@ -416,8 +459,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Future<void> _pickImage() async {
-    final source = await showModalBottomSheet<ImageSource>(
+    final source = await showAppBottomSheet<ImageSource>(
       context: context,
+      scrollBody: true,
       builder: (context) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
@@ -440,26 +484,44 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       ),
     );
     if (source == null) return;
-    final image = await ImagePicker().pickImage(
-      source: source,
-      maxWidth: 2048,
-      imageQuality: 92,
-    );
+    XFile? image;
+    try {
+      image = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 2048,
+        imageQuality: 92,
+      );
+    } catch (_) {
+      if (mounted) showMessage(context, '无法打开相机或相册，请检查权限后重试', error: true);
+      return;
+    }
     if (image == null || !mounted) return;
+    _submittedText = _query.text.trim();
+    _submittedImagePath = image.path;
+    _submittedImageId = null;
+    await _uploadSearchImage(image.path, _submittedText);
+  }
+
+  Future<void> _uploadSearchImage(String path, String query) async {
+    _searchApi?.cancelSearch(owner: _searchOwner);
+    final ticket = ++_searchSequence;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      final imageId = await ref.read(apiProvider).uploadQueryImage(image.path);
-      if (!mounted) return;
-      await _search(imageId: imageId);
-    } on ApiException catch (error) {
-      if (!mounted) return;
+      if (!File(path).existsSync()) throw const ApiException('图片已不可用，请重新选择');
+      if (!mounted || ticket != _searchSequence) return;
+      final imageId = await ref.read(apiProvider).uploadQueryImage(path);
+      if (!mounted || ticket != _searchSequence) return;
+      _submittedImageId = imageId;
+      await _search(imageId: imageId, sequence: ticket, text: query);
+    } catch (error) {
+      if (!mounted || ticket != _searchSequence) return;
       setState(() {
         _loading = false;
         _searched = true;
-        _error = error.message;
+        _error = error is ApiException ? error.message : '图片搜索失败，请重试';
       });
     }
   }
@@ -617,6 +679,20 @@ String _kindLabel(String kind) => switch (kind) {
   _ => '标题与资料',
 };
 
+class FavoritesScreen extends ConsumerWidget {
+  const FavoritesScreen({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    appBar: AppBar(title: const Text('我的收藏')),
+    body: _VideoCatalog(
+      api: ref.watch(apiProvider),
+      emptyTitle: '还没有收藏的视频',
+      showMenu: false,
+      query: const {'favorite': true, 'sort': 'favorited'},
+    ),
+  );
+}
+
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key, this.initialTab});
   final String? initialTab;
@@ -626,6 +702,7 @@ class LibraryScreen extends ConsumerStatefulWidget {
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   late String tab = _libraryTab(widget.initialTab);
+  final _videoCatalog = GlobalKey<_VideoCatalogState>();
 
   @override
   void didUpdateWidget(covariant LibraryScreen oldWidget) {
@@ -644,9 +721,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     final api = ref.watch(apiProvider);
     final Widget body = switch (tab) {
-      'collections' => AsyncPane<List<CollectionRecord>>(
-        value: ref.watch(collectionsProvider),
-        onRetry: () => ref.invalidate(collectionsProvider),
+      'collections' => CatalogListPane<List<CollectionRecord>>(
+        api: api,
+        path: 'collections',
+        load: (force) => api.collections(force: force),
         data: (items) => items.isEmpty
             ? const EmptyState(
                 icon: Icons.collections_bookmark_outlined,
@@ -655,91 +733,188 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               )
             : _CollectionGrid(items: items, api: api),
       ),
-      'people' => AsyncPane<List<PersonRecord>>(
-        value: ref.watch(peopleProvider),
-        onRetry: () => ref.invalidate(peopleProvider),
-        data: (items) => items.isEmpty
-            ? const EmptyState(
-                icon: Icons.people_outline_rounded,
-                title: '还没有识别到人物',
-                message: '人物模型完成索引后会显示在这里。',
-              )
-            : _PeopleGrid(items: items, api: api),
+      'people' => PagedCatalog<PersonRecord>(
+        key: ValueKey('${api.serverRoot}:people'),
+        memory: api.catalogMemory,
+        cacheKey: 'people-page',
+        load: (cursor) => api.peoplePage(cursor: cursor),
+        identity: (person) => person.id,
+        people: true,
+        emptyTitle: '还没有识别到人物',
+        itemBuilder: (context, person, index) => InkWell(
+          onTap: () => context.push('/person/${person.id}', extra: person),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AspectRatio(
+                aspectRatio: 1,
+                child: MediaCover(
+                  api: api,
+                  url: person.thumbnailUrl,
+                  fit: BoxFit.contain,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                person.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.text.bodyMedium,
+              ),
+              Text(
+                '${person.faceCount} 张人脸',
+                maxLines: 1,
+                style: context.text.bodySmall,
+              ),
+            ],
+          ),
+        ),
       ),
       'series' => _GenericApiList(path: 'series', emptyTitle: '还没有系列'),
-      'tags' => _GenericApiList(path: 'tag-groups', emptyTitle: '还没有标签组'),
-      _ => AsyncPane<List<VideoRecord>>(
-        value: ref.watch(videosProvider),
-        onRetry: () => ref.invalidate(videosProvider),
-        data: (items) => items.isEmpty
-            ? const EmptyState(
-                icon: Icons.video_library_outlined,
-                title: '资料库还是空的',
-                message: '先添加数据源并完成一次扫描。',
-              )
-            : MediaGrid(
-                items: items,
-                api: api,
-                onLongPress: (video) => showVideoActions(context, ref, video),
-              ),
+      'tags' => const TagBrowseList(),
+      _ => _VideoCatalog(
+        key: _videoCatalog,
+        showMenu: false,
+        api: api,
+        emptyTitle: '资料库还是空的',
       ),
     };
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 6, 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text('资料库', style: context.text.headlineMedium),
-                  ),
-                  IconButton(
-                    onPressed: () => showMessage(context, '排序和批量整理入口'),
-                    tooltip: '资料库菜单',
-                    icon: const Icon(Icons.more_horiz_rounded),
-                  ),
-                ],
-              ),
-            ),
-            SizedBox(
-              height: 48,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                children: [
-                  for (final item in const [
-                    ('videos', '视频'),
-                    ('collections', '合集'),
-                    ('series', '系列'),
-                    ('people', '人物'),
-                    ('tags', '标签'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(item.$2),
-                        selected: tab == item.$1,
-                        onSelected: (_) => setState(() => tab = item.$1),
-                      ),
+    return ScrollToTopRegion(
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 10, 6, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text('资料库', style: context.text.headlineMedium),
                     ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.fromLTRB(
-                  MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-                  7,
-                  MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-                  24,
+                    IconButton(
+                      onPressed: () async {
+                        if (tab == 'videos') {
+                          await _videoCatalog.currentState?.showActions();
+                          return;
+                        }
+                        final action = await showAppBottomSheet<String>(
+                          context: context,
+                          scrollBody: true,
+                          builder: (sheet) => SafeArea(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                ListTile(
+                                  leading: const Icon(Icons.refresh),
+                                  title: const Text('刷新'),
+                                  onTap: () => Navigator.pop(sheet, 'refresh'),
+                                ),
+                                if (tab == 'collections')
+                                  ListTile(
+                                    leading: const Icon(Icons.add),
+                                    title: const Text('新建合集'),
+                                    onTap: () => Navigator.pop(sheet, 'create'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                        if (!context.mounted || action == null) return;
+                        if (action == 'create') {
+                          await createLibraryCollection(context, api);
+                          return;
+                        }
+                        api.catalogMemory.invalidate(
+                          (key) => !key.startsWith('preferences?'),
+                        );
+                        try {
+                          if (tab != 'people')
+                            await api.catalogList(
+                              tab == 'tags' ? 'tag-groups' : tab,
+                              force: true,
+                            );
+                        } catch (error) {
+                          if (context.mounted)
+                            showMessage(
+                              context,
+                              '更新失败，已保留当前内容：$error',
+                              error: true,
+                            );
+                        }
+                      },
+                      tooltip: '资料库菜单',
+                      icon: const Icon(Icons.more_horiz_rounded),
+                    ),
+                  ],
                 ),
-                child: body,
               ),
-            ),
-          ],
+              SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 5,
+                  ),
+                  children: [
+                    for (final item in const [
+                      ('videos', '视频'),
+                      ('collections', '合集'),
+                      ('series', '系列'),
+                      ('people', '人物'),
+                      ('tags', '标签'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(item.$2),
+                          selected: tab == item.$1,
+                          onSelected: (_) {
+                            setState(() => tab = item.$1);
+                            if (item.$1 == 'videos')
+                              ref.invalidate(videosProvider);
+                            if (item.$1 == 'collections')
+                              ref.invalidate(collectionsProvider);
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: (tab == 'people' || tab == 'videos')
+                    ? body
+                    : RefreshIndicator(
+                        onRefresh: () async {
+                          final path = tab == 'tags' ? 'tag-groups' : tab;
+                          final api = ref.read(apiProvider);
+                          await api.catalogList(path, force: true).catchError((
+                            Object error,
+                          ) {
+                            if (context.mounted)
+                              showMessage(context, '更新失败，已保留当前内容', error: true);
+                            return <Map<String, dynamic>>[];
+                          });
+                          if (tab == 'videos') ref.invalidate(videosProvider);
+                          if (tab == 'collections')
+                            ref.invalidate(collectionsProvider);
+                        },
+                        child: SingleChildScrollView(
+                          key: PageStorageKey('library:$tab'),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: EdgeInsets.fromLTRB(
+                            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+                            7,
+                            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+                            24,
+                          ),
+                          child: body,
+                        ),
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -751,237 +926,245 @@ class ProfileScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
-    return Scaffold(
-      body: SafeArea(
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-            14,
-            MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-            28,
-          ),
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  Container(
-                    width: 66,
-                    height: 66,
-                    decoration: BoxDecoration(
-                      color: context.colors.primary,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    alignment: Alignment.center,
-                    child: const Text(
-                      '南',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
+    return ScrollToTopRegion(
+      child: Scaffold(
+        body: SafeArea(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+              14,
+              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
+              28,
+            ),
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 66,
+                      height: 66,
+                      decoration: BoxDecoration(
+                        color: context.colors.primary,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      alignment: Alignment.center,
+                      child: const Text(
+                        '南',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('管理员', style: context.text.titleLarge),
-                        const SizedBox(height: 4),
-                        Text(
-                          '仅私人可见',
-                          style: context.text.bodySmall?.copyWith(
-                            color: context.colors.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: const BoxDecoration(
-                                color: AppColors.success,
-                                shape: BoxShape.circle,
-                              ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('管理员', style: context.text.titleLarge),
+                          const SizedBox(height: 4),
+                          Text(
+                            '仅私人可见',
+                            style: context.text.bodySmall?.copyWith(
+                              color: context.colors.onSurfaceVariant,
                             ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                ref.watch(apiProvider).serverRoot ??
-                                    'ImageFind',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.text.bodySmall?.copyWith(
-                                  color: context.colors.onSurfaceVariant,
+                          ),
+                          const SizedBox(height: 5),
+                          Row(
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.success,
+                                  shape: BoxShape.circle,
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ],
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  ref.watch(apiProvider).serverRoot ??
+                                      'ImageFind',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.text.bodySmall?.copyWith(
+                                    color: context.colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => _themeSheet(context, ref, themeMode),
+                      tooltip: '外观设置',
+                      icon: const Icon(Icons.settings_outlined),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: _ProfileShortcut(
+                      icon: Icons.history_rounded,
+                      label: '观看历史',
+                      onTap: () => context.push('/manage/history'),
                     ),
                   ),
-                  IconButton(
-                    onPressed: () => _themeSheet(context, ref, themeMode),
-                    tooltip: '外观设置',
-                    icon: const Icon(Icons.settings_outlined),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: _ProfileShortcut(
+                      icon: Icons.star_outline_rounded,
+                      label: '我的收藏',
+                      onTap: () => context.push('/favorites'),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: _ProfileShortcut(
+                      icon: Icons.download_for_offline_outlined,
+                      label: '离线内容',
+                      onTap: () => context.push('/manage/transfers'),
+                    ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 22),
-            Row(
-              children: [
-                Expanded(
-                  child: _ProfileShortcut(
-                    icon: Icons.history_rounded,
-                    label: '观看历史',
-                    onTap: () => context.push('/manage/history'),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: _ProfileShortcut(
-                    icon: Icons.star_outline_rounded,
-                    label: '我的收藏',
-                    onTap: () => context.go('/library'),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: _ProfileShortcut(
-                    icon: Icons.download_for_offline_outlined,
-                    label: '离线内容',
-                    onTap: () => context.push('/manage/transfers'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Material(
-              color: context.colors.primaryContainer,
-              borderRadius: BorderRadius.circular(16),
-              child: InkWell(
+              const SizedBox(height: 14),
+              Material(
+                color: context.colors.primaryContainer,
                 borderRadius: BorderRadius.circular(16),
-                onTap: () => context.push('/workbench'),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: context.colors.primary,
-                          borderRadius: BorderRadius.circular(13),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(16),
+                  onTap: () => context.push('/workbench'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: context.colors.primary,
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: Icon(
+                            Icons.build_outlined,
+                            color: context.colors.onPrimary,
+                          ),
                         ),
-                        child: Icon(
-                          Icons.build_outlined,
-                          color: context.colors.onPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('服务工作台', style: context.text.titleMedium),
-                            const SizedBox(height: 3),
-                            Text(
-                              '数据源、传输、索引和系统维护',
-                              style: context.text.bodySmall?.copyWith(
-                                color: context.colors.onPrimaryContainer,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('服务工作台', style: context.text.titleMedium),
+                              const SizedBox(height: 3),
+                              Text(
+                                '数据源、传输、索引和系统维护',
+                                style: context.text.bodySmall?.copyWith(
+                                  color: context.colors.onPrimaryContainer,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded),
-                    ],
+                        const Icon(Icons.chevron_right_rounded),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SectionHeading(title: '播放与外观'),
-            GroupSurface(
-              children: [
-                AppListTile(
-                  icon: Icons.play_circle_outline_rounded,
-                  title: '自动连播',
-                  subtitle: '播完后继续相关内容',
-                  trailing: Switch.adaptive(
-                    value: true,
-                    onChanged: (value) => ref
-                        .read(apiProvider)
-                        .updatePreferences({'autoplay': value})
-                        .catchError((_) {}),
+              const SectionHeading(title: '播放与外观'),
+              GroupSurface(
+                children: [
+                  AppListTile(
+                    icon: Icons.play_circle_outline_rounded,
+                    title: '自动连播',
+                    subtitle: '播完后继续相关内容',
+                    trailing: Switch.adaptive(
+                      value: true,
+                      onChanged: (value) => ref
+                          .read(apiProvider)
+                          .updatePreferences({'autoplay': value})
+                          .catchError((_) {}),
+                    ),
                   ),
-                ),
-                AppListTile(
-                  icon: Icons.visibility_off_outlined,
-                  title: '隐私遮罩',
-                  subtitle: '浏览时模糊所有封面',
-                  trailing: Switch.adaptive(
-                    value: false,
-                    onChanged: (value) => ref
-                        .read(apiProvider)
-                        .updatePreferences({'mask_covers': value})
-                        .catchError((_) {}),
+                  AppListTile(
+                    icon: Icons.visibility_off_outlined,
+                    title: '隐私遮罩',
+                    subtitle: '浏览时模糊所有封面',
+                    trailing: Switch.adaptive(
+                      value: ref.watch(maskCoversProvider).valueOrNull ?? false,
+                      onChanged: (value) async {
+                        try {
+                          await ref.read(apiProvider).updatePreferences({
+                            'mask_covers': value,
+                          });
+                          ref.invalidate(maskCoversProvider);
+                        } catch (error) {
+                          if (context.mounted)
+                            showMessage(context, '$error', error: true);
+                        }
+                      },
+                    ),
                   ),
-                ),
-                AppListTile(
-                  icon: Icons.dark_mode_outlined,
-                  title: '外观',
-                  subtitle: switch (themeMode) {
-                    ThemeMode.dark => '深色',
-                    ThemeMode.light => '浅色',
-                    _ => '跟随系统',
-                  },
-                  onTap: () => _themeSheet(context, ref, themeMode),
-                ),
-              ],
-            ),
-            const SectionHeading(title: '账户与服务'),
-            GroupSurface(
-              children: [
-                AppListTile(
-                  icon: Icons.dns_outlined,
-                  title: ref.watch(apiProvider).serverRoot ?? '服务器',
-                  subtitle:
-                      Uri.tryParse(
-                            ref.watch(apiProvider).serverRoot ?? '',
-                          )?.scheme ==
-                          'http'
-                      ? 'HTTP 连接：加密直连密钥会在局域网明文传输'
-                      : 'ImageFind 直连模式',
-                  onTap: () => showMessage(context, '服务器连接正常'),
-                ),
-                AppListTile(
-                  icon: Icons.password_rounded,
-                  title: '安全与密码',
-                  subtitle: '更新管理员凭据',
-                  onTap: () => context.push('/manage/security'),
-                ),
-                AppListTile(
-                  icon: Icons.key_outlined,
-                  title: 'API Token',
-                  subtitle: '管理外部访问凭证',
-                  onTap: () => context.push('/manage/tokens'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: () => ref.read(sessionProvider.notifier).logout(),
-              icon: Icon(Icons.logout_rounded, color: context.colors.error),
-              label: Text(
-                '退出登录',
-                style: TextStyle(color: context.colors.error),
+                  AppListTile(
+                    icon: Icons.dark_mode_outlined,
+                    title: '外观',
+                    subtitle: switch (themeMode) {
+                      ThemeMode.dark => '深色',
+                      ThemeMode.light => '浅色',
+                      _ => '跟随系统',
+                    },
+                    onTap: () => _themeSheet(context, ref, themeMode),
+                  ),
+                ],
               ),
-            ),
-          ],
+              const SectionHeading(title: '账户与服务'),
+              GroupSurface(
+                children: [
+                  AppListTile(
+                    icon: Icons.dns_outlined,
+                    title: ref.watch(apiProvider).serverRoot ?? '服务器',
+                    subtitle:
+                        Uri.tryParse(
+                              ref.watch(apiProvider).serverRoot ?? '',
+                            )?.scheme ==
+                            'http'
+                        ? 'HTTP 连接：加密直连密钥会在局域网明文传输'
+                        : 'ImageFind 直连模式',
+                    onTap: () => showMessage(context, '服务器连接正常'),
+                  ),
+                  AppListTile(
+                    icon: Icons.password_rounded,
+                    title: '安全与密码',
+                    onTap: () => context.push('/manage/security'),
+                  ),
+                  AppListTile(
+                    icon: Icons.key_outlined,
+                    title: 'API Token',
+                    subtitle: '管理外部访问凭证',
+                    onTap: () => context.push('/manage/tokens'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: () => ref.read(sessionProvider.notifier).logout(),
+                icon: Icon(Icons.logout_rounded, color: context.colors.error),
+                label: Text(
+                  '退出登录',
+                  style: TextStyle(color: context.colors.error),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -992,8 +1175,9 @@ Future<void> _themeSheet(
   BuildContext context,
   WidgetRef ref,
   ThemeMode current,
-) => showModalBottomSheet<void>(
+) => showAppBottomSheet<void>(
   context: context,
+  scrollBody: true,
   builder: (context) => SafeArea(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
@@ -1066,99 +1250,6 @@ class _ProfileShortcut extends StatelessWidget {
   );
 }
 
-class _CollectionStrip extends StatelessWidget {
-  const _CollectionStrip({required this.items, required this.api});
-  final List<CollectionRecord> items;
-  final ImageFindApi api;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 154,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 8),
-      itemBuilder: (context, index) => SizedBox(
-        width: 194,
-        child: InkWell(
-          onTap: () => context.push(
-            '/collection/${items[index].id}',
-            extra: items[index],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: MediaCover(
-                  api: api,
-                  url: items[index].thumbnailUrl,
-                  treatment: index % 2,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                items[index].name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _PeopleStrip extends StatelessWidget {
-  const _PeopleStrip({required this.items, required this.api});
-  final List<PersonRecord> items;
-  final ImageFindApi api;
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    height: 112,
-    child: ListView.separated(
-      scrollDirection: Axis.horizontal,
-      itemCount: items.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 12),
-      itemBuilder: (context, index) => SizedBox(
-        width: 78,
-        child: InkWell(
-          onTap: () =>
-              context.push('/person/${items[index].id}', extra: items[index]),
-          child: Column(
-            children: [
-              ClipOval(
-                child: SizedBox(
-                  width: 70,
-                  height: 70,
-                  child: MediaCover(
-                    api: api,
-                    url: items[index].thumbnailUrl,
-                    treatment: index % 2,
-                    borderRadius: 0,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                items[index].name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 class _CollectionGrid extends StatelessWidget {
   const _CollectionGrid({required this.items, required this.api});
   final List<CollectionRecord> items;
@@ -1220,75 +1311,19 @@ class _CollectionGrid extends StatelessWidget {
   );
 }
 
-class _PeopleGrid extends StatelessWidget {
-  const _PeopleGrid({required this.items, required this.api});
-  final List<PersonRecord> items;
-  final ImageFindApi api;
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final count = constraints.maxWidth >= 900
-          ? 6
-          : constraints.maxWidth >= 620
-          ? 4
-          : 3;
-      return GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: items.length,
-        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: count,
-          crossAxisSpacing: 9,
-          mainAxisSpacing: 15,
-          childAspectRatio: .83,
-        ),
-        itemBuilder: (context, index) => InkWell(
-          onTap: () =>
-              context.push('/person/${items[index].id}', extra: items[index]),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: MediaCover(
-                  api: api,
-                  url: items[index].thumbnailUrl,
-                  treatment: index % 2,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                items[index].name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.text.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                '${items[index].faceCount} 张人脸',
-                style: context.text.bodySmall?.copyWith(
-                  color: context.colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
-
 class _GenericApiList extends ConsumerWidget {
   const _GenericApiList({required this.path, required this.emptyTitle});
   final String path;
   final String emptyTitle;
   @override
   Widget build(BuildContext context, WidgetRef ref) =>
-      FutureBuilder<List<Map<String, dynamic>>>(
-        future: ref.read(apiProvider).getList(path),
+      CatalogFutureBuilder<List<Map<String, dynamic>>>(
+        api: ref.read(apiProvider),
+        path: path,
+        load: (force) => ref.read(apiProvider).catalogList(path, force: force),
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done)
+          if (snapshot.connectionState != ConnectionState.done &&
+              !snapshot.hasData)
             return const Center(
               child: Padding(
                 padding: EdgeInsets.all(36),
@@ -1318,7 +1353,29 @@ class _GenericApiList extends ConsumerWidget {
                     title: '${item['name'] ?? '未命名'}',
                     subtitle:
                         '${item['video_count'] ?? item['tags']?.length ?? 0} 项',
-                    onTap: () {},
+                    onTap: () {
+                      if (path == 'series') {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => FilteredVideosScreen(
+                              title: '${item['name']}',
+                              query: {'series': item['name']},
+                            ),
+                          ),
+                        );
+                      } else {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => Scaffold(
+                              appBar: InlinePageHeader(title: '分类浏览'),
+                              body: const SingleChildScrollView(
+                                child: TagBrowseList(),
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                    },
                   ),
                 )
                 .toList(),
@@ -1327,64 +1384,510 @@ class _GenericApiList extends ConsumerWidget {
       );
 }
 
+class _VideoCatalog extends ConsumerStatefulWidget {
+  const _VideoCatalog({
+    super.key,
+    this.showMenu = true,
+    required this.api,
+    required this.emptyTitle,
+    this.query = const {},
+    this.header,
+  });
+  final ImageFindApi api;
+  final String emptyTitle;
+  final Map<String, dynamic> query;
+  final bool showMenu;
+  final Widget? header;
+  @override
+  ConsumerState<_VideoCatalog> createState() => _VideoCatalogState();
+}
+
+class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
+  String? _sort;
+  bool _selecting = false, _busy = false;
+  String? _coverProgress;
+  final _selected = <String>{};
+  List<VideoRecord> _loaded = const [];
+
+  Future<void> showActions() async {
+    final action = await showAppBottomSheet<String>(
+      context: context,
+      scrollBody: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final item in const [
+              ('refresh', '刷新'),
+              ('updated', '最近更新'),
+              ('added', '最近加入'),
+              ('last_played', '最近播放'),
+              ('select', '批量整理'),
+            ])
+              ListTile(
+                title: Text(item.$2),
+                onTap: () => Navigator.pop(sheet, item.$1),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == 'refresh') {
+      widget.api.catalogMemory.invalidate(
+        (key) => key.startsWith('video-page:'),
+      );
+    } else if (action == 'select') {
+      setState(() => _selecting = true);
+    } else {
+      setState(() {
+        _sort = action;
+        _selected.clear();
+      });
+    }
+  }
+
+  void _toggle(String id) {
+    if (_busy) return;
+    if (!_selected.contains(id) && _selected.length >= 500) {
+      showMessage(context, '单次最多选择 500 项');
+      return;
+    }
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  Future<void> _organize(String action) async {
+    if (_busy || _selected.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      if (action == 'cover') {
+        setState(() => _coverProgress = '设置封面 0 / ${_selected.length}');
+        final result = await setFirstPeopleCovers(
+          widget.api,
+          _selected.toList(),
+          onProgress: (done, total) {
+            if (mounted) setState(() => _coverProgress = '设置封面 $done / $total');
+          },
+        );
+        if (mounted) {
+          setState(() {
+            _selected
+              ..clear()
+              ..addAll(result.failed);
+            _selecting = result.failed.isNotEmpty;
+            _coverProgress = null;
+          });
+          showMessage(
+            context,
+            '已设置 ${result.saved} · 跳过 ${result.skipped} · 失败 ${result.failed.length}',
+          );
+        }
+        return;
+      }
+      final api = widget.api;
+      final items = action == 'collection'
+          ? (await api.catalogList(
+              'collections',
+              force: true,
+            )).map((c) => (c['id'].toString(), c['name'].toString())).toList()
+          : (await api.catalogList('tag-groups', force: true))
+                .expand(
+                  (g) => asJsonList(g['tags']).map(
+                    (t) => (t['id'].toString(), '${g['name']} / ${t['name']}'),
+                  ),
+                )
+                .toList();
+      if (!mounted) return;
+      final ids = await showDialog<Set<String>>(
+        context: context,
+        builder: (_) =>
+            _CatalogChoiceDialog(items: items, single: action == 'collection'),
+      );
+      if (!mounted || ids == null || ids.isEmpty) return;
+      if (action == 'replace') {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            scrollable: true,
+            titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            title: const Text('替换分类标签？'),
+            content: Text('将替换所选 ${_selected.length} 个视频在所选分类组中的标签。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('替换'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+      }
+      if (action == 'collection') {
+        await api.postMap(
+          'collections/${ids.first}/videos',
+          data: {'video_ids': _selected.toList(), 'append': true},
+        );
+      } else {
+        await api.postMap(
+          'videos/tags/bulk',
+          data: {
+            'video_ids': _selected.toList(),
+            'tag_ids': ids.toList(),
+            'action': action,
+          },
+        );
+      }
+      api.catalogMemory.invalidate((key) => !key.startsWith('preferences?'));
+      if (mounted) {
+        setState(() {
+          _selected.clear();
+          _selecting = false;
+        });
+        showMessage(context, '整理已完成');
+      }
+    } catch (error) {
+      if (mounted) showMessage(context, '整理失败，已保留选择：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final api = widget.api;
+    final query = {...widget.query, if (_sort != null) 'sort': _sort};
+    final cacheKey = 'video-page:${api.catalogKey('videos', query)}';
+    return PagedCatalog<VideoRecord>(
+      key: ValueKey('${api.serverRoot}:$cacheKey'),
+      memory: api.catalogMemory,
+      cacheKey: cacheKey,
+      header: widget.header,
+      toolbar: (context, items) {
+        _loaded = items;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: _selecting
+              ? Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(_coverProgress ?? '已选 ${_selected.length} / 500'),
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                              _selected.addAll(
+                                _loaded
+                                    .map((v) => v.id)
+                                    .where((id) => !_selected.contains(id))
+                                    .take(500 - _selected.length),
+                              );
+                            }),
+                      child: const Text('选择已加载视频'),
+                    ),
+                    TextButton(
+                      onPressed: _busy ? null : () => setState(_selected.clear),
+                      child: const Text('清空选择'),
+                    ),
+                    PopupMenuButton<String>(
+                      enabled: !_busy && _selected.isNotEmpty,
+                      onSelected: _organize,
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'collection',
+                          child: Text('追加到合集'),
+                        ),
+                        PopupMenuItem(value: 'add', child: Text('添加分类标签')),
+                        PopupMenuItem(value: 'remove', child: Text('移除分类标签')),
+                        PopupMenuItem(value: 'replace', child: Text('替换分类标签')),
+                        PopupMenuItem(value: 'cover', child: Text('设置封面')),
+                      ],
+                      child: const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: Text('整理'),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                              _selected.clear();
+                              _selecting = false;
+                            }),
+                      child: const Text('完成'),
+                    ),
+                    if (_busy) const Text('正在整理…'),
+                  ],
+                )
+              : !widget.showMenu
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    tooltip: '视频菜单',
+                    onPressed: showActions,
+                    icon: const Icon(Icons.more_horiz),
+                  ),
+                ),
+        );
+      },
+      load: (cursor) => api.videosPage(cursor: cursor, query: query),
+      identity: (video) => video.id,
+      emptyTitle: widget.emptyTitle,
+      itemBuilder: (context, video, index) => Stack(
+        children: [
+          MediaCard(
+            video: video,
+            api: api,
+            treatment: index.isEven ? 0 : 1,
+            onTap: () => _selecting
+                ? _toggle(video.id)
+                : context.push(
+                    '/player/${video.id}${widget.query['collection_id'] != null ? '?collection=${Uri.encodeComponent(widget.query['collection_id'].toString())}' : ''}',
+                    extra: video,
+                  ),
+            onLongPress: () => _selecting
+                ? _toggle(video.id)
+                : showVideoActions(context, ref, video),
+          ),
+          if (_selecting)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: Checkbox(
+                value: _selected.contains(video.id),
+                onChanged: _busy ? null : (_) => _toggle(video.id),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CatalogChoiceDialog extends StatefulWidget {
+  const _CatalogChoiceDialog({required this.items, required this.single});
+  final List<(String, String)> items;
+  final bool single;
+  @override
+  State<_CatalogChoiceDialog> createState() => _CatalogChoiceDialogState();
+}
+
+class _CatalogChoiceDialogState extends State<_CatalogChoiceDialog> {
+  final _ids = <String>{};
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+    title: Text(widget.single ? '选择合集' : '选择分类标签'),
+    content: SizedBox(
+      width: 400,
+      height: 360,
+      child: widget.items.isEmpty
+          ? const Center(child: Text('暂无可选项目'))
+          : ListView.builder(
+              itemCount: widget.items.length,
+              itemBuilder: (_, index) {
+                final item = widget.items[index];
+                return CheckboxListTile(
+                  title: Text(item.$2),
+                  value: _ids.contains(item.$1),
+                  onChanged: (_) => setState(() {
+                    if (!_ids.remove(item.$1)) {
+                      if (widget.single) _ids.clear();
+                      _ids.add(item.$1);
+                    }
+                  }),
+                );
+              },
+            ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      FilledButton(
+        onPressed: _ids.isEmpty ? null : () => Navigator.pop(context, _ids),
+        child: const Text('确定'),
+      ),
+    ],
+  );
+}
+
+class FilteredVideosScreen extends ConsumerWidget {
+  const FilteredVideosScreen({
+    super.key,
+    required this.title,
+    required this.query,
+    this.tag,
+  });
+  final String title;
+  final Map<String, dynamic> query;
+  final Map<String, dynamic>? tag;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    appBar: InlinePageHeader(title: title),
+    body: _VideoCatalog(
+      api: ref.watch(apiProvider),
+      query: query,
+      emptyTitle: '还没有视频',
+    ),
+  );
+}
+
+class TagBrowseList extends ConsumerWidget {
+  const TagBrowseList({super.key});
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final api = ref.watch(apiProvider);
+    return CatalogFutureBuilder<List<Map<String, dynamic>>>(
+      api: api,
+      path: 'tags',
+      load: (force) => api.catalogList('tags', force: force),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData &&
+            snapshot.connectionState != ConnectionState.done)
+          return const Center(child: CircularProgressIndicator());
+        if (snapshot.hasError)
+          return EmptyState(
+            icon: Icons.cloud_off_outlined,
+            title: '分类加载失败',
+            message: '${snapshot.error}',
+          );
+        final tags = snapshot.data ?? [];
+        if (tags.isEmpty)
+          return const EmptyState(
+            icon: Icons.tag_outlined,
+            title: '还没有标签',
+            message: '创建标签后会直接显示在这里。',
+          );
+        return Column(
+          children: tags
+              .map(
+                (tag) => ListTile(
+                  title: Text('${tag['name']}'),
+                  subtitle: Text(
+                    '${tag['video_count'] ?? 0} 部视频${tags.where((t) => t['name'] == tag['name']).length > 1 ? " · ${tag['group_name']}" : ""}',
+                  ),
+                  trailing: PopupMenuButton<String>(
+                    tooltip: '分类菜单',
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'examples', child: Text('添加示例视频')),
+                      PopupMenuItem(value: 'edit', child: Text('编辑分类')),
+                    ],
+                    onSelected: (action) => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TagAiScreen(
+                          api: api,
+                          tag: tag,
+                          initialExamples: action == 'examples',
+                        ),
+                      ),
+                    ),
+                  ),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => FilteredVideosScreen(
+                        title: '${tag['name']}',
+                        query: {'tag_ids': tag['id']},
+                        tag: tag,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+        );
+      },
+    );
+  }
+}
+
 class CollectionDetailScreen extends ConsumerWidget {
   const CollectionDetailScreen({super.key, required this.id, this.initial});
   final String id;
   final CollectionRecord? initial;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(eventRevisionProvider);
+    final api = ref.watch(apiProvider);
     return Scaffold(
       appBar: InlinePageHeader(
-        title: initial?.name ?? '合集',
+        title: '合集',
         actions: [
           IconButton(
-            onPressed: () => showMessage(context, '合集操作'),
+            tooltip: '添加视频',
+            icon: const Icon(Icons.playlist_add),
+            onPressed: () => addUnassignedVideos(context, api, id),
+          ),
+          IconButton(
+            tooltip: '合集操作',
+            onPressed: () => showCollectionActions(context, api, id),
             icon: const Icon(Icons.more_horiz_rounded),
           ),
         ],
       ),
-      body: FutureBuilder<Map<String, dynamic>>(
-        future: ref.read(apiProvider).getMap('collections/$id'),
+      body: CatalogFutureBuilder<Map<String, dynamic>>(
+        api: api,
+        path: 'collections/$id',
+        query: const {'summary_only': true},
+        load: (force) => api.catalogMap(
+          'collections/$id',
+          query: {'summary_only': true},
+          force: force,
+        ),
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done)
-            return const Center(child: CircularProgressIndicator());
-          if (snapshot.hasError)
-            return EmptyState(
-              icon: Icons.cloud_off_outlined,
-              title: '无法载入合集',
-              message: '${snapshot.error}',
-            );
-          final data = snapshot.data ?? const {};
-          final collection = CollectionRecord.fromJson(data);
-          final videos = asJsonList(
-            data['videos'],
-          ).map(VideoRecord.fromJson).toList();
-          return ListView(
-            padding: EdgeInsets.fromLTRB(
-              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-              12,
-              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-              24,
-            ),
-            children: [
-              Text(collection.name, style: context.text.headlineMedium),
-              if (collection.description.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  collection.description,
-                  style: context.text.bodyMedium?.copyWith(
-                    color: context.colors.onSurfaceVariant,
+          final collection = snapshot.hasData
+              ? CollectionRecord.fromJson(snapshot.data!)
+              : initial;
+          return _VideoCatalog(
+            api: api,
+            query: {'collection_id': id, 'sort': 'collection'},
+            emptyTitle: '合集还没有视频',
+            header: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => addUnassignedVideos(context, api, id),
+                    icon: const Icon(Icons.add),
+                    label: const Text('添加视频'),
                   ),
-                ),
-              ],
-              const SizedBox(height: 18),
-              MediaGrid(
-                items: videos,
-                api: ref.read(apiProvider),
-                onLongPress: (video) => showVideoActions(context, ref, video),
+                  Text(
+                    collection?.name ?? '合集',
+                    style: context.text.headlineMedium,
+                  ),
+                  if (collection?.description.isNotEmpty == true) ...[
+                    const SizedBox(height: 8),
+                    Text(collection!.description),
+                  ],
+                  if (snapshot.hasError)
+                    TextButton(
+                      onPressed: () => api
+                          .catalogMap(
+                            'collections/$id',
+                            query: {'summary_only': true},
+                            force: true,
+                          )
+                          .catchError((Object error) {
+                            if (context.mounted)
+                              showMessage(context, '$error', error: true);
+                            return <String, dynamic>{};
+                          }),
+                      child: const Text('合集资料更新失败，点击重试'),
+                    ),
+                ],
               ),
-            ],
+            ),
           );
         },
       ),
@@ -1392,41 +1895,91 @@ class CollectionDetailScreen extends ConsumerWidget {
   }
 }
 
-class PersonDetailScreen extends ConsumerWidget {
+class PersonDetailScreen extends ConsumerStatefulWidget {
   const PersonDetailScreen({super.key, required this.id, this.initial});
   final String id;
   final PersonRecord? initial;
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(eventRevisionProvider);
+  ConsumerState<PersonDetailScreen> createState() => _PersonDetailScreenState();
+}
+
+class _PersonDetailScreenState extends ConsumerState<PersonDetailScreen> {
+  String? _name;
+  Map<String, dynamic>? _detail;
+  String? _loadError;
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    final id = widget.id;
+    try {
+      final data = await ref.read(apiProvider).getMap('people/$id');
+      if (mounted && widget.id == id)
+        setState(() {
+          _detail = data;
+          _name = '${data['name']}';
+          _loadError = null;
+        });
+    } catch (error) {
+      if (mounted && widget.id == id) setState(() => _loadError = '$error');
+    }
+  }
+
+  Future<void> _manage() async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => PersonManagementScreen(
+          api: ref.read(apiProvider),
+          personId: widget.id,
+          name: _name ?? widget.initial?.name ?? '人物',
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (result != widget.id) {
+      context.replace('/person/$result');
+    } else {
+      await _reload();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PersonDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.id != widget.id) {
+      _name = null;
+      _detail = null;
+      _loadError = null;
+      _reload();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final api = ref.watch(apiProvider);
+    final name = _name ?? widget.initial?.name ?? '人物';
     return Scaffold(
       appBar: InlinePageHeader(
-        title: initial?.name ?? '人物',
+        title: name,
         actions: [
           IconButton(
-            onPressed: () => showMessage(context, '人物编辑入口'),
-            icon: const Icon(Icons.more_horiz_rounded),
+            tooltip: '管理人物',
+            onPressed: _manage,
+            icon: const Icon(Icons.edit_outlined),
           ),
         ],
       ),
-      body: FutureBuilder<List<VideoRecord>>(
-        future: ref.read(apiProvider).videos(query: {'has_people': true}),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done)
-            return const Center(child: CircularProgressIndicator());
-          if (snapshot.hasError)
-            return EmptyState(
-              icon: Icons.cloud_off_outlined,
-              title: '无法载入人物',
-              message: '${snapshot.error}',
-            );
-          return ListView(
-            padding: EdgeInsets.fromLTRB(
-              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-              12,
-              MediaQuery.sizeOf(context).width < 600 ? 6 : 22,
-              24,
-            ),
+      body: _VideoCatalog(
+        api: api,
+        query: {'person_id': widget.id},
+        emptyTitle: '还没有关联视频',
+        header: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
@@ -1435,46 +1988,26 @@ class PersonDetailScreen extends ConsumerWidget {
                       width: 72,
                       height: 72,
                       child: MediaCover(
-                        api: ref.read(apiProvider),
-                        url: initial?.thumbnailUrl,
+                        api: api,
+                        url:
+                            _detail?['thumbnail_url'] as String? ??
+                            widget.initial?.thumbnailUrl,
                         treatment: 1,
                         borderRadius: 0,
                       ),
                     ),
                   ),
                   const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          initial?.name ?? '待命名人物',
-                          style: context.text.titleLarge,
-                        ),
-                        Text(
-                          '${initial?.faceCount ?? 0} 张人脸',
-                          style: context.text.bodySmall?.copyWith(
-                            color: context.colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => showMessage(context, '人物重命名'),
-                    child: const Text('编辑'),
-                  ),
+                  Expanded(child: Text(name, style: context.text.titleLarge)),
+                  OutlinedButton(onPressed: _manage, child: const Text('管理人物')),
                 ],
               ),
+              if (_loadError != null)
+                TextButton(onPressed: _reload, child: Text('$_loadError · 重试')),
               const SectionHeading(title: '出现的视频'),
-              MediaGrid(
-                items: snapshot.data ?? const [],
-                api: ref.read(apiProvider),
-                onLongPress: (video) => showVideoActions(context, ref, video),
-              ),
             ],
-          );
-        },
+          ),
+        ),
       ),
     );
   }

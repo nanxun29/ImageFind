@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TransferSchedulingTest {
+    @Test fun foregroundStartsImmediatelyAndBackgroundRequiresHandoff() {
+        assertTrue(transferExecutionAllowed(true, false))
+        assertTrue(transferExecutionAllowed(true, true))
+        assertTrue(transferExecutionAllowed(false, true))
+        assertFalse(transferExecutionAllowed(false, false))
+    }
+
+    @Test fun oldIdleSnapshotCannotFinishNewBackgroundLease() {
+        assertFalse(transferSnapshotSettled(7, 8))
+        assertTrue(transferSnapshotSettled(8, 8))
+        assertFalse(transferSnapshotSettled(8, 9))
+        assertTrue(transferSnapshotSettled(9, 9))
+    }
+
     @Test fun vpnNeverBindsPhysicalLan() {
         assertEquals(TransferRoute(true, false, false), transferRoute(true, true, false, true))
         assertEquals(TransferRoute(true, true, false), transferRoute(true, true, true, true))

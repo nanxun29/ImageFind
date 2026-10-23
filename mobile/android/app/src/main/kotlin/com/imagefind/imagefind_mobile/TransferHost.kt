@@ -32,6 +32,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import org.json.JSONObject
+import org.json.JSONArray
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.FlutterInjector
@@ -47,6 +48,9 @@ import kotlin.coroutines.resume
 object TransferHost {
     const val CHANNEL = "imagefind/transfers"
     const val NOTIFICATION = 4815
+    const val UPLOAD_NOTICE = 4816
+    const val DOWNLOAD_NOTICE = 4817
+    private const val WAITING_NOTICE = 4818
     private const val WIFI_JOB = 4816
     private const val ANY_JOB = 4817
     private const val NOTICE_CHANNEL = "imagefind_transfers"
@@ -55,6 +59,8 @@ object TransferHost {
     private var engine: FlutterEngine? = null
     private var worker: MethodChannel? = null
     private var saf: SafFolderChannel? = null
+    private val diagnosticEvents = ArrayDeque<Map<String, Any?>>()
+    private var networkEpoch = 0L
     private var ready = false
     private val queue = ArrayList<() -> Unit>()
     private val clients = mutableSetOf<MethodChannel>()
@@ -62,6 +68,7 @@ object TransferHost {
     private var snapshot: Map<String, Any?> = emptyMap()
     private var pendingCommands = 0
     private var lastNotification = 0L
+    private var lastNotificationState = ""
     private var shutdownPosted = false
     private var shuttingDown = false
     private var initialized = false
@@ -70,7 +77,9 @@ object TransferHost {
     private val replies = mutableListOf<MethodChannel.Result>()
     private var scheduling = false
     private var scheduleAgain = false
+    private val watchedSchedules = mutableSetOf<Boolean>()
     var visible = false
+        private set
     var openTransfers = false
 
     @Synchronized
@@ -90,6 +99,13 @@ object TransferHost {
                 record.stopReason = json.optString("stopReason")
                 record.missingRetryUsed = json.optBoolean("missingRetryUsed")
                 if (json.has("result") && !json.isNull("result")) record.result = json.getInt("result")
+            }
+        }
+        runCatching {
+            val saved = JSONArray(preferences().getString("diagnostics", "[]"))
+            for (i in 0 until saved.length()) {
+                val row = saved.getJSONObject(i)
+                diagnosticEvents.addLast(mapOf("at" to row.optLong("at"), "event" to row.optString("event"), "detail" to row.optString("detail")))
             }
         }
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -145,10 +161,16 @@ object TransferHost {
 
     fun resumeVisible() {
         visible = true
+        if (initialized) sendNetwork()
         // Staging can outlive the visible Activity. Submit a missed UIDT when
         // the user returns, without creating an engine for an empty queue.
         if (initialized && (preferences().getBoolean("schedule_pending", false) ||
             number("wifiPending") + number("cellularPending") > 0L)) schedule()
+    }
+
+    fun pauseVisible() {
+        visible = false
+        if (initialized) sendNetwork()
     }
 
     fun detach(channel: MethodChannel) { clients.remove(channel) }
@@ -167,6 +189,7 @@ object TransferHost {
             MethodChannel(created.dartExecutor.binaryMessenger, SafFolderChannel.CHANNEL)
                 .setMethodCallHandler(it)
         }
+        AuthRefreshLock.attach(MethodChannel(created.dartExecutor.binaryMessenger, "imagefind/auth_lock"))
         worker = MethodChannel(created.dartExecutor.binaryMessenger, "imagefind/transfer_worker").also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -222,8 +245,15 @@ object TransferHost {
 
     private fun number(key: String) = (snapshot[key] as? Number)?.toLong() ?: 0L
 
-    private fun hostSnapshot(): Map<String, Any?> = snapshot + mapOf("scheduler" to
+    private fun hostSnapshot(): Map<String, Any?> = snapshot + mapOf("diagnostics" to diagnosticEvents.toList(), "scheduler" to
         mapOf("wifi" to records.getValue(false).snapshot(), "cellular" to records.getValue(true).snapshot()))
+
+    private fun recordEvent(event: String, detail: String) {
+        diagnosticEvents.addLast(mapOf("at" to System.currentTimeMillis(), "event" to event, "detail" to detail))
+        while (diagnosticEvents.size > 40) diagnosticEvents.removeFirst()
+        preferences().edit().putString("diagnostics", JSONArray(diagnosticEvents.map { JSONObject(it) }).toString()).apply()
+        android.util.Log.i("ImageFindTransfer", "$event: $detail")
+    }
 
     private fun broadcast() {
         clients.toList().forEach { it.invokeMethod("progress", hostSnapshot()) }
@@ -321,12 +351,15 @@ object TransferHost {
             .setExtras(extras).build()
         val result = context.getSystemService(JobScheduler::class.java).schedule(job)
         record.result = result
+        recordEvent("提交后台任务", "job=$id result=$result visible=$visible")
         check(result == JobScheduler.RESULT_SUCCESS) { "系统未接受后台传输任务（返回 $result）" }
         watchStart(cellular)
     }
 
     private fun watchStart(cellular: Boolean) {
+        if (!watchedSchedules.add(cellular)) return
         main.postDelayed({
+            watchedSchedules.remove(cellular)
             if (number(if (cellular) "cellularPending" else "wifiPending") == 0L) return@postDelayed
             val record = records.getValue(cellular)
             val id = if (cellular) ANY_JOB else WIFI_JOB
@@ -337,12 +370,14 @@ object TransferHost {
                 catch (error: Exception) { record.failed(error.message ?: "补提交失败") }
             } else if (!leased && exists && record.state == "waiting_system") {
                 val scheduler = context.getSystemService(JobScheduler::class.java)
-                val reasons = if (Build.VERSION.SDK_INT >= 35) scheduler.getPendingJobReasons(id).joinToString(",")
-                    else if (Build.VERSION.SDK_INT >= 34) scheduler.getPendingJobReason(id).toString() else "unknown"
-                record.detail = "系统任务尚未启动，系统等待原因码：$reasons（请检查网络策略与系统限制）"
+                val reasons = if (Build.VERSION.SDK_INT >= 35) scheduler.getPendingJobReasons(id).toList()
+                    else if (Build.VERSION.SDK_INT >= 34) listOf(scheduler.getPendingJobReason(id)) else emptyList()
+                record.detail = reasons.joinToString("；") { pendingReasonLabel(it) }.ifEmpty { "等待系统启动后台传输" }
+
             }
             saveSchedules()
             sendNetwork()
+            if (exists && !leased && !visible) watchStart(cellular)
         }, 10_000)
     }
 
@@ -380,6 +415,7 @@ object TransferHost {
     fun begin(context: Context, lease: String, cellular: Boolean, finished: (Boolean) -> Unit) {
         initialize(context)
         android.util.Log.i("ImageFindTransfer", "begin $lease")
+        recordEvent("系统任务接管", lease)
         leases[lease] = finished
         records.getValue(cellular).started(System.currentTimeMillis())
         saveSchedules()
@@ -389,6 +425,7 @@ object TransferHost {
 
     fun stop(lease: String, cellular: Boolean, reason: String) {
         android.util.Log.i("ImageFindTransfer", "stop $lease: $reason")
+        recordEvent("系统任务停止", "$lease $reason")
         leases.remove(lease)
         records.getValue(cellular).stopped(System.currentTimeMillis(), reason)
         saveSchedules()
@@ -421,27 +458,32 @@ object TransferHost {
         val route = transferRoute(vpn, activeCaps != null, vpnWifi, lan != null)
         // Preserve VPN routing. Binding a physical Wi-Fi here bypasses it.
         manager.bindProcessToNetwork(if (route.bindLan) lan else null)
-        invoke("network", mapOf("wifi" to route.wifi, "connected" to route.connected,
-            "leased" to leases.isNotEmpty(), "reasons" to mapOf(
+        networkEpoch++
+        invoke("network", mapOf("epoch" to networkEpoch, "wifi" to route.wifi, "connected" to route.connected,
+            "leased" to transferExecutionAllowed(visible, leases.isNotEmpty()), "reasons" to mapOf(
                 "wifi" to records.getValue(false).blockingReason(),
                 "cellular" to records.getValue(true).blockingReason())))
     }
 
     private fun finishIfIdle() {
-        if (!ready || scheduling || pendingCommands > 0 || number("active") > 0L || number("runnable") > 0L) return
+        if (!ready || scheduling || pendingCommands > 0 || !transferSnapshotSettled(number("networkEpoch"), networkEpoch) || number("active") > 0L || number("runnable") > 0L) return
         val pendingNetwork = number("wifiPending") + number("cellularPending") > 0
         if (leases.isNotEmpty()) android.util.Log.i("ImageFindTransfer", "idle: active=${number("active")} runnable=${number("runnable")}")
         manageLegacyWakeups()
+        // A runnable snapshot from before lease acquisition must never finish
+        // the new job. Wait for Dart to reconcile this exact network epoch.
         val callbacks = leases.values.toList(); leases.clear()
         // UIDT reschedules on constraint/system interruption. Old WorkManager
         // retains its durable request while waiting for a network.
         callbacks.forEach { it(pendingNetwork) }
         if (callbacks.isNotEmpty()) sendNetwork()
+        if (visible && pendingNetwork) return
         if (shutdownPosted) return
         shutdownPosted = true
         main.postDelayed({
             shutdownPosted = false
-            if (!shuttingDown && !scheduling && pendingCommands == 0 && leases.isEmpty() && number("active") == 0L && number("runnable") == 0L && engine != null) {
+            if (!shuttingDown && !scheduling && pendingCommands == 0 && leases.isEmpty() && !(visible && (number("wifiPending") + number("cellularPending") > 0)) && number("active") == 0L && number("runnable") == 0L && engine != null) {
+                recordEvent("释放传输引擎", "pending=${number("wifiPending") + number("cellularPending")} epoch=$networkEpoch")
                 shuttingDown = true
                 ready = false
                 worker?.invokeMethod("shutdown", emptyMap<String, Any>(), object : MethodChannel.Result {
@@ -456,7 +498,13 @@ object TransferHost {
                     override fun error(code: String, message: String?, details: Any?) { success(null) }
                     override fun notImplemented() { success(null) }
                 })
-                context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+                context.getSystemService(NotificationManager::class.java).also {
+                    it.cancel(NOTIFICATION)
+                    if (number("wifiPending") + number("cellularPending") == 0L) {
+                        recordEvent("移除传输通知", "队列已无待执行任务")
+                        it.cancel(UPLOAD_NOTICE); it.cancel(DOWNLOAD_NOTICE); it.cancel(WAITING_NOTICE)
+                    } else publishWaiting()
+                }
             }
         }, 1000)
     }
@@ -471,24 +519,86 @@ object TransferHost {
             Intent(context, TransferNotificationReceiver::class.java).setAction(name),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val count = number("wifiPending") + number("cellularPending")
-        val total = number("totalBytes")
-        val percent = if (total > 0) (100L * number("doneBytes") / total).toInt().coerceIn(0,100) else 0
+        val lines = listOfNotNull(progressLine("uploadProgress", "上传"), progressLine("downloadProgress", "下载"))
         return NotificationCompat.Builder(context, NOTICE_CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("ImageFind 传输 · $count 项")
-            .setContentText(if (total > 0) "总体进度 $percent%" else "准备上传与下载")
+            .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("ImageFind 传输 · $count 项待处理")
+            .setContentText(lines.joinToString(" · ").ifEmpty { "准备上传与下载" })
+            .setStyle(NotificationCompat.InboxStyle().also { style -> lines.forEach { style.addLine(it) } })
+            .setGroup("imagefind.transfers").setGroupSummary(true)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-            .setProgress(100, percent, total == 0L)
             .addAction(0, "暂停", action("imagefind.pauseTransfers"))
             .addAction(0, "取消", action("imagefind.cancelTransfers"))
             .addAction(0, "打开", open).build()
     }
 
+    private fun transferSize(bytes: Long): String {
+        val units = listOf("B", "KB", "MB", "GB", "TB")
+        var value = bytes.coerceAtLeast(0).toDouble()
+        var unit = 0
+        while (value >= 1024 && unit < units.lastIndex) { value /= 1024; unit++ }
+        return if (unit == 0) "${value.toLong()} B" else String.format(java.util.Locale.ROOT, "%.2f %s", value, units[unit])
+    }
+
+    private fun progressLine(key: String, label: String): String? {
+        val progress = snapshot[key] as? Map<*, *> ?: return null
+        val count = (progress["count"] as? Number)?.toInt() ?: 0
+        if (count == 0) return null
+        val percent = (progress["percent"] as? Number)?.toInt() ?: 0
+        val failed = (progress["failed"] as? Number)?.toInt() ?: 0
+        val done = transferSize((progress["doneBytes"] as? Number)?.toLong() ?: 0L)
+        val total = if (progress["indeterminate"] == true) "大小未知" else transferSize((progress["totalBytes"] as? Number)?.toLong() ?: 0L)
+        val speed = transferSize((progress["bytesPerSecond"] as? Number)?.toLong() ?: 0L)
+        return "$label $count 项 · $done / $total · $speed/s · " + (if (progress["indeterminate"] == true) "准备中" else "$percent%") +
+            (if (failed > 0) " · $failed 项失败" else "")
+    }
+
+    private fun publishDirection(id: Int, key: String, label: String, icon: Int) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val line = progressLine(key, label)
+        if (line == null) { manager.cancel(id); return }
+        val progress = snapshot[key] as Map<*, *>
+        val launch = Intent(context, MainActivity::class.java).apply { putExtra("transfers", true) }
+        val open = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        manager.notify(id, NotificationCompat.Builder(context, NOTICE_CHANNEL)
+            .setSmallIcon(icon).setContentTitle("ImageFind $label").setContentText(line)
+            .setContentIntent(open).setGroup("imagefind.transfers").setOnlyAlertOnce(true)
+            .setOngoing((progress["pending"] as? Number)?.toInt() != 0)
+            .setProgress(100, (progress["percent"] as? Number)?.toInt() ?: 0, progress["indeterminate"] == true)
+            .build())
+    }
+
     private fun updateNotification() {
-        if (leases.isEmpty()) return
+        if (leases.isEmpty() && !visible) {
+            publishWaiting()
+            return
+        }
+        context.getSystemService(NotificationManager::class.java).cancel(WAITING_NOTICE)
         val now = System.currentTimeMillis()
-        if (now - lastNotification < 1000 && number("active") != 0L) return
+        val state = listOf("uploadProgress", "downloadProgress").joinToString("|") { key ->
+            val progress = snapshot[key] as? Map<*, *>
+            "${progress?.get("count")}:${progress?.get("pending")}:${progress?.get("failed")}"
+        }
+        if (now - lastNotification < 1000 && number("active") != 0L && state == lastNotificationState) return
         lastNotification = now
+        lastNotificationState = state
         context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+        publishDirection(UPLOAD_NOTICE, "uploadProgress", "上传", android.R.drawable.stat_sys_upload)
+        publishDirection(DOWNLOAD_NOTICE, "downloadProgress", "下载", android.R.drawable.stat_sys_download)
+    }
+
+    private fun publishWaiting() {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val pending = number("wifiPending") + number("cellularPending")
+        if (pending == 0L) { manager.cancel(WAITING_NOTICE); return }
+        val detail = records.values.map { it.detail }.firstOrNull { it.isNotBlank() }
+            ?: "等待网络或系统调度，已保存传输进度"
+        manager.notify(WAITING_NOTICE, NotificationCompat.Builder(context, NOTICE_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("ImageFind · $pending 项等待继续")
+            .setContentText(detail).setOnlyAlertOnce(true).setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(context, 0,
+                Intent(context, MainActivity::class.java).putExtra("transfers", true),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
     }
 
     fun notificationCommand(context: Context, action: String) {

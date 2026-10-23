@@ -7,6 +7,26 @@ import 'package:imagefind_mobile/src/upload_engine.dart';
 import 'upload_test_support.dart';
 
 void main() {
+  test('terminal uploads do not retain an in-progress cloud-copy label', () {
+    for (final status in ['completed', 'failed', 'cancelled', 'transferring']) {
+      final row = mergeTransferRows(
+        deviceRows: const [],
+        serverStatusItems: const [],
+        serverItems: [
+          UploadTaskRecord.fromJson({
+            'id': 'cloud',
+            'status': status,
+            'transfer_phase': 'external_copying',
+            'size_bytes': 100,
+            'transfer_done_bytes': 50,
+          }),
+        ],
+      ).single;
+      expect(row.byteProgressUnknown, status == 'transferring');
+      if (status == 'completed') expect(row.bytesSent, 100);
+    }
+  });
+
   test(
     'scheduler failure retains the file and supports retry without reselecting',
     () {
@@ -232,6 +252,47 @@ void main() {
   });
 
   group('TransferFeedController', () {
+    test('continuous local progress cannot postpone server refresh', () async {
+      final api = FakeUploadApi();
+      api.tasks['server'] = {
+        'id': 'server',
+        'status': 'transferring',
+        'filename': 'server.mp4',
+        'size_bytes': 100,
+      };
+      var tasks = <DeviceUploadTask>[];
+      final controller = TransferFeedController(
+        api: () => api,
+        deviceTasks: () => tasks,
+        onHandedOff: (_) {},
+        observeLifecycle: false,
+        activeInterval: const Duration(milliseconds: 30),
+        idleInterval: const Duration(milliseconds: 30),
+      );
+      addTearDown(controller.dispose);
+      await controller.refresh();
+      api.tasks['server']!['status'] = 'completed';
+      for (var i = 0; i < 20; i++) {
+        tasks = [
+          DeviceUploadTask(
+            key: 'local',
+            filename: 'local.mp4',
+            sizeBytes: 100,
+            bytesSent: i,
+            status: 'uploading',
+          ),
+        ];
+        controller.onDeviceChanged(tasks);
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(
+        controller.state.uploads
+            .singleWhere((r) => r.uploadId == 'server')
+            .status,
+        'completed',
+      );
+    });
+
     test('polls while something is active and stops when nothing is', () async {
       final api = FakeUploadApi();
       api.tasks['upload-1'] = {

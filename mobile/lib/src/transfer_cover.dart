@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'api.dart';
+import 'upload_cover_cache.dart';
 
 /// Small, durable thumbnails. Native extraction runs on one background thread;
 /// unchanged rows reuse their future and never decode video during rebuilds.
@@ -16,9 +18,11 @@ class TransferCover extends StatefulWidget {
     this.url,
     this.videoId,
     this.localPath,
+    this.uploadId,
+    this.taskKey,
   });
   final ImageFindApi api;
-  final String? url, videoId, localPath;
+  final String? url, videoId, localPath, uploadId, taskKey;
   @override
   State<TransferCover> createState() => _TransferCoverState();
 }
@@ -27,6 +31,14 @@ class _TransferCoverState extends State<TransferCover> {
   static const _channel = MethodChannel('imagefind/thumbnails');
   static final _pending = <String, Future<File?>>{};
   late Future<File?> _image;
+  Timer? _retry;
+  int _attempts = 0;
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -39,7 +51,9 @@ class _TransferCoverState extends State<TransferCover> {
     if (old.url != widget.url ||
         old.localPath != widget.localPath ||
         old.videoId != widget.videoId ||
-        old.api != widget.api)
+        old.api != widget.api ||
+        old.uploadId != widget.uploadId ||
+        old.taskKey != widget.taskKey)
       _load();
   }
 
@@ -47,16 +61,36 @@ class _TransferCoverState extends State<TransferCover> {
     final id = sha256
         .convert(
           utf8.encode(
-            '${widget.api.serverRoot}|${widget.videoId}|${widget.url}|${widget.localPath}',
+            '${widget.api.serverRoot}|${widget.videoId}|${widget.url}|${widget.localPath}|${widget.uploadId}|${widget.taskKey}',
           ),
         )
         .toString();
     if (_pending.length > 160) _pending.remove(_pending.keys.first);
-    _image = _pending.putIfAbsent(id, () => _resolve(id));
+    _retry?.cancel();
+    final future = _pending.putIfAbsent(id, () => _resolve(id));
+    _image = future;
+    unawaited(
+      future.then((file) {
+        if (file == null) {
+          if (identical(_pending[id], future)) _pending.remove(id);
+          if (mounted && identical(_image, future) && _attempts++ < 3) {
+            _retry = Timer(const Duration(seconds: 10), () {
+              if (mounted) setState(_load);
+            });
+          }
+        }
+      }),
+    );
   }
 
   Future<File?> _resolve(String id) async {
     try {
+      final saved = await UploadCoverCache.find(
+        widget.api.serverRoot ?? '',
+        uploadId: widget.uploadId,
+        taskKey: widget.taskKey,
+      );
+      if (saved != null) return saved;
       final root = await getTemporaryDirectory();
       final cache = Directory('${root.path}/transfer_covers');
       final target = File('${cache.path}/$id.jpg');

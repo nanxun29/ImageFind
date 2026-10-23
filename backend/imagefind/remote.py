@@ -38,6 +38,36 @@ def safe_relative_path(value: str, *, allow_empty: bool = True) -> str:
     return path.as_posix()
 
 
+class PermanentTransferError(RuntimeError):
+    """Retrying the same input/configuration cannot repair this failure."""
+
+
+def crypt_safe_filename(name: str, limit: int = 143) -> str:
+    """Standard crypt pads UTF-8 to AES blocks then base32 encodes it.
+
+    At most 143 plaintext bytes fit in a 255-byte local name. Keep the
+    extension and a stable digest so two long names never collapse together.
+    """
+    if len(name.encode("utf-8")) <= limit:
+        return name
+    suffix = PurePosixPath(name).suffix
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+    ending = f"~{digest}{suffix}"
+    budget = limit - len(ending.encode("utf-8"))
+    if budget < 1:
+        raise PermanentTransferError("文件扩展名过长，请缩短文件名后重试")
+    prefix = name[:-len(suffix)] if suffix else name
+    prefix = prefix.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+    return prefix + ending
+
+
+def crypt_safe_key(key: str) -> str:
+    parts = safe_relative_path(key, allow_empty=False).split("/")
+    if any(len(part.encode("utf-8")) > 143 for part in parts[:-1]):
+        raise PermanentTransferError("目标目录名称过长，无法加密，请选择名称较短的目录")
+    return "/".join([*parts[:-1], crypt_safe_filename(parts[-1])])
+
+
 def quoted_path(value: str) -> str:
     key = safe_relative_path(value)
     return "/".join(quote(part, safe="") for part in PurePosixPath(key).parts)
@@ -164,10 +194,17 @@ class AlistClient:
     def _absolute_path(path: str) -> str:
         return "/" + safe_relative_path(path)
 
-    def object_info(self, path: str) -> dict | None:
+    def object_info(self, path: str, *, refresh: bool = False) -> dict | None:
         """Return an OpenList object or ``None`` when it is absent."""
 
-        return self._post_optional("fs/get", {"path": self._absolute_path(path), "password": ""})
+        return self._post_optional("fs/get", {"path": self._absolute_path(path), "password": "", "refresh": refresh})
+
+    def refresh_directory(self, path: str) -> None:
+        """Invalidate the directory cache used by providers' object lookups."""
+        self._post("fs/list", {
+            "path": self._absolute_path(path), "password": "",
+            "page": 1, "per_page": 1, "refresh": True,
+        })
 
     def ensure_directory(self, path: str) -> None:
         current = ""
@@ -677,8 +714,8 @@ class RcloneManager:
         return result.stdout.strip()
 
     @staticmethod
-    def crypt_data_key(password: str, salt: str) -> bytes:
-        """Derive rclone-crypt's 32-byte file-content key."""
+    def crypt_key_material(password: str, salt: str) -> bytes:
+        """Derive content, name and tweak keys for rclone-crypt."""
 
         if not password:
             raise RuntimeError("加密媒体库缺少 rclone-crypt 密码")
@@ -694,9 +731,14 @@ class RcloneManager:
             )
         )
         try:
-            return bytes(material[:32])
+            return bytes(material)
         finally:
             material[:] = b"\0" * len(material)
+
+    @staticmethod
+    def crypt_data_key(password: str, salt: str) -> bytes:
+        """The existing playback API only exposes the content key."""
+        return RcloneManager.crypt_key_material(password, salt)[:32]
 
     def encode_crypt_path(self, source: dict, logical_path: str) -> str:
         """Ask the bundled rclone crypt backend for the physical object path."""
@@ -707,7 +749,7 @@ class RcloneManager:
         if config.get("driver") != "alist" or config.get("mode") != "encrypted":
             raise ValueError("数据源不是 AList 加密库")
         if not secret.get("crypt_password") or not secret.get("crypt_salt"):
-            raise RuntimeError("加密媒体库缺少 rclone-crypt 密钥")
+            raise PermanentTransferError("加密媒体库缺少 rclone-crypt 密钥")
         self.settings.rclone_dir.mkdir(parents=True, exist_ok=True)
         work = Path(tempfile.mkdtemp(prefix="direct-access-", dir=self.settings.rclone_dir))
         config_path = work / "rclone.conf"
@@ -740,10 +782,18 @@ class RcloneManager:
                 text=True,
                 timeout=30,
             )
-            payload = json.loads(result.stdout or "{}")
+            output = result.stdout.strip()
+            try:
+                payload = json.loads(output)
+            except json.JSONDecodeError:
+                # Stock rclone emits one encoded path per line; retain support
+                # for JSON output produced by older bundled wrappers.
+                payload = None
             encoded = payload.get(logical_path) if isinstance(payload, dict) else None
             if not encoded and isinstance(payload, list) and payload:
                 encoded = payload[0]
+            if not encoded and payload is None and output and "\n" not in output:
+                encoded = output
             if not isinstance(encoded, str) or not encoded:
                 raise RuntimeError("rclone 没有返回密文路径")
             return safe_relative_path(encoded, allow_empty=False)
@@ -824,13 +874,15 @@ class RcloneManager:
         if source.get("config", {}).get("mode") != "encrypted":
             raise ValueError("数据源不是加密媒体库")
         logical_key = safe_relative_path(logical_key, allow_empty=False)
+        if crypt_safe_key(logical_key) != logical_key:
+            raise PermanentTransferError("文件名称过长，无法在本地生成加密文件")
         output_root = output_root.resolve()
         output_root.mkdir(parents=True, exist_ok=True)
         if any(output_root.iterdir()):
             raise OSError("加密中转目录不是空目录")
         secret = source.get("secrets", {})
         if not secret.get("crypt_password") or not secret.get("crypt_salt"):
-            raise RuntimeError("加密媒体库缺少 rclone-crypt 密钥")
+            raise PermanentTransferError("加密媒体库缺少 rclone-crypt 密钥")
         work_root = self.settings.rclone_dir / "local-encryption"
         work_root.mkdir(parents=True, exist_ok=True)
         instance = Path(tempfile.mkdtemp(prefix="crypt-", dir=work_root))
@@ -869,7 +921,18 @@ class RcloneManager:
                 timeout=24 * 60 * 60,
             )
             if result.returncode:
-                raise RuntimeError("rclone 本地加密失败")
+                detail = (result.stderr or "").lower()
+                reasons = (
+                    ("file name too long", "文件名加密后超过文件系统限制"),
+                    ("permission denied", "中转目录没有写入权限"),
+                    ("no space left", "中转目录剩余空间不足"),
+                    ("failed to decrypt", "加密配置无效"),
+                )
+                for marker, reason in reasons:
+                    if marker in detail:
+                        raise PermanentTransferError(f"rclone 本地加密失败：{reason}（退出码 {result.returncode}）")
+                # Do not expose raw rclone output: it may include remote paths or credentials.
+                raise RuntimeError(f"rclone 本地加密失败（退出码 {result.returncode}），请检查中转目录与加密配置")
             files = [path for path in output_root.rglob("*") if path.is_file() and not path.is_symlink()]
             if len(files) != 1:
                 raise RuntimeError("rclone 本地加密没有生成唯一文件")

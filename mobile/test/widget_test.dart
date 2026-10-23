@@ -8,9 +8,48 @@ import 'package:imagefind_mobile/src/models.dart';
 import 'package:imagefind_mobile/src/screens/core_screens.dart';
 import 'package:imagefind_mobile/src/screens/shell.dart';
 import 'package:imagefind_mobile/src/theme.dart';
+import 'package:imagefind_mobile/src/state.dart';
 import 'package:imagefind_mobile/src/widgets.dart';
+import 'package:imagefind_mobile/src/scroll_to_top.dart';
 
 void main() {
+  testWidgets(
+    'reselecting current bottom tab scrolls up without replacing content',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildTheme(Brightness.light, TargetPlatform.android),
+            home: AppShell.preview(
+              index: 0,
+              child: ScrollToTopRegion(
+                controller: controller,
+                child: ListView.builder(
+                  controller: controller,
+                  itemExtent: 80,
+                  itemCount: 60,
+                  itemBuilder: (_, index) => Text('row-$index'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.drag(find.byType(ListView), const Offset(0, -900));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0));
+      await tester.tap(find.text('首页').last);
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+      expect(find.text('row-0'), findsOneWidget);
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   test('formats media duration', () {
     expect(formatDuration(1845000), '30:45');
     expect(formatDuration(3723000), '1:02:03');
@@ -158,16 +197,19 @@ void main() {
       tester.view.physicalSize = Size(width, 1200);
       tester.view.devicePixelRatio = 1;
       await tester.pumpWidget(
-        MaterialApp(
-          theme: buildTheme(Brightness.light, TargetPlatform.android),
-          home: MediaQuery(
-            data: MediaQueryData(
-              size: Size(width, 1200),
-              textScaler: const TextScaler.linear(2),
-            ),
-            child: Scaffold(
-              body: SingleChildScrollView(
-                child: MediaGrid(items: videos, api: api),
+        ProviderScope(
+          overrides: [maskCoversProvider.overrideWith((ref) async => false)],
+          child: MaterialApp(
+            theme: buildTheme(Brightness.light, TargetPlatform.android),
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: Size(width, 1200),
+                textScaler: const TextScaler.linear(2),
+              ),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: MediaGrid(items: videos, api: api),
+                ),
               ),
             ),
           ),

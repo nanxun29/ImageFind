@@ -1,4 +1,6 @@
 import 'package:drift/native.dart';
+import 'package:imagefind_mobile/src/upload_engine.dart';
+import 'upload_test_support.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -21,6 +23,35 @@ void main() {
   // alive, so share one in-memory database across this file's tests.
   final database = OfflineDatabase(NativeDatabase.memory());
   tearDownAll(() => database.close());
+
+  testWidgets('transfer progress does not rebuild the app root', (
+    tester,
+  ) async {
+    final controller = _ProgressUploads(database);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiProvider.overrideWithValue(_NoSessionApi()),
+          offlineDatabaseProvider.overrideWithValue(database),
+          deviceUploadProvider.overrideWith((ref) => controller),
+        ],
+        child: const ImageFindApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    for (var i = 1; i <= 20; i++) {
+      controller.progress(i);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        identical(app, tester.widget<MaterialApp>(find.byType(MaterialApp))),
+        isTrue,
+        reason: 'A byte update must not rebuild MaterialApp or its themes',
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('cold start renders a visible screen instead of a blank frame', (
     tester,
@@ -76,4 +107,25 @@ class _FailingApi extends ImageFindApi {
 
   @override
   Future<bool> restore() async => throw const ApiException('boom');
+}
+
+class _ProgressUploads extends DeviceUploadController {
+  _ProgressUploads(OfflineDatabase database)
+    : super(
+        FakeUploadApi(),
+        database,
+        observeLifecycle: false,
+        wakeLock: (_) async {},
+      );
+  void progress(int bytes) {
+    state = [
+      DeviceUploadTask(
+        key: 'long-video',
+        filename: 'long.mp4',
+        sizeBytes: 100,
+        bytesSent: bytes,
+        status: 'uploading',
+      ),
+    ];
+  }
 }

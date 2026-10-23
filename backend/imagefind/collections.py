@@ -326,6 +326,8 @@ def assign_videos(
     parent_id: str | None = None,
     *,
     append: bool = False,
+    preserve_tags: bool = False,
+    move_existing: bool = False,
 ) -> int:
     selected = list(dict.fromkeys(str(value) for value in video_ids))
     if not selected:
@@ -333,7 +335,7 @@ def assign_videos(
     placeholders = ",".join("?" for _ in selected)
     existing = {
         str(row["id"])
-        for row in conn.execute(f"SELECT id FROM videos WHERE id IN ({placeholders})", selected).fetchall()
+        for row in conn.execute(f"SELECT id FROM videos WHERE id IN ({placeholders}) ORDER BY id FOR UPDATE", sorted(selected)).fetchall()
     }
     missing = [video_id for video_id in selected if video_id not in existing]
     if missing:
@@ -351,31 +353,44 @@ def assign_videos(
     ).fetchall()
     for row in legacy_memberships:
         _ensure_collection_items(conn, str(row["collection_id"]))
+    membership_rows = conn.execute(
+        f"SELECT id,video_id,collection_id,parent_id FROM collection_items "
+        f"WHERE kind='video' AND video_id IN ({placeholders})",
+        selected,
+    ).fetchall()
     memberships = {
-        str(row["video_id"]): row
-        for row in conn.execute(
-            f"SELECT id,video_id,collection_id,parent_id FROM collection_items "
-            f"WHERE kind='video' AND video_id IN ({placeholders})",
-            selected,
-        ).fetchall()
-        if not append or str(row["collection_id"]) == collection_id
+        str(row["video_id"]): row for row in membership_rows if not append or str(row["collection_id"]) == collection_id
     }
-    previous_ids = {str(row["collection_id"]) for row in legacy_memberships} if not append else {str(row["collection_id"]) for row in memberships.values()}
+    membership_counts = {}
+    for row in membership_rows:
+        key = str(row["video_id"])
+        membership_counts[key] = membership_counts.get(key, 0) + 1
+    previous_ids = (
+        {str(row["collection_id"]) for row in legacy_memberships}
+        if not append
+        else {str(row["collection_id"]) for row in memberships.values()}
+    )
     moving = [
         video_id
         for video_id in selected
-        if (not append or memberships.get(video_id) is None) and (collection_id is None
-        or memberships.get(video_id) is None
-        or str(memberships[video_id]["collection_id"]) != collection_id
-        or memberships[video_id]["parent_id"] != parent_id
-        or position is not None)
+        if (not append or move_existing or memberships.get(video_id) is None)
+        and (
+            collection_id is None
+            or (not append and membership_counts.get(video_id, 0) > 1)
+            or memberships.get(video_id) is None
+            or str(memberships[video_id]["collection_id"]) != collection_id
+            or memberships[video_id]["parent_id"] != parent_id
+            or position is not None
+        )
     ]
     previous_parents: list[tuple[str, str | None]] = []
     for video_id in moving:
         membership = memberships.get(video_id)
         if membership:
-            previous_parents.append(
-                (str(membership["collection_id"]), str(membership["parent_id"]) if membership["parent_id"] else None)
+            previous_parents.extend(
+                (str(row["collection_id"]), str(row["parent_id"]) if row["parent_id"] else None)
+                for row in membership_rows
+                if str(row["video_id"]) == video_id and (not append or str(row["collection_id"]) == collection_id)
             )
             if not append:
                 conn.execute("DELETE FROM collection_items WHERE video_id=?", (video_id,))
@@ -385,18 +400,16 @@ def assign_videos(
         moving_placeholders = ",".join("?" for _ in moving)
         conn.execute(
             f"DELETE FROM collection_videos WHERE video_id IN ({moving_placeholders})"
-            + (" AND collection_id=?" if append else ""), (*moving, collection_id) if append else moving
+            + (" AND collection_id=?" if append else ""),
+            (*moving, collection_id) if append else moving,
         )
     for previous_collection, previous_parent in previous_parents:
         _normalize_siblings(conn, previous_collection, previous_parent)
     if collection_id is not None:
         condition = "parent_id IS NULL" if parent_id is None else "parent_id=?"
-        sibling_args: tuple[object, ...] = (
-            (collection_id,) if parent_id is None else (collection_id, parent_id)
-        )
+        sibling_args: tuple[object, ...] = (collection_id,) if parent_id is None else (collection_id, parent_id)
         siblings = conn.execute(
-            f"SELECT id FROM collection_items WHERE collection_id=? AND {condition} "
-            "ORDER BY position,created_at,id",
+            f"SELECT id FROM collection_items WHERE collection_id=? AND {condition} ORDER BY position,created_at,id",
             sibling_args,
         ).fetchall()
         insertion = len(siblings) if position is None else min(max(position, 0), len(siblings))
@@ -411,7 +424,7 @@ def assign_videos(
                 (str(uuid.uuid4()), collection_id, parent_id, video_id, insertion + offset, now, now),
             )
         _normalize_siblings(conn, collection_id, parent_id)
-        apply_video_tags(conn, selected, collection_tag_ids(conn, collection_id), append=append)
+        apply_video_tags(conn, selected, collection_tag_ids(conn, collection_id), append=append or preserve_tags)
     now = utcnow()
     conn.executemany(
         "INSERT INTO video_metadata(video_id,series,updated_at) VALUES(?,?,?) "

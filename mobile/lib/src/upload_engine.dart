@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'update_coalescing.dart';
 import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'dart:typed_data';
@@ -14,6 +15,8 @@ import 'offline_database.dart';
 import 'saf_documents.dart';
 import 'state.dart';
 import 'upload_api.dart';
+import 'upload_cover_cache.dart';
+import 'transfer_progress.dart';
 import 'upload_store.dart';
 import 'transfer_host.dart';
 
@@ -113,6 +116,7 @@ class DeviceUploadTask {
     required this.bytesSent,
     required this.status,
     this.uploadId,
+    this.videoId,
     this.error,
     this.sourcePath = '',
     this.deduplicated = false,
@@ -130,6 +134,7 @@ class DeviceUploadTask {
   final int bytesSent;
   final String status;
   final String? uploadId;
+  final String? videoId;
   final String? error;
   final double bytesPerSecond;
 
@@ -195,8 +200,10 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     _store = UploadStore(_database, documents: documents);
     if (remote != null) {
       _remoteSubscription = remote!.changes.stream.listen(_remoteChanged);
-      _remotePoll = Timer.periodic(const Duration(seconds: 1), (_) {
-        unawaited(_reloadRows());
+      _remotePoll = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (shouldClearSuspend(WidgetsBinding.instance.lifecycleState)) {
+          unawaited(_reloadRows());
+        }
       });
     }
     if (observeLifecycle && remote == null) {
@@ -217,9 +224,23 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   Future<void> refresh() => _reloadRows();
   void dispatch() => _pump();
 
+  Object? _lastRemoteTasks;
+  Object? _lastRemoteStructure;
+
   void _remoteChanged(Map<String, dynamic> snapshot) {
     final tasks = snapshot['uploads'];
-    if (!mounted || tasks is! List) return;
+    if (!mounted || tasks is! List || sameSnapshot(tasks, _lastRemoteTasks))
+      return;
+    _lastRemoteTasks = tasks;
+    final structure = [
+      for (final task in tasks)
+        if (task is Map)
+          [task['key'], task['status'], task['uploadId'], task['error']],
+    ];
+    if (!sameSnapshot(structure, _lastRemoteStructure)) {
+      _lastRemoteStructure = structure;
+      unawaited(_reloadRows());
+    }
     state = [
       for (final raw in tasks)
         if (raw is Map)
@@ -230,6 +251,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
             bytesSent: (raw['bytesSent'] as num?)?.toInt() ?? 0,
             status: '${raw['status']}',
             uploadId: raw['uploadId'] as String?,
+            videoId: raw['videoId'] as String?,
             sourcePath: '${raw['sourcePath'] ?? ''}',
             localPath: '${raw['localPath'] ?? ''}',
             error: raw['error'] as String?,
@@ -447,6 +469,11 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
         );
       }
       if (candidate.file case final file?) _pendingFiles[key] = file;
+      if (_api is ImageFindApi && _api.serverRoot != null) {
+        await _database.syncProgressBatch(_api.serverRoot!, 'upload', [
+          {'task_key': key, 'size': size, 'done': 0, 'status': 'queued'},
+        ]);
+      }
       await _store.save(
         UploadEntriesCompanion.insert(
           key: key,
@@ -469,6 +496,16 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
           sizeBytes: staged.sizeBytes,
         );
         _pendingFiles.remove(key);
+      }
+      if (_api is ImageFindApi && _api.serverRoot != null) {
+        final saved = await _database.uploadFor(key);
+        await UploadCoverCache.capture(
+          _api.serverRoot!,
+          key,
+          saved?.localPath.isNotEmpty == true
+              ? saved!.localPath
+              : candidate.sourcePath,
+        );
       }
       keys.add(key);
       sizes[key] = candidate.declaredSize ?? size;
@@ -724,6 +761,26 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     if (serverError != null) throw serverError;
   }
 
+  Future<void> clearHistory(String key) async {
+    if (remote != null) {
+      await remote!.command('clearHistory', kind: 'upload', key: key);
+      await _reloadRows();
+      return;
+    }
+    final row = await _store.row(key);
+    if (row != null &&
+        !{'completed', 'failed', 'cancelled'}.contains(row.status)) {
+      throw const ApiException('只能清理已结束的任务记录');
+    }
+    await _store.release(key);
+    await _database.removeTransfer('upload', key);
+    await _database.removeProgress('upload', key);
+    _received.remove(key);
+    _pendingFiles.remove(key);
+    _runtime.remove(key);
+    await _reloadRows();
+  }
+
   /// Replaces an unusable payload with a freshly picked file.
   Future<List<String>> reselectFiles(List<PlatformFile> files) async {
     final rows = await _store.queue();
@@ -877,7 +934,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     void Function()? releasePermit;
     try {
       releasePermit = await acquirePermit?.call(runtime.token);
-      await _run(entry, runtime);
+      await _runWithDocumentRecovery(entry, runtime);
     } on UploadPaused {
       if ((!_online || runtime.networkInterrupted) && !runtime.userPaused) {
         await _store.patch(
@@ -927,9 +984,68 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     return null;
   }
 
+  Future<void> _runWithDocumentRecovery(
+    UploadEntry entry,
+    _Runtime runtime,
+  ) async {
+    try {
+      await _run(entry, runtime);
+    } on FileSystemException catch (error) {
+      final row = await _store.row(entry.key);
+      if (row == null || !row.localPath.startsWith('content://')) rethrow;
+      if (runtime.userPaused || _suspended || !_online)
+        throw const UploadPaused();
+      // A provider may allow open/seek but fail midway through a read. Retry
+      // once through ContentResolver's stream, after _run has closed its handles.
+      _log('direct document read failed; staging ${row.filename}: $error');
+      forgetHashSessions(row.key);
+      await _store.patch(row.key, status: 'preparing', clearError: true);
+      runtime.retryNote = '直接读取失败，正在创建上传副本';
+      await _reloadRows();
+      StagedUpload staged;
+      try {
+        staged = await _store.adoptDocument(
+          key: row.key,
+          uri: row.localPath,
+          filename: row.filename,
+          allowDirect: false,
+          expectedSize: row.sizeBytes,
+        );
+      } catch (_) {
+        if (runtime.userPaused || _suspended || !_online)
+          throw const UploadPaused();
+        rethrow;
+      }
+      await _store.patch(row.key, localPath: staged.path, clearError: true);
+      runtime.retryNote = null;
+      if (runtime.userPaused || _suspended || !_online)
+        throw const UploadPaused();
+      // Recompute and compare any previous digest before reusing server chunks.
+      // No recursion: a bad staging copy must fail instead of looping forever.
+      await _run((await _store.row(row.key))!, runtime);
+    }
+  }
+
   Future<void> _run(UploadEntry entry, _Runtime runtime) async {
     final key = entry.key;
     var row = entry;
+
+    if (row.uploadId?.isNotEmpty == true) {
+      try {
+        final existing = await _retrying(
+          key,
+          runtime,
+          'task-lookup',
+          () => _api.uploadTask(row.uploadId!),
+        );
+        if (existing.handedOff) {
+          await _handOff(row, existing);
+          return;
+        }
+      } on UploadTaskGone {
+        /* A new task will be created below. */
+      }
+    }
 
     // 1. Stage the payload inside the app sandbox.
     var intact = row.localPath.isNotEmpty && await _store.payloadIntact(row);
@@ -953,56 +1069,67 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     if (runtime.userPaused || _suspended || !_online)
       throw const UploadPaused();
 
-    // 2. Find or create the server-side task.
-    final record = await _ensureServerTask(row, runtime);
-    if (record == null) return;
+    final source = await _store.openReadable(row.localPath);
+    try {
+      // 2. Find or create the server-side task.
+      final record = await _ensureServerTask(row, runtime, source.path);
+      if (record == null) return;
 
-    // 3. Send every missing chunk, then ask the server to complete.
-    var missingPass = 0;
-    while (true) {
-      await _store.patch(key, status: 'uploading', clearError: true);
-      await _reloadRows();
-      final current = missingPass == 0
-          ? record
-          : await _retrying(
-              key,
-              runtime,
-              'task-lookup',
-              () => _api.uploadTask(record.id),
-            );
-      await _sendPending(row, current, runtime);
-      if (runtime.userPaused || _suspended || !_online)
-        throw const UploadPaused();
+      // 3. Send every missing chunk, then ask the server to complete.
+      var missingPass = 0;
+      while (true) {
+        await _store.patch(key, status: 'uploading', clearError: true);
+        await _reloadRows();
+        final current = missingPass == 0
+            ? record
+            : await _retrying(
+                key,
+                runtime,
+                'task-lookup',
+                () => _api.uploadTask(record.id),
+              );
+        await _sendPending(
+          row.copyWith(localPath: source.path),
+          current,
+          runtime,
+        );
+        if (runtime.userPaused || _suspended || !_online)
+          throw const UploadPaused();
 
-      await _store.patch(key, status: 'verifying');
-      await _reloadRows();
-      final result = await _retrying(
-        key,
-        runtime,
-        'complete',
-        () => _api.completeUpload(record.id),
-      );
-      final missing = _intList(result['missing_chunks']);
-      if (missing.isEmpty) break;
-      missingPass++;
-      if (missingPass >= 3) {
-        throw ApiException('仍有 ${missing.length} 个分块未上传成功，请重试。');
+        await _store.patch(key, status: 'verifying');
+        await _reloadRows();
+        final result = await _retrying(
+          key,
+          runtime,
+          'complete',
+          () => _api.completeUpload(record.id),
+        );
+        final missing = _intList(result['missing_chunks']);
+        if (missing.isEmpty) break;
+        missingPass++;
+        if (missingPass >= 3) {
+          throw ApiException('仍有 ${missing.length} 个分块未上传成功，请重试。');
+        }
       }
-    }
 
-    await _store.release(key);
-    _pendingFiles.remove(key);
-    _recordBatchOutcome(key, 'uploaded');
-    _received[key] = DeviceUploadTask(
-      key: key,
-      uploadId: record.id,
-      filename: row.filename,
-      sizeBytes: row.sizeBytes,
-      bytesSent: row.sizeBytes,
-      status: 'received',
-      sourcePath: row.sourcePath,
-      deduplicated: record.deduplicated,
-    );
+      await _linkCover(row, record.id);
+      await _store.release(key, completed: true);
+      _pendingFiles.remove(key);
+      _recordBatchOutcome(key, 'uploaded');
+      _received[key] = DeviceUploadTask(
+        key: key,
+        uploadId: record.id,
+        filename: row.filename,
+        sizeBytes: row.sizeBytes,
+        bytesSent: row.sizeBytes,
+        status: 'received',
+        sourcePath: row.sourcePath,
+        deduplicated: record.deduplicated,
+        videoId: record.videoId,
+      );
+    } finally {
+      await source.close();
+    }
   }
 
   /// Resolves the server task for [row]: returns the receiving record to append
@@ -1010,6 +1137,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   Future<UploadTaskRecord?> _ensureServerTask(
     UploadEntry row,
     _Runtime runtime,
+    String readablePath,
   ) async {
     final uploadId = row.uploadId;
     if (uploadId != null && uploadId.isNotEmpty) {
@@ -1027,6 +1155,26 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
           return null;
         }
         if (record.receiving) {
+          final expected = await _store.contentHash(row.key);
+          if (expected != null &&
+              await _store.reusableContentHash(row.key, row.localPath) ==
+                  null) {
+            final fingerprint = await _store.payloadFingerprint(row.localPath);
+            final actual = await hashUploadFile(
+              Platform.isAndroid ? row.localPath : readablePath,
+              expectedSize: row.sizeBytes,
+              cacheKey: '${row.key}:$fingerprint',
+              isCancelled: () => runtime.userPaused || _suspended || !_online,
+            );
+            if (actual != expected ||
+                fingerprint != await _store.payloadFingerprint(row.localPath))
+              throw const ApiException('原文件内容已变化，请重新选择原文件。');
+            await _store.rememberContentHash(
+              row.key,
+              actual,
+              fingerprint: fingerprint,
+            );
+          }
           await _rememberServer(row, record);
           return record;
         }
@@ -1046,20 +1194,32 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
         await _store.patch(row.key, clearUploadId: true, received: const {});
       }
     }
-    await _store.patch(row.key, status: 'hashing', clearError: true);
-    await _reloadRows();
-    final digest = await hashUploadFile(
-      row.localPath,
-      isCancelled: () => runtime.userPaused || _suspended || !_online,
-      onProgress: (progress) {
-        runtime.retryNote = '正在检查重复文件 ${(progress * 100).round()}%';
-        _emitProgress(row.key, runtime);
-      },
-    );
-    final expected = await _store.contentHash(row.key);
-    if (expected != null && expected != digest)
-      throw const ApiException('本地文件内容已变化，请重新选择原文件。');
-    await _store.rememberContentHash(row.key, digest);
+    final fingerprint = await _store.payloadFingerprint(row.localPath);
+    var digest = await _store.reusableContentHash(row.key, row.localPath);
+    if (digest == null) {
+      await _store.patch(row.key, status: 'hashing', clearError: true);
+      await _reloadRows();
+      digest = await hashUploadFile(
+        Platform.isAndroid ? row.localPath : readablePath,
+        expectedSize: row.sizeBytes,
+        cacheKey: '${row.key}:$fingerprint',
+        isCancelled: () => runtime.userPaused || _suspended || !_online,
+        onProgress: (progress) {
+          runtime.retryNote = '计算文件指纹 ${(progress * 100).round()}%';
+          _emitProgress(row.key, runtime);
+        },
+      );
+      if (fingerprint != await _store.payloadFingerprint(row.localPath))
+        throw const ApiException('原文件内容已变化，请重新选择原文件。');
+      final expected = await _store.contentHash(row.key);
+      if (expected != null && expected != digest)
+        throw const ApiException('原文件内容已变化，请重新选择原文件。');
+      await _store.rememberContentHash(
+        row.key,
+        digest,
+        fingerprint: fingerprint,
+      );
+    }
     runtime.retryNote = null;
     await _store.patch(row.key, status: 'creating');
     await _reloadRows();
@@ -1140,7 +1300,14 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     }
   }
 
+  Future<void> _linkCover(UploadEntry row, String uploadId) async {
+    if (_api is ImageFindApi && _api.serverRoot != null) {
+      await UploadCoverCache.link(_api.serverRoot!, uploadId, row.key);
+    }
+  }
+
   Future<void> _rememberServer(UploadEntry row, UploadTaskRecord record) async {
+    await _linkCover(row, record.id);
     await _store.patch(
       row.key,
       uploadId: record.id,
@@ -1153,6 +1320,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   }
 
   Future<void> _handOff(UploadEntry row, UploadTaskRecord record) async {
+    await _linkCover(row, record.id);
     _recordBatchOutcome(row.key, 'uploaded');
     _received[row.key] = DeviceUploadTask(
       key: row.key,
@@ -1163,8 +1331,9 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
       status: 'received',
       sourcePath: row.sourcePath,
       deduplicated: record.deduplicated,
+      videoId: record.videoId,
     );
-    await _store.release(row.key);
+    await _store.release(row.key, completed: true);
     _pendingFiles.remove(row.key);
   }
 
@@ -1197,7 +1366,10 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
         await handle.setPosition(chunk.offset);
         final bytes = await handle.read(chunk.length);
         if (bytes.length != chunk.length) {
-          throw const ApiException('读取视频分块失败，请重新选择文件。');
+          throw FileSystemException(
+            '读取视频分块提前结束：${bytes.length} / ${chunk.length} 字节',
+            row.localPath,
+          );
         }
         final digestWatch = Stopwatch()..start();
         final digest = uploadChunkDigestEnabled
@@ -1288,14 +1460,14 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
 
   Future<StagedUpload> _adopt(UploadEntry row, _Runtime runtime) async {
     void onProgress(int copied, int copiedTotal) {
-      runtime.sent = copied;
+      runtime.retryNote = '正在准备文件';
       _emitProgress(row.key, runtime);
     }
 
     bool cancelled() => runtime.userPaused || _suspended || !_online;
 
-    // A whole-folder upload hands back a SAF document rather than a path; the
-    // platform bridge copies it straight into the staging directory.
+    // Keep durable seekable SAF documents as original sources; providers that
+    // cannot support direct resume use the native staging fallback.
     if (row.sourcePath.startsWith('content://')) {
       _log('stage document ${row.filename} from ${row.sourcePath}');
       StagedUpload staged;
@@ -1304,31 +1476,35 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
           key: row.key,
           uri: row.sourcePath,
           filename: row.filename,
+          onStaging: () {
+            runtime.retryNote = '来源无法持续直接读取，正在创建续传副本';
+            _emitProgress(row.key, runtime);
+          },
         );
       } catch (_) {
         if (cancelled()) throw const UploadPaused();
         rethrow;
       }
       if (cancelled()) throw const UploadPaused();
-      runtime.sent = staged.sizeBytes;
+      runtime.sent = 0;
       _emitProgress(row.key, runtime);
       return staged;
     }
 
-    if (row.sourcePath.isNotEmpty && await File(row.sourcePath).exists()) {
-      return _store.adoptPath(
-        key: row.key,
-        sourcePath: row.sourcePath,
-        filename: row.filename,
-        onProgress: onProgress,
-        isCancelled: cancelled,
-      );
-    }
     final picked = _pendingFiles[row.key];
     if (picked != null) {
       return _store.adoptFile(
         key: row.key,
         file: picked,
+        onProgress: onProgress,
+        isCancelled: cancelled,
+      );
+    }
+    if (row.sourcePath.isNotEmpty && await File(row.sourcePath).exists()) {
+      return _store.adoptPath(
+        key: row.key,
+        sourcePath: row.sourcePath,
+        filename: row.filename,
         onProgress: onProgress,
         isCancelled: cancelled,
       );
@@ -1363,7 +1539,27 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   // State
   // -------------------------------------------------------------------------
 
-  Future<void> _reloadRows() async {
+  Future<void>? _reloadPending;
+  bool _reloadAgain = false;
+
+  Future<void> _reloadRows() {
+    if (_reloadPending != null) {
+      _reloadAgain = true;
+      return _reloadPending!;
+    }
+    return _reloadPending = _drainReloads().whenComplete(
+      () => _reloadPending = null,
+    );
+  }
+
+  Future<void> _drainReloads() async {
+    do {
+      _reloadAgain = false;
+      await _readRows();
+    } while (mounted && _reloadAgain);
+  }
+
+  Future<void> _readRows() async {
     if (!mounted) return;
     _rows = await _store.queue();
     if (!mounted) return;
@@ -1529,27 +1725,10 @@ class _Runtime {
     if (!finished.isCompleted) finished.complete();
   }
 
-  final List<(DateTime at, int bytes)> _samples = [];
-
+  final TransferRate _rate = TransferRate();
   bool get hasProgress => sent > 0;
-
-  double get bytesPerSecond {
-    if (_samples.length < 2) return 0;
-    final first = _samples.first;
-    final last = _samples.last;
-    final seconds = last.$1.difference(first.$1).inMilliseconds / 1000;
-    if (seconds <= 0) return 0;
-    final delta = last.$2 - first.$2;
-    return delta <= 0 ? 0 : delta / seconds;
-  }
-
-  void sample(DateTime now) {
-    _samples.add((now, sent));
-    while (_samples.length > 2 &&
-        now.difference(_samples.first.$1) > const Duration(seconds: 6)) {
-      _samples.removeAt(0);
-    }
-  }
+  double get bytesPerSecond => _rate.bytesPerSecond ?? 0;
+  void sample(DateTime now) => _rate.sample(sent);
 }
 
 final deviceUploadProvider =

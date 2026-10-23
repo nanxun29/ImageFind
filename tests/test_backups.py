@@ -210,6 +210,8 @@ def test_full_backup_keeps_user_metadata_and_excludes_derived_data(tmp_path: Pat
     source.auth.setup("old administrator password")
     seed_full(source, media_root)
     source.auth.create_api_token("old token")
+    with source.db.transaction() as conn:
+        conn.execute("UPDATE video_state SET favorited_at='2026-01-02T03:04:05+00:00'")
     artifact = source.backups.export("full", PASSWORD)
 
     target = make_services(tmp_path / "new")
@@ -237,6 +239,7 @@ def test_full_backup_keeps_user_metadata_and_excludes_derived_data(tmp_path: Pat
         assert metadata["title"] == "Manual title"
         state = conn.execute("SELECT * FROM video_state WHERE video_id='video-1'").fetchone()
         assert (state["liked"], state["favorited"], state["progress_ms"]) == (1, 1, 12345)
+        assert state["favorited_at"] == "2026-01-02T03:04:05+00:00"
         actor = conn.execute("SELECT * FROM actors WHERE id='actor-1'").fetchone()
         assert actor["person_id"] is None
         assert conn.execute("SELECT count(*) FROM video_actors").fetchone()[0] == 1
@@ -417,6 +420,7 @@ def downgrade_to_v1_logical_backup(
     counts.pop("video_markers")
     counts.pop("video_tombstones")
     counts.pop("video_covers")
+    connection.execute("ALTER TABLE video_state DROP COLUMN favorited_at")
     connection.execute("DROP TABLE video_covers")
     connection.execute("DROP TABLE video_tombstones")
     connection.execute("DROP TABLE collection_tags")
@@ -711,3 +715,26 @@ def test_async_backup_api_tracks_job_resource_download_and_clears_secret(tmp_pat
             assert cancelled_row["error"] == "备份任务已取消"
 
     asyncio.run(scenario())
+
+
+def test_v7_favorites_restore_with_approximate_timestamp(tmp_path: Path):
+    source = make_services(tmp_path / 'old-v7')
+    seed_full(source, tmp_path / 'media-v7')
+    artifact = source.backups.export('full', PASSWORD)
+    work = tmp_path / 'v7-work'; work.mkdir()
+    compressed, logical = work / 'plain.gz', work / 'logical.sqlite'
+    source.backups._decrypt(artifact.path, compressed, PASSWORD)
+    source.backups._decompress(compressed, logical)
+    with sqlite3.connect(logical) as conn:
+        conn.execute('ALTER TABLE video_state DROP COLUMN favorited_at')
+        conn.execute('UPDATE manifest SET logical_schema_version=7')
+    recompressed = work / 'v7.gz'
+    source.backups._compress(logical, recompressed)
+    legacy = work / 'legacy.ifbackup'
+    source.backups._encrypt(recompressed, legacy, PASSWORD)
+    target = make_services(tmp_path / 'new-v7')
+    target.backups.restore(legacy, PASSWORD, True)
+    with target.db.read() as conn:
+        row = conn.execute("SELECT favorited_at,updated_at FROM video_state WHERE video_id='video-1'").fetchone()
+        assert row['favorited_at'] == row['updated_at']
+    artifact.cleanup()

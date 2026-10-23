@@ -131,7 +131,7 @@ def test_fnos_wizard_contracts():
         (PROJECT_ROOT / "backend" / "imagefind" / "__init__.py").read_text(),
         re.MULTILINE,
     ).group(1)
-    assert {manifest_version, project_version, frontend_version, backend_version} == {"0.5.50"}
+    assert {manifest_version, frontend_version, backend_version} == {project_version}
     # fnOS cmd/wizard scripts carry no file extension, so the release version
     # sweep over *.py/*.sh/*.json never sees them. Keep any release literal they
     # print in step with the manifest so an upgrade wizard cannot announce the
@@ -443,3 +443,89 @@ def test_uninstall_refuses_data_directory_without_safety_marker(tmp_path: Path):
     assert result.returncode != 0
     assert "安全标记" in result.stderr
     assert protected.read_text() == "keep"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="Permission-denied fixture must run as a non-root package user")
+@pytest.mark.parametrize("script", ["runtime_bootstrap", "upgrade_callback"])
+@pytest.mark.parametrize("blocked_name", ["core-0.5.60-protected", "core-0.5.60-old.invalid.123"])
+def test_runtime_cleanup_permissions_do_not_fail_a_valid_upgrade(tmp_path: Path, script: str, blocked_name: str):
+    app_root,args_file,password_file=_mock_app(tmp_path)
+    env=_environment(tmp_path,app_root,args_file,password_file)
+    env['LC_ALL']='C'
+    runtime_root=tmp_path/'var'/'runtime'
+    runtime_root.mkdir(parents=True)
+    retained=runtime_root/'core-0.5.61-retained';retained.mkdir()
+    removable=runtime_root/'core-0.5.59-removable';removable.mkdir()
+    blocked=runtime_root/blocked_name
+    protected=blocked/'lib'/'python3.12'/'site-packages'/'imagefind'
+    protected.mkdir(parents=True)
+    original=protected/'__init__.py';original.write_text('old installed application')
+    protected.chmod(0o555)
+    for path,mtime in [(removable,10),(blocked,20),(retained,30)]:os.utime(path,(mtime,mtime))
+    (tmp_path/'var'/'database-preserved').write_text('existing data')
+    try:
+        first=_run(script,env)
+        log=first.stderr+(tmp_path/'fnos-error.log').read_text() if (tmp_path/'fnos-error.log').exists() else first.stderr
+        assert first.returncode==0,log
+        assert '旧运行环境清理未完成' in log
+        assert log.count('Permission denied')==1
+        assert original.read_text()=='old installed application'
+        assert not removable.exists()
+        assert retained.is_dir()
+        target=runtime_root/'core-0.4.3-aaaaaaaaaaaaaaaa'
+        assert (runtime_root/'current').resolve()==target
+        inode=target.stat().st_ino
+        second=_run(script,env)
+        assert second.returncode==0,second.stderr
+        assert (runtime_root/'current').resolve()==target and target.stat().st_ino==inode
+        assert (tmp_path/'var'/'database-preserved').read_text()=='existing data'
+        if script=='upgrade_callback':assert '升级数据检查完成' in (tmp_path/'fnos-error.log').read_text()
+    finally:
+        protected.chmod(0o755)
+
+
+def test_runtime_pruning_preserves_spaces_and_does_not_follow_symlinks(tmp_path: Path):
+    app_root,args_file,password_file=_mock_app(tmp_path)
+    env=_environment(tmp_path,app_root,args_file,password_file)
+    data_root=tmp_path/'application data with spaces'
+    env['TRIM_PKGVAR']=str(data_root)
+    runtime_root=data_root/'runtime';runtime_root.mkdir(parents=True)
+    outside=tmp_path/'outside-runtime';outside.mkdir()
+    (outside/'sentinel').write_text('untouched')
+    external=runtime_root/'core-external';external.symlink_to(outside,target_is_directory=True)
+    for index in range(3):
+        old=runtime_root/f'core-old-{index}';old.mkdir();os.utime(old,(index+10,index+10))
+    result=_run('runtime_bootstrap',env)
+    assert result.returncode==0,result.stderr
+    assert (runtime_root/'current').resolve()==runtime_root/'core-0.4.3-aaaaaaaaaaaaaaaa'
+    assert (runtime_root/'core-old-2').is_dir()
+    assert not (runtime_root/'core-old-0').exists() and not (runtime_root/'core-old-1').exists()
+    assert external.is_symlink() and (outside/'sentinel').read_text()=='untouched'
+
+
+@pytest.mark.parametrize('phase', ['install', 'validate', 'switch'])
+def test_required_runtime_failures_still_fail_and_preserve_previous_current(tmp_path: Path, phase: str):
+    app_root,args_file,password_file=_mock_app(tmp_path)
+    env=_environment(tmp_path,app_root,args_file,password_file)
+    runtime_root=tmp_path/'var'/'runtime';runtime_root.mkdir(parents=True)
+    previous=runtime_root/'core-previous';previous.mkdir()
+    (previous/'sentinel').write_text('previous runtime')
+    (runtime_root/'current').symlink_to(previous)
+    python=app_root/'fake-python312'
+    if phase=='install':
+        python.write_text(python.read_text().replace('if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n    exit 0','if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n    exit 1'))
+    elif phase=='validate':
+        original=python.read_text()
+        assert "'0.4.3'; exit 0" in original
+        python.write_text(original.replace("'0.4.3'; exit 0", "'0.4.2'; exit 0"))
+    else:
+        failed_switch=tmp_path/'failed-switch'
+        failed_switch.write_text('#!/bin/bash\nexit 1\n');failed_switch.chmod(0o755)
+        env['MOCK_REAL_PYTHON']=str(failed_switch)
+    result=_run('runtime_bootstrap',env)
+    assert result.returncode!=0
+    assert (runtime_root/'current').resolve()==previous
+    assert (previous/'sentinel').read_text()=='previous runtime'
+    assert not list(runtime_root.glob('.current.*'))
+    expected={'install':'离线安装失败','validate':'校验失败','switch':'无法原子更新 current'}
+    assert expected[phase] in result.stderr

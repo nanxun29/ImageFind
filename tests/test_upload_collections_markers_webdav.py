@@ -31,6 +31,12 @@ def _inline_webdav_background_io(monkeypatch):
     monkeypatch.setattr(webdav_module, "_background_io", inline)
 
 
+def _uploaded_key(app, upload_id: str) -> str:
+    key = app.state.services.uploads._get(upload_id)['target_key']
+    assert key, 'A committed upload must retain its resolved target key'
+    return key
+
+
 def _app(tmp_path: Path, **overrides):
     settings = Settings(
         data_dir=tmp_path / "data",
@@ -124,11 +130,11 @@ def test_upload_metadata_is_applied_when_catalogued(tmp_path: Path):
     app.state.services.uploads.complete(upload["id"])
     queued = app.state.services.uploads._get(upload["id"])
     app.state.services.uploads.transfer(queued["job_id"], upload["id"])
-    assert (media / "imports" / "trip.mp4").read_bytes() == payload
-    app.state.services.scanner.refresh_path("refresh", source_id, "imports/trip.mp4", upload["id"])
+    assert (media / _uploaded_key(app, upload["id"])).read_bytes() == payload
+    app.state.services.scanner.refresh_path("refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"])
     with app.state.services.db.read() as conn:
         video = conn.execute(
-            "SELECT id FROM videos WHERE source_id=? AND source_key='imports/trip.mp4'", (source_id,)
+            "SELECT id FROM videos WHERE source_id=? AND source_key=?", (source_id, _uploaded_key(app, upload["id"]))
         ).fetchone()
         assert conn.execute(
             "SELECT collection_id FROM collection_videos WHERE video_id=?", (video["id"],)
@@ -302,9 +308,9 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
             assert int(unavailable.headers["content-length"]) == len(unavailable.content)
             assert int(unavailable.headers["content-length"]) != len(payload)
             app.state.services.scanner.refresh_path(
-                "refresh", source_id, "dav/旅行/movie.mp4", upload["id"]
+                "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
-            assert (media / "dav" / "旅行" / "movie.mp4").read_bytes() == payload
+            assert (media / _uploaded_key(app, upload["id"])).read_bytes() == payload
             ranged = await client.get(
                 "/webdav/旅行/movie.mp4", headers={**basic, "Range": "bytes=0-6"}
             )
@@ -323,7 +329,7 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
             with app.state.services.db.read() as conn:
                 video_id = conn.execute(
                     "SELECT id FROM videos WHERE source_id=? AND source_key=?",
-                    (source_id, "dav/旅行/movie.mp4"),
+                    (source_id, _uploaded_key(app, upload["id"])),
                 ).fetchone()["id"]
             deleted = await client.delete(
                 f"/api/v1/videos/{video_id}?delete_source=true", headers=bearer
@@ -372,9 +378,9 @@ def test_webdav_maps_nested_directories_to_collection_groups(tmp_path: Path):
             internal = app.state.services.uploads._get(upload["id"])
             app.state.services.uploads.transfer(internal["job_id"], upload["id"])
             app.state.services.scanner.refresh_path(
-                "refresh", source_id, "dav/课程/第一章/第一节/clip.mp4", upload["id"]
+                "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
-            assert (media / "dav" / "课程" / "第一章" / "第一节" / "clip.mp4").is_file()
+            assert (media / _uploaded_key(app, upload["id"])).is_file()
             listing = await client.request(
                 "PROPFIND", "/webdav/课程/第一章/第一节/", headers={**basic, "Depth": "1"}
             )
@@ -423,9 +429,9 @@ def test_webdav_root_upload_is_not_added_to_a_collection(tmp_path: Path, monkeyp
             app.state.services.uploads.transfer(internal["job_id"], upload["id"])
             assert (await client.get("/api/v1/videos", headers=bearer)).json() == []
             app.state.services.scanner.refresh_path(
-                "refresh", source_id, "dav/root.mp4", upload["id"]
+                "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
-            assert (media / "dav" / "root.mp4").read_bytes() == b"root-video"
+            assert (media / _uploaded_key(app, upload["id"])).read_bytes() == b"root-video"
             videos = (await client.get("/api/v1/videos", headers=bearer)).json()
             assert len(videos) == 1
             assert videos[0]["collection_id"] is None
@@ -490,9 +496,9 @@ def test_webdav_content_range_resumes_and_reports_offset(tmp_path: Path):
             app.state.services.uploads.transfer(internal["job_id"], upload["id"])
             assert app.state.services.uploads._get(upload["id"])["content_sha256_verified"] is True
             app.state.services.scanner.refresh_path(
-                "refresh", source_id, "dav/课程/章节/clip.mp4", upload["id"]
+                "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
-            assert (media / "dav" / "课程" / "章节" / "clip.mp4").read_bytes() == b"abcdefgh"
+            assert (media / _uploaded_key(app, upload["id"])).read_bytes() == b"abcdefgh"
 
     asyncio.run(scenario())
 
@@ -622,7 +628,7 @@ def test_webdav_same_path_sha256_uses_safe_instant_deduplication(tmp_path: Path)
             internal = app.state.services.uploads._get(upload["id"])
             app.state.services.uploads.transfer(internal["job_id"], upload["id"])
             app.state.services.scanner.refresh_path(
-                "refresh", source_id, "dav/same.mp4", upload["id"]
+                "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
 
             duplicate = await client.put(

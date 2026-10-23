@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models.dart';
+import '../update_coalescing.dart';
 import '../state.dart';
 
 class StorageLocationsControls extends ConsumerStatefulWidget {
@@ -21,19 +22,33 @@ class _StorageLocationsControlsState
   bool _busy = false;
   bool _loading = false;
   Timer? _timer;
+  AppLifecycleListener? _lifecycle;
+  bool _foreground = true;
+
+  bool get _canPoll =>
+      _foreground &&
+      mounted &&
+      TickerMode.valuesOf(context).enabled &&
+      (ModalRoute.of(context)?.isCurrent ?? true);
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
-    _timer = Timer.periodic(
-      const Duration(seconds: 5),
-      (_) => unawaited(_load()),
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        _foreground = state == AppLifecycleState.resumed;
+        if (_foreground && _canPoll) unawaited(_load());
+      },
     );
+    unawaited(_load());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_canPoll) unawaited(_load());
+    });
   }
 
   @override
   void dispose() {
     _timer?.cancel();
+    _lifecycle?.dispose();
     _target.dispose();
     super.dispose();
   }
@@ -54,7 +69,12 @@ class _StorageLocationsControlsState
           : await api.getMap('storage/content-hashes');
       if (!mounted) return;
       if (_target.text.isEmpty) _target.text = '${data['target_root'] ?? ''}';
+      if (_error == null &&
+          sameSnapshot(data, _data) &&
+          sameSnapshot(hashes, _hashes))
+        return;
       setState(() {
+        _error = null;
         _data = data;
         _hashes = hashes;
       });

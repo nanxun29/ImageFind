@@ -115,6 +115,8 @@ class MediaService:
             "duration_ms": int(float(duration) * 1000),
             "width": video_stream.get("width"),
             "height": video_stream.get("height"),
+            "video_bitrate_bps": _bitrate(video_stream.get("bit_rate")),
+            "container_bitrate_bps": _bitrate(payload.get("format", {}).get("bit_rate")),
             "codec": video_stream.get("codec_name"),
             "container": payload.get("format", {}).get("format_name"),
         }
@@ -186,3 +188,11 @@ class MediaService:
                 except OSError:
                     continue
         return cues
+
+
+def _bitrate(value) -> int | None:
+    try:
+        parsed = int(value or 0)
+        return parsed if parsed > 0 else None
+    except (ValueError, TypeError):
+        return None

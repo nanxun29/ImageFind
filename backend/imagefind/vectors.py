@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .database import Database
+from .search_timing import measure
 
 Collection = Literal["frames", "faces"]
 
@@ -68,11 +69,16 @@ class PgVectorStore:
         limit: int,
         source_ids: list[str] | None = None,
         video_ids: list[str] | None = None,
+        *,
+        exact: bool = False,
     ) -> list[VectorHit]:
         table = "frames" if collection == "frames" else "faces"
         literal = "[" + ",".join(f"{value:.9g}" for value in vector) + "]"
         filter_args: list[object] = []
-        where = "t.embedding IS NOT NULL AND v.available=1"
+        dimensions = len(vector)
+        if not 1 <= dimensions <= 16000:
+            raise ValueError("向量维度无效")
+        where = f"t.embedding IS NOT NULL AND vector_dims(t.embedding)={dimensions} AND v.available=1"
         if source_ids:
             placeholders = ",".join("?" for _ in source_ids)
             where += f" AND v.source_id IN ({placeholders})"
@@ -84,13 +90,34 @@ class PgVectorStore:
         # The first vector placeholder is in SELECT, before all WHERE filter
         # placeholders.  Preserve SQL placeholder order for psycopg.
         args: list[object] = [literal, *filter_args, literal, limit]
-        with self.db.read() as conn:
-            rows = conn.execute(
-                f"SELECT t.id,t.video_id,1 - (t.embedding <=> ?::vector) AS score "
-                f"FROM {table} t JOIN videos v ON v.id=t.video_id WHERE {where} "
-                "ORDER BY t.embedding <=> ?::vector LIMIT ?",
-                args,
-            ).fetchall()
+        distance = f"t.embedding::vector({dimensions}) <=> ?::vector({dimensions})"
+        with measure("vector_query_ms"), self.db.read() as conn:
+            index = conn.execute(
+                "SELECT i.indisvalid FROM pg_index i WHERE i.indexrelid=to_regclass(?)",
+                (f"idx_{table}_embedding_hnsw_{dimensions}",),
+            ).fetchone()
+            indexed = bool(index and index["indisvalid"] and not exact)
+            try:
+                if indexed:
+                    conn.execute("SET hnsw.ef_search = 1000")
+                # + 0 prevents an ANN index scan for the precise fallback.
+                ordering = distance if indexed else f"({distance}) + 0"
+                rows = conn.execute(
+                    f"SELECT t.id,t.video_id,1 - ({distance}) AS score "
+                    f"FROM {table} t JOIN videos v ON v.id=t.video_id WHERE {where} "
+                    f"ORDER BY {ordering} LIMIT ?",
+                    args,
+                ).fetchall()
+                if indexed and len(rows) < limit:
+                    rows = conn.execute(
+                        f"SELECT t.id,t.video_id,1 - ({distance}) AS score "
+                        f"FROM {table} t JOIN videos v ON v.id=t.video_id WHERE {where} "
+                        f"ORDER BY ({distance}) + 0 LIMIT ?",
+                        args,
+                    ).fetchall()
+            finally:
+                if indexed:
+                    conn.execute("RESET hnsw.ef_search")
         return [VectorHit(row["id"], float(row["score"] or 0), {"video_id": row["video_id"]}) for row in rows]
 
 

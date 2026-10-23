@@ -151,8 +151,15 @@ class ResourceGovernor:
         self.db.set_setting("resource_jobs_paused", bool(paused))
         if not paused:
             for lane, reason in self._pressure_reasons.items():
-                if reason == "管理员已暂停后台任务":
+                if reason == "管理员已暂停 AI 与扫描":
                     self._pressure_reasons[lane] = None
+        return self.status()
+
+    def set_manual_transfer_pause(self, paused: bool) -> dict:
+        self.db.set_setting("resource_transfers_paused", bool(paused))
+        if not paused:
+            for lane in ("transfer", "download"):
+                self._pressure_reasons[lane] = None
         return self.status()
 
     @staticmethod
@@ -418,11 +425,21 @@ class ResourceGovernor:
         return int(limit_mib * 1024**2)
 
     def pressure_reason(self, *, lane: str = "ai", running: bool = False) -> str | None:
+        if lane == "cover":
+            policy, sample = self.policy(), self.sample()
+            if sample["memory_total_bytes"] and sample["memory_available_bytes"] < policy.memory_reserve_mb * 1024**2:
+                return "可用内存不足，等待系统恢复"
+            if sample["disk_available_bytes"] and sample["disk_available_bytes"] < policy.disk_reserve_gb * 1024**3:
+                return "应用数据盘剩余空间不足"
+            return None
         lane = lane if lane in self._pressure_reasons else "ai"
         policy = self.policy()
         sample = self.sample()
-        if bool(self.db.setting("resource_jobs_paused", False)):
-            self._pressure_reasons[lane] = "管理员已暂停后台任务"
+        if lane in {"ai", "scan"} and bool(self.db.setting("resource_jobs_paused", False)):
+            self._pressure_reasons[lane] = "管理员已暂停 AI 与扫描"
+            return self._pressure_reasons[lane]
+        if lane in {"transfer", "download"} and bool(self.db.setting("resource_transfers_paused", False)):
+            self._pressure_reasons[lane] = "管理员已暂停传输任务"
             return self._pressure_reasons[lane]
         memory_total = sample["memory_total_bytes"]
         absolute_memory_floor = policy.memory_reserve_mb * 1024**2
@@ -522,6 +539,7 @@ class ResourceGovernor:
         policy = asdict(self.policy())
         sample = self.sample()
         manual = bool(self.db.setting("resource_jobs_paused", False))
+        transfers_paused = bool(self.db.setting("resource_transfers_paused", False))
         with self.db.read() as conn:
             rows = conn.execute(
                 "SELECT kind,status,count(*) AS count FROM jobs "
@@ -537,9 +555,9 @@ class ResourceGovernor:
                 "running": 0,
                 "queued": 0,
                 "paused": 0,
-                "pressure_reason": "管理员已暂停后台任务" if manual else None,
+                "pressure_reason": None,
             }
-            for lane in ("ai", "transfer", "download", "scan")
+            for lane in ("ai", "transfer", "download", "scan", "cover")
         }
         for row in rows:
             lane = JOB_LANES.get(row["kind"], "ai")
@@ -547,12 +565,8 @@ class ResourceGovernor:
         for row in paused_rows:
             lane = JOB_LANES.get(row["kind"], "ai")
             lanes[lane]["paused"] += int(row["count"])
-        if not manual:
-            for lane, value in lanes.items():
-                value["pressure_reason"] = self.pressure_reason(
-                    lane=lane,
-                    running=bool(value["running"]),
-                )
+        for lane, value in lanes.items():
+            value["pressure_reason"] = self.pressure_reason(lane=lane, running=bool(value["running"]))
         running = sum(value["running"] for value in lanes.values())
         paused = sum(value["paused"] for value in lanes.values())
         pressure_reason = next(
@@ -584,6 +598,7 @@ class ResourceGovernor:
                 **GPU_MODES[self.gpu_mode()],
             },
             "manual_pause": manual,
+            "manual_transfer_pause": transfers_paused,
             "pressure_reason": pressure_reason,
             "running_jobs": int(running),
             "paused_jobs": int(paused),

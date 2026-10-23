@@ -22,6 +22,10 @@ class VideoRecord {
     required this.id,
     required this.title,
     required this.durationMs,
+    this.sizeBytes = 0,
+    this.videoBitrate = 0,
+    this.containerBitrate = 0,
+    this.codec = '',
     this.width = 0,
     this.height = 0,
     this.series = '',
@@ -32,13 +36,17 @@ class VideoRecord {
     this.downloadUrl,
     this.progressMs = 0,
     this.favorited = false,
+    this.favoritedAt,
     this.completed = false,
     this.tags = const [],
+    this.collectionNames = const [],
   });
 
   final String id;
   final String title;
   final int durationMs;
+  final int sizeBytes, videoBitrate, containerBitrate;
+  final String codec;
   final int width;
   final int height;
   final String series;
@@ -49,8 +57,10 @@ class VideoRecord {
   final String? downloadUrl;
   final int progressMs;
   final bool favorited;
+  final String? favoritedAt;
   final bool completed;
   final List<String> tags;
+  final List<String> collectionNames;
 
   factory VideoRecord.fromJson(Map<String, dynamic> json) {
     final metadata = json['metadata'] is Map
@@ -62,6 +72,10 @@ class VideoRecord {
       title:
           '${json['title'] ?? metadata['title'] ?? json['display_name'] ?? '未命名视频'}',
       durationMs: _asInt(json['duration_ms']),
+      sizeBytes: _asInt(json['size_bytes']),
+      videoBitrate: _asInt(json['video_bitrate_bps']),
+      containerBitrate: _asInt(json['container_bitrate_bps']),
+      codec: '${json['codec'] ?? ''}',
       width: _asInt(json['width']),
       height: _asInt(json['height']),
       series:
@@ -73,7 +87,15 @@ class VideoRecord {
       downloadUrl: json['download_url']?.toString(),
       progressMs: _asInt(json['progress_ms']),
       favorited: json['favorited'] == true || json['favorite'] == true,
+      favoritedAt: json['favorited_at']?.toString(),
       completed: json['completed'] == true,
+      collectionNames: json['collections'] is List
+          ? (json['collections'] as List)
+                .whereType<Map>()
+                .map((e) => '${e["name"] ?? ""}')
+                .where((name) => name.isNotEmpty)
+                .toList()
+          : const [],
       tags: rawTags is List
           ? rawTags
                 .map((e) => e is Map ? '${e['name'] ?? ''}' : '$e')
@@ -87,6 +109,10 @@ class VideoRecord {
     'id': id,
     'title': title,
     'duration_ms': durationMs,
+    'size_bytes': sizeBytes,
+    'video_bitrate_bps': videoBitrate,
+    'container_bitrate_bps': containerBitrate,
+    'codec': codec,
     'width': width,
     'height': height,
     'series': series,
@@ -97,8 +123,10 @@ class VideoRecord {
     'download_url': downloadUrl,
     'progress_ms': progressMs,
     'favorited': favorited,
+    'favorited_at': favoritedAt,
     'completed': completed,
     'tags': tags,
+    'collections': collectionNames.map((name) => {'name': name}).toList(),
   };
 
   String get durationLabel => formatDuration(durationMs);
@@ -115,6 +143,10 @@ class VideoRecord {
         id: id,
         title: title,
         durationMs: durationMs,
+        sizeBytes: sizeBytes,
+        videoBitrate: videoBitrate,
+        containerBitrate: containerBitrate,
+        codec: codec,
         width: width,
         height: height,
         series: series,
@@ -125,8 +157,10 @@ class VideoRecord {
         downloadUrl: downloadUrl,
         progressMs: progressMs ?? this.progressMs,
         favorited: favorited ?? this.favorited,
+        favoritedAt: favorited == false ? null : favoritedAt,
         completed: completed ?? this.completed,
         tags: tags,
+        collectionNames: collectionNames,
       );
 }
 

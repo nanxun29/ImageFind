@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 32
 DEFAULT_TAG_GROUP_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -707,6 +707,24 @@ class Database:
             conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             conn.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
             conn.executescript(POSTGRES_DDL)
+            conn.execute("ALTER TABLE video_state ADD COLUMN IF NOT EXISTS favorited_at TEXT")
+            # Historic favorite order is unknown; updated_at is only an approximation.
+            conn.execute("UPDATE video_state SET favorited_at=updated_at WHERE favorited=1 AND favorited_at IS NULL")
+            conn.execute("CREATE INDEX IF NOT EXISTS video_state_favorited_time ON video_state(favorited_at DESC,video_id) WHERE favorited=1")
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS video_bitrate_bps BIGINT")
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS container_bitrate_bps BIGINT")
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_layout TEXT NOT NULL DEFAULT 'legacy'")
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS target_directory TEXT")
+            conn.execute("ALTER TABLE tags ADD COLUMN IF NOT EXISTS example_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75")
+            conn.execute("ALTER TABLE tags DROP CONSTRAINT IF EXISTS tags_ai_method_check")
+            conn.execute("ALTER TABLE tags ADD CONSTRAINT tags_ai_method_check CHECK(ai_method IN ('visual','text','examples'))")
+            # Existing rows retain the legacy rule; only subsequently added videos opt in.
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS auto_cover_policy TEXT NOT NULL DEFAULT 'legacy'")
+            conn.execute("ALTER TABLE videos ALTER COLUMN auto_cover_policy SET DEFAULT 'people_v1'")
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS auto_cover_frame_id TEXT")
+            conn.execute("ALTER TABLE downloads ADD COLUMN IF NOT EXISTS history_hidden BOOLEAN NOT NULL DEFAULT FALSE")
+            conn.execute("ALTER TABLE downloads ADD COLUMN IF NOT EXISTS transfer_metrics_json TEXT NOT NULL DEFAULT '{}'")
+            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS transfer_metrics_json TEXT NOT NULL DEFAULT '{}'")
             conn.execute(
                 "ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scopes_json TEXT NOT NULL DEFAULT '[\"admin\"]'"
             )
@@ -1023,6 +1041,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     external_user_id TEXT,
     external_username TEXT
 );
+CREATE TABLE IF NOT EXISTS device_sessions (
+    id TEXT PRIMARY KEY, refresh_hash TEXT NOT NULL UNIQUE, session_hash TEXT NOT NULL,
+    auth_source TEXT NOT NULL, identity_blob TEXT NOT NULL,
+    expires_at TEXT NOT NULL, absolute_expires_at TEXT NOT NULL,
+    previous_hash TEXT, previous_request TEXT, previous_response TEXT, previous_until TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_device_sessions_previous ON device_sessions(previous_hash);
+CREATE TABLE IF NOT EXISTS oidc_flows (
+    code_hash TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS gateway_media_tokens (
     token_hash TEXT PRIMARY KEY,
     session_token_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
@@ -1143,6 +1171,20 @@ CREATE TABLE IF NOT EXISTS faces (
     embedding vector,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS person_reference_samples (
+    id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    model_version TEXT NOT NULL,
+    origin_key TEXT NOT NULL,
+    source_fingerprint TEXT NOT NULL,
+    source_face_id TEXT,
+    vector_blob BYTEA NOT NULL,
+    embedding vector NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(video_id,model_version,origin_key)
+);
+CREATE INDEX IF NOT EXISTS idx_person_reference_person ON person_reference_samples(person_id);
 CREATE INDEX IF NOT EXISTS idx_faces_person ON faces(person_id);
 CREATE INDEX IF NOT EXISTS idx_faces_video ON faces(video_id);
 CREATE TABLE IF NOT EXISTS jobs (
@@ -1411,10 +1453,20 @@ CREATE TABLE IF NOT EXISTS tag_suggestions (
     UNIQUE(video_id,tag_id)
 );
 CREATE INDEX IF NOT EXISTS idx_tag_suggestions_video ON tag_suggestions(video_id,status,confidence DESC);
+CREATE TABLE IF NOT EXISTS tag_reference_frames (
+    tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    frame_id TEXT NOT NULL,
+    timestamp_ms INTEGER NOT NULL,
+    video_fingerprint TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    PRIMARY KEY(tag_id,frame_id)
+);
 CREATE TABLE IF NOT EXISTS video_state (
     video_id TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
     liked INTEGER NOT NULL DEFAULT 0,
     favorited INTEGER NOT NULL DEFAULT 0,
+    favorited_at TEXT,
     progress_ms INTEGER NOT NULL DEFAULT 0,
     completed INTEGER NOT NULL DEFAULT 0,
     last_played_at TEXT,

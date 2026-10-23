@@ -36,8 +36,8 @@ class ConnectScreen extends ConsumerStatefulWidget {
 }
 
 class _ConnectScreenState extends ConsumerState<ConnectScreen> {
-  final _controller = TextEditingController(
-    text: 'http://imagefind.local:8765',
+  late final _controller = TextEditingController(
+    text: ref.read(apiProvider).serverRoot ?? 'http://imagefind.local:8765',
   );
   final _formKey = GlobalKey<FormState>();
   @override
@@ -67,13 +67,6 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                     ),
                     const SizedBox(height: 32),
                     Text('连接你的媒体库', style: context.text.headlineMedium),
-                    const SizedBox(height: 9),
-                    Text(
-                      '输入 ImageFind 的直连地址。你的密码和媒体都不会离开自己的服务。',
-                      style: context.text.bodyMedium?.copyWith(
-                        color: context.colors.onSurfaceVariant,
-                      ),
-                    ),
                     const SizedBox(height: 28),
                     TextFormField(
                       controller: _controller,
@@ -158,6 +151,35 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   bool _remember = true;
   bool _obscure = true;
+  bool _savePassword = false;
+  String? _oidcName;
+  bool _oidcBusy = false;
+  @override
+  void initState() {
+    super.initState();
+    _loadLoginOptions();
+  }
+
+  Future<void> _loadLoginOptions() async {
+    final api = ref.read(apiProvider);
+    try {
+      final password = await api.savedPassword();
+      if (!mounted) return;
+      if (password != null)
+        setState(() {
+          _password.text = password;
+          _savePassword = true;
+        });
+      final methods = await api.loginMethods();
+      if (mounted && (methods['oidc'] as Map?)?['enabled'] == true)
+        setState(
+          () => _oidcName = '${(methods['oidc'] as Map)['name'] ?? '统一登录'}',
+        );
+    } catch (_) {
+      /* Password login remains available when discovery fails. */
+    }
+  }
+
   @override
   void dispose() {
     _password.dispose();
@@ -260,10 +282,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     SwitchListTile.adaptive(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('记住此设备'),
-                      subtitle: const Text('只保存加密会话，不保存密码'),
+                      subtitle: const Text('保存登录凭证并自动续期'),
                       value: _remember,
                       onChanged: (value) => setState(() => _remember = value),
                     ),
+                    if (!setup) ...[
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('记住密码'),
+                        subtitle: const Text('保存在本机安全存储，过期后可一键登录'),
+                        value: _savePassword,
+                        onChanged: session.busy
+                            ? null
+                            : (value) => setState(() => _savePassword = value),
+                      ),
+                      if (_savePassword)
+                        TextButton(
+                          onPressed: session.busy
+                              ? null
+                              : () async {
+                                  await ref
+                                      .read(apiProvider)
+                                      .rememberPassword(null);
+                                  if (mounted)
+                                    setState(() {
+                                      _savePassword = false;
+                                      _password.clear();
+                                    });
+                                },
+                          child: const Text('忘记已保存密码'),
+                        ),
+                    ],
                     if (session.error != null)
                       _InlineError(message: session.error!),
                     const SizedBox(height: 16),
@@ -280,6 +329,32 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             )
                           : Text(setup ? '创建并进入' : '安全登录'),
                     ),
+                    if (!setup && _oidcName != null) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: session.busy
+                            ? null
+                            : () async {
+                                setState(() => _oidcBusy = true);
+                                await ref
+                                    .read(sessionProvider.notifier)
+                                    .authenticateOidc();
+                                if (mounted) setState(() => _oidcBusy = false);
+                              },
+                        icon: const Icon(Icons.login),
+                        label: Text(_oidcName!),
+                      ),
+                      if (_oidcBusy)
+                        TextButton(
+                          onPressed: () async {
+                            await ref
+                                .read(sessionProvider.notifier)
+                                .cancelOidc();
+                            if (mounted) setState(() => _oidcBusy = false);
+                          },
+                          child: const Text('取消统一登录'),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -293,9 +368,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _authenticate() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
-    await ref
+    final ok = await ref
         .read(sessionProvider.notifier)
         .authenticate(_password.text, remember: _remember);
+    if (ok && mounted)
+      await ref
+          .read(apiProvider)
+          .rememberPassword(_savePassword ? _password.text : null);
   }
 }
 
