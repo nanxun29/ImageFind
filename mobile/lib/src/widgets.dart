@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -195,7 +196,7 @@ class MediaGrid extends StatelessWidget {
               } else {
                 context.push(
                   '/player/${values[index].id}',
-                  extra: values[index],
+                  extra: PlaybackListEntry(values[index], values),
                 );
               }
             },
@@ -238,6 +239,7 @@ class MediaCard extends StatelessWidget {
           AspectRatio(
             aspectRatio: 16 / 9,
             child: MediaCover(
+              fit: BoxFit.contain,
               api: api,
               url: video.thumbnailUrl,
               treatment: treatment,
@@ -312,21 +314,25 @@ class MediaCover extends ConsumerWidget {
                   )
                 : url?.isNotEmpty == true && uri.hasScheme
                 ? LayoutBuilder(
-                    builder: (context, constraints) => Image.network(
-                      uri.toString(),
-                      headers: api.mediaHeaders,
-                      fit: fit,
-                      cacheWidth:
-                          (constraints.maxWidth *
-                                  MediaQuery.devicePixelRatioOf(context))
-                              .clamp(1, 1024)
-                              .round(),
-                      loadingBuilder: (_, child, progress) => progress == null
-                          ? child
-                          : const _CoverPlaceholder(label: '封面加载中'),
-                      errorBuilder: (_, _, _) =>
-                          const _CoverPlaceholder(label: '封面加载失败'),
-                    ),
+                    builder: (context, constraints) =>
+                        api.networkUnavailable.value
+                        ? _OfflineCover(api: api, url: url!, fit: fit)
+                        : Image.network(
+                            uri.toString(),
+                            headers: api.mediaHeaders,
+                            fit: fit,
+                            cacheWidth:
+                                (constraints.maxWidth *
+                                        MediaQuery.devicePixelRatioOf(context))
+                                    .clamp(1, 1024)
+                                    .round(),
+                            loadingBuilder: (_, child, progress) =>
+                                progress == null
+                                ? child
+                                : const _CoverPlaceholder(label: '封面加载中'),
+                            errorBuilder: (_, _, _) =>
+                                _OfflineCover(api: api, url: url!, fit: fit),
+                          ),
                   )
                 : const _CoverPlaceholder(label: '暂无封面'),
           ),
@@ -857,5 +863,29 @@ class CatalogListPane<T> extends StatelessWidget {
         ),
       );
     },
+  );
+}
+
+class _OfflineCover extends StatelessWidget {
+  const _OfflineCover({
+    required this.api,
+    required this.url,
+    required this.fit,
+  });
+  final ImageFindApi api;
+  final String url;
+  final BoxFit fit;
+  @override
+  Widget build(BuildContext context) => FutureBuilder<File?>(
+    future: api.offlineNamespace == null
+        ? Future.value(null)
+        : api.offlineCatalog?.image(api.offlineNamespace!, url),
+    builder: (context, snapshot) => snapshot.data == null
+        ? const _CoverPlaceholder(label: '暂无本地封面')
+        : Image.file(
+            snapshot.data!,
+            fit: fit,
+            errorBuilder: (_, _, _) => const _CoverPlaceholder(label: '暂无本地封面'),
+          ),
   );
 }

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from .recognition import recognition_config
-
 import copy
 import hashlib
 import json
@@ -29,6 +27,7 @@ from .model_validation import (
     validate_openvino_ir_directory,
     validate_sentence_transformer_root,
 )
+from .recognition import recognition_config
 from .runtime import AIDependencyManager
 from .security import SecretStore
 
@@ -150,7 +149,10 @@ class ModelManager:
         versions = self.component_versions()
         operational = self.operational_components()
         enabled = recognition_config(self.db)
-        return {component: version if operational.get(component) and enabled[component] else None for component, version in versions.items()}
+        return {
+            component: version if operational.get(component) and enabled[component] else None
+            for component, version in versions.items()
+        }
 
     @staticmethod
     def _has_openvino_ir(root: Path) -> bool:
@@ -191,6 +193,7 @@ class ModelManager:
             task="zero-shot-image-classification",
             library_name="transformers",
             local_files_only=True,
+            trust_remote_code=False,
             ov_config=OVConfig(),
         )
 
@@ -218,6 +221,7 @@ class ModelManager:
             task="feature-extraction",
             library_name="transformers",
             local_files_only=True,
+            trust_remote_code=False,
             ov_config=OVConfig(),
         )
 
@@ -307,8 +311,7 @@ class ModelManager:
             if now - self._component_sizes_cached_at < 30:
                 return dict(self._component_sizes_cached)
             self._component_sizes_cached = {
-                name: self._directory_size(self.settings.models_dir / name)
-                for name in ("visual", "ocr", "faces")
+                name: self._directory_size(self.settings.models_dir / name) for name in ("visual", "ocr", "faces")
             }
             self._component_sizes_cached_at = now
             return dict(self._component_sizes_cached)
@@ -992,9 +995,7 @@ class ModelManager:
                 changed = True
             files = manifest.get("files")
             if isinstance(files, dict):
-                remaining = {
-                    name: digest for name, digest in files.items() if not str(name).startswith("audio/")
-                }
+                remaining = {name: digest for name, digest in files.items() if not str(name).startswith("audio/")}
                 if len(remaining) != len(files):
                     manifest["files"] = remaining
                     changed = True

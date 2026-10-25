@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../widgets.dart';
 import '../api.dart';
 import '../models.dart';
 
@@ -162,7 +163,10 @@ class _PersonManagementScreenState extends State<PersonManagementScreen> {
     widget.api.catalogMemory.invalidate(
       (key) => !key.startsWith('preferences?'),
     );
-    if (mounted) Navigator.pop(context, id);
+    if (mounted) {
+      showMessage(context, '人物调整已保存');
+      Navigator.pop(context, id);
+    }
   }
 
   Future<void> _merge() async {

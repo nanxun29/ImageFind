@@ -255,9 +255,7 @@ class AcceleratorService:
                         min(100.0, (value - previous[0]) / ((now - previous[1]) * 1_000_000_000) * 100),
                     )
                 self._gpu_fdinfo_previous[key] = (value, now)
-                engines[f"imagefind/{key}"] = (
-                    round(engine_utilization, 1) if engine_utilization is not None else None
-                )
+                engines[f"imagefind/{key}"] = round(engine_utilization, 1) if engine_utilization is not None else None
             if engines:
                 collector = "drm_fdinfo_process"
         sampled = [value for value in engines.values() if value is not None]

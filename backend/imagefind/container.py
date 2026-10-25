@@ -21,6 +21,7 @@ from .diagnostics import Diagnostics, MaintenanceState
 from .direct_access import DirectAccessService
 from .direct_transfers import DirectTransfers
 from .downloads import DownloadService
+from .duplicates import DuplicateSuggestions
 from .events import EventBroker
 from .identity import IdentityService
 from .indexer import Indexer
@@ -90,9 +91,7 @@ class Services:
         self.direct_access = DirectAccessService(self.db, self.sources, self.openlist_native)
         self.vectors = make_vector_store(self.db)
         self.events = EventBroker()
-        self.jobs = JobQueue(
-            self.db, settings.job_poll_seconds, self.resources, self.events, settings=settings
-        )
+        self.jobs = JobQueue(self.db, settings.job_poll_seconds, self.resources, self.events, settings=settings)
         self.backups = BackupService(self.db, settings, self.secrets, self.jobs)
         self.uploads = UploadService(self.db, settings, self.jobs, self.storage, self.openlist_native)
         self.downloads = DownloadService(self.db, settings, self.jobs, self.storage, self.secrets)
@@ -120,6 +119,8 @@ class Services:
         )
         self.runtime_tools.set_client_factory(self.models._client)
         self.media = MediaService(settings, self.runtime_tools, self.remote_cache)
+        self.duplicates = DuplicateSuggestions(self.db, self.jobs)
+        self.jobs.register("suggest_duplicates", self.duplicates.handle)
         self.covers = CoverService(self.db, self.jobs, self.media, settings)
         self.jobs.register("set_video_cover", self.covers.handle)
         self.jobs.cover_cancelled = self.covers.cancel_queued
@@ -143,7 +144,13 @@ class Services:
         )
         self.indexer.covers = self.covers
         self.search = SearchService(self.db, self.embeddings, self.vectors)
-        self.tag_suggestions = TagSuggestionService(self.db, self.embeddings, self.vectors, self.jobs, model_version=lambda: self.models.component_versions().get("visual") or "")
+        self.tag_suggestions = TagSuggestionService(
+            self.db,
+            self.embeddings,
+            self.vectors,
+            self.jobs,
+            model_version=lambda: self.models.component_versions().get("visual") or "",
+        )
         self.remote_semaphore = asyncio.Semaphore(max(1, settings.remote_max_connections))
         remote_timeout = httpx.Timeout(
             connect=max(10.0, settings.remote_timeout_seconds),
@@ -291,8 +298,11 @@ class Services:
 
     def queue_missing_ai_runtime(self) -> str | None:
         from .recognition import recognition_config
+
         enabled = recognition_config(self.db)
-        components = [component for component in self.models.missing_runtime_components() if enabled.get(component, True)]
+        components = [
+            component for component in self.models.missing_runtime_components() if enabled.get(component, True)
+        ]
         if not components:
             return None
         job_ids = [

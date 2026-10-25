@@ -1,0 +1,13 @@
+{
+  "login_accepts_1MiB_password": true,
+  "setup_rejects_257": true,
+  "diagnostics": {
+    "process_rss_bytes": 71917568,
+    "event_loop_lag_ms": 0.0,
+    "event_loop_max_lag_ms": 0.0,
+    "request_count_window": 21,
+    "request_p95_ms": 60000.0,
+    "slow_requests": [],
+    "recent_errors": []
+  }
+}

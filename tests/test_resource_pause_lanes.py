@@ -24,11 +24,18 @@ class MemorySettings:
 
 def test_existing_pause_only_blocks_ai_and_scan(monkeypatch, tmp_path):
     from imagefind.config import Settings
+
     governor = ResourceGovernor(MemorySettings(), Settings(data_dir=tmp_path))
-    monkeypatch.setattr(governor, "sample", lambda: {
-        "cpu_percent": 0, "memory_total_bytes": 8 * 1024**3,
-        "memory_available_bytes": 6 * 1024**3, "disk_available_bytes": 100 * 1024**3,
-    })
+    monkeypatch.setattr(
+        governor,
+        "sample",
+        lambda: {
+            "cpu_percent": 0,
+            "memory_total_bytes": 8 * 1024**3,
+            "memory_available_bytes": 6 * 1024**3,
+            "disk_available_bytes": 100 * 1024**3,
+        },
+    )
     assert "AI" in governor.pressure_reason(lane="ai")
     assert "AI" in governor.pressure_reason(lane="scan")
     assert governor.pressure_reason(lane="transfer") is None
@@ -48,15 +55,24 @@ def test_existing_pause_only_blocks_ai_and_scan(monkeypatch, tmp_path):
 def test_resource_configuration_accepts_independent_transfer_pause(monkeypatch, tmp_path):
     from imagefind.api import ResourcePolicyBody, configure_system_resources
     from imagefind.config import Settings
+
     governor = ResourceGovernor(MemorySettings(), Settings(data_dir=tmp_path))
-    monkeypatch.setattr(governor, "sample", lambda: {
-        "cpu_percent": 0, "memory_total_bytes": 8 * 1024**3,
-        "memory_available_bytes": 6 * 1024**3, "disk_available_bytes": 100 * 1024**3,
-    })
-    app = SimpleNamespace(resources=governor,
+    monkeypatch.setattr(
+        governor,
+        "sample",
+        lambda: {
+            "cpu_percent": 0,
+            "memory_total_bytes": 8 * 1024**3,
+            "memory_available_bytes": 6 * 1024**3,
+            "disk_available_bytes": 100 * 1024**3,
+        },
+    )
+    app = SimpleNamespace(
+        resources=governor,
         accelerator=SimpleNamespace(gpu_profile=lambda: {}),
         remote_cache=SimpleNamespace(status=lambda: {}),
-        sources=SimpleNamespace(rclone=SimpleNamespace(status=lambda: {})))
+        sources=SimpleNamespace(rclone=SimpleNamespace(status=lambda: {})),
+    )
     result = configure_system_resources(ResourcePolicyBody(manual_transfer_pause=True), app, {})
     assert result["manual_transfer_pause"] is True
     assert result["manual_pause"] is True
@@ -67,6 +83,7 @@ def test_resource_configuration_accepts_independent_transfer_pause(monkeypatch, 
 
 def test_queued_upload_explains_pause_instead_of_claiming_to_be_verifying():
     from imagefind.uploads import UploadService
+
     service = object.__new__(UploadService)
     service.db = MemorySettings()
     service.jobs = SimpleNamespace(governor=SimpleNamespace(pressure_reason=lambda **kw: "管理员已暂停传输任务"))

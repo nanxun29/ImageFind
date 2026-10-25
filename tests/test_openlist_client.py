@@ -37,9 +37,7 @@ def test_native_mapping_survives_library_only_deletion_by_falling_back_to_upload
 
     service = object.__new__(OpenListNativeService)
     service.db = SimpleNamespace(read=lambda: nullcontext(Connection()))
-    service.sources = SimpleNamespace(
-        get=lambda _source_id: {"config": {"storage_backend": "openlist_native"}}
-    )
+    service.sources = SimpleNamespace(get=lambda _source_id: {"config": {"storage_backend": "openlist_native"}})
 
     assert service.physical_object_for_key("source", "ingest/movie.mp4") == (
         "cloud/library/opaque.bin",
@@ -139,9 +137,7 @@ def test_native_prepare_and_cancel_preserve_original_and_local_recovery(tmp_path
     assert Path(paths["local_path"]).read_bytes() == b"data"
 
     cancelled: list[str] = []
-    service.client = lambda _source_id: SimpleNamespace(
-        cancel_copy_task=lambda task_id: cancelled.append(task_id)
-    )
+    service.client = lambda _source_id: SimpleNamespace(cancel_copy_task=lambda task_id: cancelled.append(task_id))
     service.cancel("source", "upload-id", "task-id", paths["staged_path"])
     assert cancelled == ["task-id"]
     assert original.is_file()

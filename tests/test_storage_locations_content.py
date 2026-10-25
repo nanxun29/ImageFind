@@ -82,9 +82,11 @@ def test_same_content_claim_waits_until_first_catalogued(tmp_path):
     services.uploads.transfer(job_a, first["id"])
     with pytest.raises(JobRetry, match="相同内容"):
         services.uploads.transfer(job_b, second["id"])
-    services.scanner.refresh_path("refresh", source_id, "a.mp4", first["id"])
+    services.scanner.refresh_path("refresh", source_id, services.uploads._get(first["id"])["target_key"], first["id"])
     services.uploads.transfer(job_b, second["id"])
     assert services.uploads.get_public(second["id"])["deduplicated"]
+    with services.db.read() as conn:
+        assert conn.execute("SELECT count(*) FROM videos WHERE source_id=?", (source_id,)).fetchone()[0] == 1
 
 
 def test_selected_categories_migrate_resume_cleanup(tmp_path, monkeypatch):

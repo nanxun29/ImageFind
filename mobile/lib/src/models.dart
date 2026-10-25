@@ -86,9 +86,13 @@ class VideoRecord {
       playbackUrl: json['playback_url']?.toString(),
       downloadUrl: json['download_url']?.toString(),
       progressMs: _asInt(json['progress_ms']),
-      favorited: json['favorited'] == true || json['favorite'] == true,
+      favorited:
+          json['favorited'] == true ||
+          json['favorited'] == 1 ||
+          json['favorite'] == true ||
+          json['favorite'] == 1,
       favoritedAt: json['favorited_at']?.toString(),
-      completed: json['completed'] == true,
+      completed: json['completed'] == true || json['completed'] == 1,
       collectionNames: json['collections'] is List
           ? (json['collections'] as List)
                 .whereType<Map>()
@@ -328,4 +332,12 @@ List<Map<String, dynamic>> asJsonList(dynamic value) {
   return raw is List
       ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
       : const [];
+}
+
+/// The visible list and its order travel with the player through next actions.
+class PlaybackListEntry {
+  PlaybackListEntry(this.video, List<VideoRecord> videos)
+    : videos = List.unmodifiable(videos);
+  final VideoRecord video;
+  final List<VideoRecord> videos;
 }

@@ -1,0 +1,21 @@
+{
+  "scope": "local regression tools only; not bundled into releases",
+  "ffmpeg_distribution": "imageio-ffmpeg==0.6.0, Linux x86_64 FFmpeg 7.0.2 static",
+  "ffprobe_distribution": "ffprobe-static@3.1.0, Linux x64 FFprobe 4.0.2 static",
+  "ffprobe_downloaded_from": "https://registry.npmjs.org/ffprobe-static/-/ffprobe-static-3.1.0.tgz",
+  "decoder_distribution": "@ffmpeg-installer/linux-x64@4.1.0",
+  "files": {
+    "ffmpeg": {
+      "bytes": 79826272,
+      "sha256": "e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99"
+    },
+    "ffprobe": {
+      "bytes": 64541160,
+      "sha256": "e3624d8ff953c7e2f1f3e3ee24bfa64399bcb3bd5c302b2216d3f794b31bbbf6"
+    },
+    "decoder": {
+      "bytes": 68174760,
+      "sha256": "6d0c625dbd3f604ed2618981ba6fee7e29678855ab741d654cfc9effb0226624"
+    }
+  }
+}

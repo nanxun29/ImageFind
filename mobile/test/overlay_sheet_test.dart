@@ -45,6 +45,10 @@ void main() {
       tester.view.physicalSize = const Size(844, 390);
       tester.view.devicePixelRatio = 1;
       tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+      tester.view.padding = FakeViewPadding(bottom: keyboard == 0 ? 34 : 0);
+      addTearDown(tester.view.resetViewPadding);
+      addTearDown(tester.view.resetPadding);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
@@ -76,7 +80,10 @@ void main() {
       await tester.tap(find.text('打开'));
       await tester.pumpAndSettle();
       final close = find.byTooltip('关闭');
-      expect(tester.getRect(close).bottom, lessThanOrEqualTo(390 - keyboard));
+      expect(
+        tester.getRect(close).bottom,
+        lessThanOrEqualTo(390 - keyboard - 34),
+      );
       expect(tester.takeException(), isNull);
       await tester.drag(
         find.byType(SingleChildScrollView),
@@ -85,7 +92,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.getRect(find.text('保存')).bottom,
-        lessThanOrEqualTo(390 - keyboard),
+        lessThanOrEqualTo(390 - keyboard - 34),
       );
       await tester.tap(close);
       await tester.pumpAndSettle();

@@ -1,0 +1,1571 @@
+{
+  "method": "latest result per stable file and test title across full run and targeted reruns",
+  "case_count": 258,
+  "status_counts": {
+    "passed": 258
+  },
+  "sources": [
+    {
+      "log": "closeout-web-full.log",
+      "sha256": "d92c4eeaf09209da3b288fde08a1a5d1ac1d0aa7c98afd55d3d1adf718b7470f"
+    },
+    {
+      "log": "closeout-web-acceptance-retry.log",
+      "sha256": "1df4b968ebe83a70ec91c1c3955e13bbae3c3490cb604fc978672123150d5d80"
+    },
+    {
+      "log": "closeout-web-player-final.log",
+      "sha256": "5da438ae34da16ab480b02a35c9d71af7d892a5147e98e01eb26d2ccf9623b70"
+    }
+  ],
+  "cases": [
+    {
+      "file": "tests/auto-load.spec.ts",
+      "title": "browser retry keeps loaded pages at 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/auto-load.spec.ts",
+      "title": "browser retry keeps loaded pages at 320",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/auto-load.spec.ts",
+      "title": "browser retry keeps loaded pages at 768",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/auto-load.spec.ts",
+      "title": "desktop uses automatic continuation",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/auto-load.spec.ts",
+      "title": "empty browser has an action without an end-of-list notice",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/auto-load.spec.ts",
+      "title": "mobile browser automatically continues, pauses on failure, retries and stops at the end",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/duplicate-suggestions.spec.ts",
+      "title": "manual duplicate checks, paging, evidence and explicit deletion 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/duplicate-suggestions.spec.ts",
+      "title": "manual duplicate checks, paging, evidence and explicit deletion 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "example tag can choose frames and preview without applying tags",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "mobile header keeps touch targets separate at 320",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "mobile header keeps touch targets separate at 360",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "mobile header keeps touch targets separate at 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "mobile header keeps touch targets separate at 430",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "player information reports the current route at 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/library-workflows.spec.ts",
+      "title": "player information reports the current route at 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "compact footer touch targets and settings at 320px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "compact footer touch targets and settings at 360px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "compact footer touch targets and settings at 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "compact footer touch targets and settings at 430px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "compact footer touch targets and settings at 844px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "home layout lives in the shared filter sheet and retained pages do not open together",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "image search retry reuses uploaded image and keeps empty-result feedback",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: a late direct response cannot replace a newer proxy selection",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: collection episodes replace player entry and disable endpoints",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: direct errors fall back without overwriting preference",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: fullscreen landscape menus support keyboard close",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: menus, source switch and picture fit at 1440px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: menus, source switch and picture fit at 320px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: menus, source switch and picture fit at 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: menus, source switch and picture fit at 768px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: organize menu respects single-choice groups and cover frames stay 16:9",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: return preserves long feed and keeps loading at 1440px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: return preserves long feed and keeps loading at 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "player fixes: touch hold opens organizing without starting playback",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "search keeps results and retries submitted conditions at 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "search keeps results and retries submitted conditions at 320",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "search keeps results and retries submitted conditions at 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/media-player-fixes.spec.ts",
+      "title": "search keeps results and retries submitted conditions at 768",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/overlay-layout.spec.ts",
+      "title": "example picker remains bounded with long titles and viewport changes 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/overlay-layout.spec.ts",
+      "title": "example picker remains bounded with long titles and viewport changes 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "accepting example suggestions refreshes videos, categories and home",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "cover loading remains inside its visible bounds at 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "cover loading remains inside its visible bounds at 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "failed cover settles to an error instead of an endless spinner",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "manual merge is discoverable, confirmed and retryable at 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "manual merge is discoverable, confirmed and retryable at 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/person-category-corrections.spec.ts",
+      "title": "tag cards browse directly and expose example matching before enabling AI",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-buffer.spec.ts",
+      "title": "buffer percentage counts only connected ranges and remaining duration",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-buffer.spec.ts",
+      "title": "picture in picture waits for metadata and failure does not fail playback",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-completion.spec.ts",
+      "title": "completed playback resumes from the beginning and can be played again",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "actual HLS decodes and preserves pause and source position",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "failed and superseded quality requests keep original and release leases",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "quality preserves source time, pause and rate at 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "quality preserves source time, pause and rate at 320",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "quality preserves source time, pause and rate at 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "quality preserves source time, pause and rate at 768",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "route changes cancel preparing quality and keep source progress",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/playback-quality.spec.ts",
+      "title": "seeking outside an HLS window requests original timeline and does not finish the video",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-directory-fixes.spec.ts",
+      "title": "people load in bounded pages, retry without losing profiles, and virtualize",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-directory-fixes.spec.ts",
+      "title": "player overlay stays inside video and reports network address with blob media 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-directory-fixes.spec.ts",
+      "title": "player overlay stays inside video and reports network address with blob media 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-directory-fixes.spec.ts",
+      "title": "task failure groups align and headers stay visible 1024",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-directory-fixes.spec.ts",
+      "title": "task failure groups align and headers stay visible 1837",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-directory-fixes.spec.ts",
+      "title": "task failure groups align and headers stay visible 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 1440 dark",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 1440 light",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 320 dark",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 320 light",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 390 dark",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 390 light",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 844 dark",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "landscape frame and buffer controls 844 light",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "search, upload and modal viewport no-preference",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-mobile-session-layout.spec.ts",
+      "title": "search, upload and modal viewport reduce",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-rotation.spec.ts",
+      "title": "rotation composes with fit and resets 1024 portrait=false",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-rotation.spec.ts",
+      "title": "rotation composes with fit and resets 1024 portrait=true",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-rotation.spec.ts",
+      "title": "rotation composes with fit and resets 1440 portrait=false",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-rotation.spec.ts",
+      "title": "rotation composes with fit and resets 1440 portrait=true",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-rotation.spec.ts",
+      "title": "rotation composes with fit and resets 390 portrait=false",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-rotation.spec.ts",
+      "title": "rotation composes with fit and resets 390 portrait=true",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-visible-frame.spec.ts",
+      "title": "decoded frame stays visible after rotation 1440 portrait=false",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-visible-frame.spec.ts",
+      "title": "decoded frame stays visible after rotation 1440 portrait=true",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-visible-frame.spec.ts",
+      "title": "decoded frame stays visible after rotation 390 portrait=false",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/player-visible-frame.spec.ts",
+      "title": "decoded frame stays visible after rotation 390 portrait=true",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "desktop touch controls retain 44px targets 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "desktop touch controls retain 44px targets 721",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "empty collection organizer creates without losing context 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "empty collection organizer creates without losing context 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "library cursor request preserves retry cursor",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "media readiness separates playback from pending AI capabilities",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "organize distinguishes load and save recovery 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "organize distinguishes load and save recovery 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "search append failure preserves results and retries once 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "search append failure preserves results and retries once 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/product-recovery.spec.ts",
+      "title": "source scan reports failure, blocks duplicate submission and recovers",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/storage-locations.spec.ts",
+      "title": "selective storage migration controls fit 1440px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/storage-locations.spec.ts",
+      "title": "selective storage migration controls fit 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/task-overlay-regression.spec.ts",
+      "title": "paused tasks show one warning and themed search 1440",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/task-overlay-regression.spec.ts",
+      "title": "paused tasks show one warning and themed search 390",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/transfer-metrics.spec.ts",
+      "title": "byte formatting and rates handle unknown totals, retries and stalls",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/transfer-metrics.spec.ts",
+      "title": "remaining time hides unknown, stalled and completed transfers",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/transfer-player-collections.spec.ts",
+      "title": "mobile background download has visible entry and per-task proxy choices",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/transfer-player-collections.spec.ts",
+      "title": "player lock blocks gestures and keyboard 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/transfer-player-collections.spec.ts",
+      "title": "player lock blocks gestures and keyboard 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui-hardening.spec.ts",
+      "title": "category menus dismiss and restore focus 1440",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui-hardening.spec.ts",
+      "title": "category menus dismiss and restore focus 390",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui-hardening.spec.ts",
+      "title": "people rows measure enlarged text while remaining virtualized",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui-hardening.spec.ts",
+      "title": "portrait controls remain usable on short screen 640",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/ui-hardening.spec.ts",
+      "title": "portrait controls remain usable on short screen 844",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "AI status never renders placeholder conclusions before the response arrives",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "AI status retains the last verified device after a model is unloaded",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "OIDC login uses the configured provider and keeps password login available",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "OIDC settings preserve the secret and fit 1440px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "OIDC settings preserve the secret and fit 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "WebDAV address stays on the native port when the page uses the gateway",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "WebDAV settings expose the write target and save without storing credentials",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "appearance follows the system and allows an explicit override",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "appearance shortcut controls theme and cover privacy on desktop and mobile",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression dark 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression dark 360",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression dark 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression dark 720",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression dark 721",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression light 1440",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression light 360",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression light 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression light 720",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth layout regression light 721",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth successful transition restores mobile shell login",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "auth successful transition restores mobile shell setup",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "backup download and restore stay usable on desktop and mobile",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "backup restore shows a short authentication error without retaining the password",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "catalog fixes: editing a distant video reloads only its detail and offers retry at 1280px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "catalog fixes: editing a distant video reloads only its detail and offers retry at 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "catalog fixes: task polling serializes slow reads and ignores old filters",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "collection default categories can be saved and propagated",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "collection dissolve aligns its icon and preserves confirmation",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "concurrent gateway 401 responses share one session renewal",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "continue watching covers use gateway media auth and loading indicators stay centered",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "cover people candidates paginate and saved cover survives a detail refresh error",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "critical pages stay horizontally contained at 1024px",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "critical pages stay horizontally contained at 1440px",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "critical pages stay horizontally contained at 320px",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "critical pages stay horizontally contained at 390px",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "critical pages stay horizontally contained at 412px",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "critical pages stay horizontally contained at 768px",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "custom player exposes Quark-style controls, keyboard seeking and touch fast play",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "desktop home and tag management visual contract",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "desktop primary text does not regress to undersized labels",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "desktop upload center opens the task list while the top action opens the picker",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "expanded controls fit every breakpoint and restore keyboard focus",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "failed upload status is accessible, capped at 99+ and respects reduced motion",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "form controls are self-drawn and icons stay on the UI scale",
+      "status": "passed",
+      "evidence": "closeout-web-player-final.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "gateway SSO recovers without a cookie and persists its scoped session header",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "gateway subpath prefixes API and media URLs without adding fnOS close actions",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "home shelves open bounded browse views and preserve browser navigation",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "identical failures collapse into one group row that can expand",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile account menu covers content and management entries and closes every way",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile account menu uses the dark app palette when following the system",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile app hierarchy uses immersive secondary screens and system history",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile controls meet touch sizing and video cards support keyboard activation",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile home presents a two column recent stream and keeps actions in video details",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile home pull gesture refreshes all visible dashboard resources",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile more closes on browser back and keeps each item centered",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile navigation keeps every page reachable",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile player contains long curated titles and control intrinsic widths",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile single navigation offset direct 360",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile single navigation offset direct 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile single navigation offset direct 720",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile single navigation offset gateway 360",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile single navigation offset gateway 390",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile single navigation offset gateway 720",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile top navigation replaces the bottom bar with channels and an account menu",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile touch taps reach player controls instead of the gesture surface",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "mobile upload records clean noisy names, expose status hierarchy and stay contained",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "model health is shown on its component and shared runtime is summarized once",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "multi-file upload keeps an independent optional title for every video",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "nested collection directories stay usable on mobile",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "no page renders its eyebrow twice and grouped pages name their navigation group",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "player attempts compatible HLS only once after native playback fails",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "player can create a collection and add the current video",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "player deletion chooses source handling and requires a second confirmation",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "player time markers stay inside the player and support complete editing",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "profile collections support multi-select cleanup without deleting videos",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "profile, collections, upload state and settings sections work on mobile",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "recycle bin has loading, empty, restore and permanent-delete states",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "redesign overlays, details and breakpoints have review evidence",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "redesigned library uses real filters, keeps independent views and reports partial favorites",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "remote source capacity supports a truthful manual override when OpenList omits quota",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "resource panel explains and manually verifies legacy rclone processes",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "round3 AI switches persist server intent and report failure locally",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "round3 cover preview, upload, background completion and automatic restore",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "round3 cover proportions remain contained",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "round3 nested dialogs preserve drafts, focus, dropdowns and topmost Escape",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "search focus and mobile filters remain contained",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "search results outside the initial page open and restore their real video",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "search supports five recognition types, timed subtitle excerpts and image filter correction",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "session cache UI fixes: mobile settings navigation and history",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "session cache UI fixes: selection controls share geometry in dialogs",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings and icons stay usable at 1024px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings and icons stay usable at 1440px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings and icons stay usable at 320px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings and icons stay usable at 390px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings and icons stay usable at 768px",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings exposes domestic pip source and an independent proxy switch",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings installs each AI model independently and keeps progress on its row",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings renders its shell before models and storage arrive",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings repairs an installed model whose runtime is unavailable",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings storage reconciles categories and reports what cleanup actually freed",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "settings switches paint only the track in both themes",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "six UI corrections cover browser controls, overlays and unavailable runtime",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "source, search and recommendation cards support keyboard activation",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "storage page separates AI, rclone and OpenList temporary usage",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "task centre announces a paused queue and offers the symmetric resume",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "task centre cleanup purges on the server and never claims to free disk space",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "task centre defers to the resource endpoint when a running row is a leftover",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "task centre owns only ai and scan lanes and keeps every count honest",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "task centre searches, sorts and cancels in bulk on the server",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "task centre sidebar badge names its own subject and stays separate from upload failures",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "thumbnails expose loading, missing and error placeholders without broken images",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "transfer byte counters and speed fit desktop and mobile and history clearing keeps files",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "transfer cards open one shared detail panel and follow the refreshed list",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "transfer center exposes upload and system aria2 download flows",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload batch metadata survives closing the dialog while chunks continue",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload cards keep selection, status, content and actions in stable columns",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload center paginates history while global state keeps resumable tasks",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre batch mode can discard the selected records",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre cleanup explains recent records and supports unlimited age and retry",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre deletes from filtered last page and closes stale details",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre drops deleted detail on automatic refresh",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre ignores a pre-delete poll and reports refresh failures separately",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre ignores stale cleanup previews",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre preserves failed selections after partial batch deletion",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre previews its cleanup and deletes exactly what it announced",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload centre progress fits every breakpoint and long status",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload completion stays on the current page and exposes WebDAV transfer stages",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload filters keep the list, summary and pagination on the same result set",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "upload picker appends and removes multiple files",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "video covers summarize classification tags without crowding mobile cards",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ui.spec.ts",
+      "title": "writes a complete light and dark UI audit for desktop and mobile",
+      "status": "passed",
+      "evidence": "closeout-web-acceptance-retry.log"
+    },
+    {
+      "file": "tests/upload-reliability.spec.ts",
+      "title": "one unreadable file remains identifiable and does not stop the batch",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/upload-reliability.spec.ts",
+      "title": "same-name files remain independent and ambiguous re-selection is refused",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/upload-reliability.spec.ts",
+      "title": "streaming SHA-256 matches standard vectors across boundaries",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/upload-reliability.spec.ts",
+      "title": "transient chunk errors succeed on the fourth attempt",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/upload-reliability.spec.ts",
+      "title": "transient failures retry and pause cancels a scheduled retry",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 1440 dark",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 1440 light",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 320 dark",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 320 light",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 390 dark",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 390 light",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 768 dark",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-layout.spec.ts",
+      "title": "layout 768 light",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-refinement.spec.ts",
+      "title": "closing while compatibility is preparing releases its lease",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-refinement.spec.ts",
+      "title": "compatibility can seek before its current window and return to the original route",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-refinement.spec.ts",
+      "title": "compatibility preserves source position and releases a playing session",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-refinement.spec.ts",
+      "title": "late compatibility creation is released after closing",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    },
+    {
+      "file": "tests/ux-refinement.spec.ts",
+      "title": "touch controls › play and pause do not leave a hover color and collection icon stays centered",
+      "status": "passed",
+      "evidence": "closeout-web-full.log"
+    }
+  ]
+}

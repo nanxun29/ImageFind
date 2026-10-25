@@ -1,0 +1,674 @@
+[
+  {
+    "id": 1,
+    "test": "tests/library-workflows.spec.ts:11:39 › mobile header keeps touch targets separate at 320",
+    "details": [
+      "Error: locator.boundingBox: Test timeout of 90000ms exceeded.",
+      "- waiting for locator('.mobile-top button:visible').nth(3)",
+      "> 17 |     for(const target of targets){const box=await target.boundingBox();expect(box).toBeTruthy();expect(box!.x).toBeGreaterThanOrEqual(-1);expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);expect(box!.height).toBeGreaterThanOrEqual(44);boxes.push(box!)}"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 2,
+    "test": "tests/media-player-fixes.spec.ts:70:39 › player fixes: menus, source switch and picture fit at 320px",
+    "details": [
+      "Error: expect(locator).not.toHaveCSS(expected) failed",
+      "Locator:  locator('video')",
+      "Expected: not \"none\"",
+      "Received: \"none\"",
+      "- waiting for locator('video')",
+      "> 87 |   await page.getByRole('menuitemradio',{name:'自定义',exact:true}).click();await page.getByRole('slider',{name:'缩放',exact:true}).fill('1.5');await expect(media).not.toHaveCSS('transform','none');"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 3,
+    "test": "tests/media-player-fixes.spec.ts:70:39 › player fixes: menus, source switch and picture fit at 390px",
+    "details": [
+      "Error: expect(locator).not.toHaveCSS(expected) failed",
+      "Locator:  locator('video')",
+      "Expected: not \"none\"",
+      "Received: \"none\"",
+      "- waiting for locator('video')",
+      "> 87 |   await page.getByRole('menuitemradio',{name:'自定义',exact:true}).click();await page.getByRole('slider',{name:'缩放',exact:true}).fill('1.5');await expect(media).not.toHaveCSS('transform','none');"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 4,
+    "test": "tests/library-workflows.spec.ts:52:1 › example tag can choose frames and preview without applying tags",
+    "details": [
+      "Error: locator.check: Test timeout of 90000ms exceeded.",
+      "- waiting for getByRole('dialog', { name: '选择视频', exact: true }).getByLabel('测试视频 0', { exact: true })",
+      "> 65 |   await picker.getByLabel('测试视频 0',{exact:true}).check();await picker.getByRole('button',{name:/使用所选视频/}).click();"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 5,
+    "test": "tests/media-player-fixes.spec.ts:70:39 › player fixes: menus, source switch and picture fit at 768px",
+    "details": [
+      "Error: expect(locator).not.toHaveCSS(expected) failed",
+      "Locator:  locator('video')",
+      "Expected: not \"none\"",
+      "Received: \"none\"",
+      "- waiting for locator('video')",
+      "> 87 |   await page.getByRole('menuitemradio',{name:'自定义',exact:true}).click();await page.getByRole('slider',{name:'缩放',exact:true}).fill('1.5');await expect(media).not.toHaveCSS('transform','none');"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 6,
+    "test": "tests/media-player-fixes.spec.ts:70:39 › player fixes: menus, source switch and picture fit at 1440px",
+    "details": [
+      "Error: expect(locator).not.toHaveCSS(expected) failed",
+      "Locator:  locator('video')",
+      "Expected: not \"none\"",
+      "Received: \"none\"",
+      "- waiting for locator('video')",
+      "> 87 |   await page.getByRole('menuitemradio',{name:'自定义',exact:true}).click();await page.getByRole('slider',{name:'缩放',exact:true}).fill('1.5');await expect(media).not.toHaveCSS('transform','none');"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 7,
+    "test": "tests/media-player-fixes.spec.ts:91:31 › player fixes: return preserves long feed and keeps loading at 1440px",
+    "details": [
+      "Error: locator.click: Test timeout of 90000ms exceeded.",
+      "- waiting for getByRole('button', { name: '加载更多', exact: true })",
+      "> 96 |   if(width>=720)await page.getByRole('button',{name:'加载更多',exact:true}).click();"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 8,
+    "test": "tests/media-player-fixes.spec.ts:184:41 › search keeps results and retries submitted conditions at 320",
+    "details": [
+      "Error: locator.click: Error: strict mode violation: getByRole('button', { name: '重试', exact: true }) resolved to 2 elements:",
+      "1) <button class=\"secondary\">重试</button> aka getByRole('alert').getByRole('button', { name: '重试' })",
+      "2) <button type=\"button\" class=\"secondary\">重试</button> aka getByRole('button', { name: '重试' }).nth(1)",
+      "- waiting for getByRole('button', { name: '重试', exact: true })",
+      "> 204 |   await page.getByRole('button',{name:'重试',exact:true}).click();"
+    ],
+    "classification": "产品反馈重复 + 定位器歧义"
+  },
+  {
+    "id": 9,
+    "test": "tests/media-player-fixes.spec.ts:184:41 › search keeps results and retries submitted conditions at 390",
+    "details": [
+      "Error: locator.click: Error: strict mode violation: getByRole('button', { name: '重试', exact: true }) resolved to 2 elements:",
+      "1) <button class=\"secondary\">重试</button> aka getByRole('alert').getByRole('button', { name: '重试' })",
+      "2) <button type=\"button\" class=\"secondary\">重试</button> aka getByRole('button', { name: '重试' }).nth(1)",
+      "- waiting for getByRole('button', { name: '重试', exact: true })",
+      "> 204 |   await page.getByRole('button',{name:'重试',exact:true}).click();"
+    ],
+    "classification": "产品反馈重复 + 定位器歧义"
+  },
+  {
+    "id": 10,
+    "test": "tests/media-player-fixes.spec.ts:184:41 › search keeps results and retries submitted conditions at 768",
+    "details": [
+      "Error: locator.click: Error: strict mode violation: getByRole('button', { name: '重试', exact: true }) resolved to 2 elements:",
+      "1) <button class=\"secondary\">重试</button> aka getByRole('alert').getByRole('button', { name: '重试' })",
+      "2) <button type=\"button\" class=\"secondary\">重试</button> aka getByRole('button', { name: '重试' }).nth(1)",
+      "- waiting for getByRole('button', { name: '重试', exact: true })",
+      "> 204 |   await page.getByRole('button',{name:'重试',exact:true}).click();"
+    ],
+    "classification": "产品反馈重复 + 定位器歧义"
+  },
+  {
+    "id": 11,
+    "test": "tests/media-player-fixes.spec.ts:184:41 › search keeps results and retries submitted conditions at 1440",
+    "details": [
+      "Error: locator.click: Error: strict mode violation: getByRole('button', { name: '重试', exact: true }) resolved to 2 elements:",
+      "1) <button class=\"secondary\">重试</button> aka getByRole('alert').getByRole('button', { name: '重试' })",
+      "2) <button type=\"button\" class=\"secondary\">重试</button> aka getByRole('button', { name: '重试' }).nth(1)",
+      "- waiting for getByRole('button', { name: '重试', exact: true })",
+      "> 204 |   await page.getByRole('button',{name:'重试',exact:true}).click();"
+    ],
+    "classification": "产品反馈重复 + 定位器歧义"
+  },
+  {
+    "id": 12,
+    "test": "tests/media-player-fixes.spec.ts:234:42 › compact footer touch targets and settings at 844px",
+    "details": [
+      "Error: locator.click: Test ended.",
+      "- waiting for getByRole('button', { name: '全部播放设置', exact: true })",
+      "> 253 |   await page.getByRole('button',{name:'全部播放设置',exact:true}).click();"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 13,
+    "test": "tests/ui-hardening.spec.ts:15:67 › portrait controls remain usable on short screen 844",
+    "details": [
+      "Error: expect(locator).toHaveCSS(expected) failed",
+      "Locator:  locator('.player-stage')",
+      "Expected: \"0.5625 / 1\"",
+      "Received: \"16 / 9\"",
+      "- waiting for locator('.player-stage')",
+      "> 17 |  await page.goto('/');const stage=page.locator('.player-stage');await expect(stage).toHaveCSS('aspect-ratio','0.5625 / 1');await stage.locator('video').evaluate(v=>v.pause());"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 14,
+    "test": "tests/ui-hardening.spec.ts:15:67 › portrait controls remain usable on short screen 640",
+    "details": [
+      "Error: expect(locator).toHaveCSS(expected) failed",
+      "Locator:  locator('.player-stage')",
+      "Expected: \"0.5625 / 1\"",
+      "Received: \"16 / 9\"",
+      "- waiting for locator('.player-stage')",
+      "> 17 |  await page.goto('/');const stage=page.locator('.player-stage');await expect(stage).toHaveCSS('aspect-ratio','0.5625 / 1');await stage.locator('video').evaluate(v=>v.pause());"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 15,
+    "test": "tests/player-visible-frame.spec.ts:5:66 › decoded frame stays visible after rotation 1440 portrait=false",
+    "details": [
+      "Error: locator.evaluate: Test timeout of 180000ms exceeded.",
+      "> 25 |  await video.evaluate(async(v:HTMLVideoElement)=>{v.muted=true;const frame=new Promise<void>(resolve=>v.requestVideoFrameCallback(()=>resolve()));await v.play();await frame;v.pause()});"
+    ],
+    "classification": "真实解码等待超时，根因未定"
+  },
+  {
+    "id": 16,
+    "test": "tests/ui.spec.ts:557:1 › desktop home and tag management visual contract",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/desktop-home-linux.json",
+      "Received: ../.playwright-results/ui-desktop-home-and-tag-management-visual-contract/desktop-home-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 17,
+    "test": "tests/ui.spec.ts:630:1 › home shelves open bounded browse views and preserve browser navigation",
+    "details": [
+      "Error: expect(locator).toHaveCount(expected) failed",
+      "Locator:  locator('.home-focused-browser .video-card')",
+      "Expected: 4",
+      "Received: 8",
+      "- waiting for locator('.home-focused-browser .video-card')",
+      "> 650 |   await expect(page.locator(\".home-focused-browser .video-card\")).toHaveCount(4);"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 18,
+    "test": "tests/player-visible-frame.spec.ts:5:66 › decoded frame stays visible after rotation 1440 portrait=true",
+    "details": [
+      "Error: locator.evaluate: Test timeout of 180000ms exceeded.",
+      "> 25 |  await video.evaluate(async(v:HTMLVideoElement)=>{v.muted=true;const frame=new Promise<void>(resolve=>v.requestVideoFrameCallback(()=>resolve()));await v.play();await frame;v.pause()});"
+    ],
+    "classification": "真实解码等待超时，根因未定"
+  },
+  {
+    "id": 19,
+    "test": "tests/ui.spec.ts:693:1 › mobile navigation keeps every page reachable",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/mobile-home-linux.json",
+      "Received: ../.playwright-results/ui-mobile-navigation-keeps-every-page-reachable/mobile-home-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 20,
+    "test": "tests/ui.spec.ts:736:1 › mobile app hierarchy uses immersive secondary screens and system history",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/mobile-series-linux.json",
+      "Received: ../.playwright-results/ui-mobile-app-hierarchy-us-63546--screens-and-system-history/mobile-series-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 21,
+    "test": "tests/ui.spec.ts:830:3 › settings and icons stay usable at 320px",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/settings-320-linux.json",
+      "Received: ../.playwright-results/ui-settings-and-icons-stay-usable-at-320px/settings-320-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 22,
+    "test": "tests/ui.spec.ts:830:3 › settings and icons stay usable at 390px",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/settings-390-linux.json",
+      "Received: ../.playwright-results/ui-settings-and-icons-stay-usable-at-390px/settings-390-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 23,
+    "test": "tests/ui.spec.ts:830:3 › settings and icons stay usable at 768px",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/settings-768-linux.json",
+      "Received: ../.playwright-results/ui-settings-and-icons-stay-usable-at-768px/settings-768-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 24,
+    "test": "tests/ui.spec.ts:830:3 › settings and icons stay usable at 1024px",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/settings-1024-linux.json",
+      "Received: ../.playwright-results/ui-settings-and-icons-stay-usable-at-1024px/settings-1024-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 25,
+    "test": "tests/ui.spec.ts:830:3 › settings and icons stay usable at 1440px",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/settings-1440-linux.json",
+      "Received: ../.playwright-results/ui-settings-and-icons-stay-usable-at-1440px/settings-1440-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 26,
+    "test": "tests/ux-refinement.spec.ts:27:1 › closing while compatibility is preparing releases its lease",
+    "details": [
+      "Error: expect(locator).toHaveText(expected) failed",
+      "Locator:  locator('.player-center-status')",
+      "Expected: \"\"",
+      "Received: \"正在加载视频缓冲 0%\"",
+      "- waiting for locator('.player-center-status')",
+      "> 36 |  await expect(page.locator('.player-center-status')).toHaveText('');"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 27,
+    "test": "tests/ui.spec.ts:1245:1 › mobile account menu covers content and management entries and closes every way",
+    "details": [
+      "Error: expect(locator).toHaveCSS(expected) failed",
+      "Locator:  locator('.mobile-sheet')",
+      "Expected: \"imagefind-sheet-in\"",
+      "Received: \"overlay-enter\"",
+      "- waiting for locator('.mobile-sheet')",
+      "> 1264 |   await expect(page.locator(\".mobile-sheet\")).toHaveCSS(\"animation-name\", \"imagefind-sheet-in\");",
+      "1265 |   await expect.poll(() => page.locator(\".mobile-sheet\").evaluate(element => Math.round(element.getBoundingClientRect().bottom))).toBe(844);"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 28,
+    "test": "tests/ui.spec.ts:1456:1 › appearance follows the system and allows an explicit override",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/settings-dark-1024-linux.json",
+      "Received: ../.playwright-results/ui-appearance-follows-the--97cd7-allows-an-explicit-override/settings-dark-1024-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 29,
+    "test": "tests/ui.spec.ts:1483:1 › appearance shortcut controls theme and cover privacy on desktop and mobile",
+    "details": [
+      "Error: expect(received).toHaveLength(expected)",
+      "Expected length: 3",
+      "Received length: 4",
+      "Received array:  [196, 246, 296, 346]",
+      "> 1513 |   expect(mobileCenters).toHaveLength(3);"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 30,
+    "test": "tests/ui.spec.ts:1527:1 › mobile account menu uses the dark app palette when following the system",
+    "details": [
+      "Error: expect(string).toMatchSnapshot(expected) failed",
+      "> 312 |   await expect(JSON.stringify(metrics, null, 2)).toMatchSnapshot(`${snapshotName(name)}.json`);",
+      "Expected: tests/ui.spec.ts-snapshots/mobile-more-dark-linux.json",
+      "Received: ../.playwright-results/ui-mobile-account-menu-use-afd7c-e-when-following-the-system/mobile-more-dark-actual.json"
+    ],
+    "classification": "视觉基线差异"
+  },
+  {
+    "id": 31,
+    "test": "tests/ui.spec.ts:1543:1 › profile, collections, upload state and settings sections work on mobile",
+    "details": [
+      "Error: expect(locator).toContainText(expected) failed",
+      "Locator: locator('.profile-head')",
+      "Expected substring: \"一个人，一座属于自己的影像馆。\"",
+      "Received string:    \"管管理员编辑资料\"",
+      "- waiting for locator('.profile-head')",
+      "> 1564 |   await expect(page.locator(\".profile-head\")).toContainText(\"一个人，一座属于自己的影像馆。\");"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 32,
+    "test": "tests/ui.spec.ts:1720:1 › resource panel explains and manually verifies legacy rclone processes",
+    "details": [
+      "Error: page.waitForRequest: Test timeout of 90000ms exceeded.",
+      "> 1734 |   const request=page.waitForRequest(value=>value.url().endsWith(\"/system/resources/rclone/reconcile\")&&value.method()===\"POST\");",
+      "Error: locator.click: Test timeout of 90000ms exceeded.",
+      "- waiting for getByRole('button', { name: '立即安全核验' })",
+      "> 1735 |   await page.getByRole(\"button\",{name:\"立即安全核验\"}).click();"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 33,
+    "test": "tests/ui.spec.ts:1740:1 › storage page separates AI, rclone and OpenList temporary usage",
+    "details": [
+      "Error: expect(locator).toBeVisible() failed",
+      "Locator: getByText('AI 远程媒体', { exact: true })",
+      "Expected: visible",
+      "Error: element(s) not found",
+      "- waiting for getByText('AI 远程媒体', { exact: true })",
+      "> 1747 |   await expect(page.getByText(\"AI 远程媒体\",{exact:true})).toBeVisible();"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 34,
+    "test": "tests/ui.spec.ts:1758:1 › remote source capacity supports a truthful manual override when OpenList omits quota",
+    "details": [
+      "Error: expect(locator).toContainText(expected) failed",
+      "Locator: locator('.source-capacities article').filter({ hasText: 'yidongpan/test' })",
+      "Expected substring: \"未提供配额\"",
+      "Error: element(s) not found",
+      "- waiting for locator('.source-capacities article').filter({ hasText: 'yidongpan/test' })",
+      "> 1769 |   await expect(capacity).toContainText(\"未提供配额\");"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 35,
+    "test": "tests/ui.spec.ts:1781:1 › upload completion stays on the current page and exposes WebDAV transfer stages",
+    "details": [
+      "Error: expect(locator).toHaveText(expected) failed",
+      "Locator:  locator('.transfer-row').first().locator('.cell-name>span')",
+      "Expected: \"已传输 5 B / 5 B\"",
+      "Received: \"0 B / 5 B · 计算中\"",
+      "- waiting for locator('.transfer-row').first().locator('.cell-name>span')",
+      "> 1822 |   await expect(stageRow.locator(\".cell-name>span\")).toHaveText(\"已传输 5 B / 5 B\"); // 副行只说额外信息，不复述状态"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 36,
+    "test": "tests/ui.spec.ts:1873:1 › mobile upload records clean noisy names, expose status hierarchy and stay contained",
+    "details": [
+      "Error: expect(locator).toHaveText(expected) failed",
+      "Locator:  locator('.transfer-row').filter({ hasText: 'ssnn3' }).locator('.cell-name>span')",
+      "Expected: \"\"",
+      "Received: \"100 B / 100 B\"",
+      "- waiting for locator('.transfer-row').filter({ hasText: 'ssnn3' }).locator('.cell-name>span')",
+      "> 1893 |   await expect(page.locator(\".transfer-row\").filter({hasText:\"ssnn3\"}).locator(\".cell-name>span\")).toHaveText(\"\");"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 37,
+    "test": "tests/ui.spec.ts:2247:1 › continue watching covers use gateway media auth and loading indicators stay centered",
+    "details": [
+      "Error: expect(received).toBeLessThan(expected)",
+      "Expected: < 1",
+      "Received:   6",
+      "> 2318 |   expect(Math.max(...Object.values(playerAlignment))).toBeLessThan(1);"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 38,
+    "test": "tests/ui.spec.ts:2351:1 › task centre owns only ai and scan lanes and keeps every count honest",
+    "details": [
+      "Error: expect(locator).toBeVisible() failed",
+      "Locator: getByText('让整理在后台发生，把时间留给观看。')",
+      "Expected: visible",
+      "Error: element(s) not found",
+      "- waiting for getByText('让整理在后台发生，把时间留给观看。')",
+      "> 2391 |   await expect(page.getByText(\"让整理在后台发生，把时间留给观看。\")).toBeVisible();"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 39,
+    "test": "tests/ui.spec.ts:2569:1 › custom player exposes Quark-style controls, keyboard seeking and touch fast play",
+    "details": [
+      "Error: expect(locator).toHaveText(expected) failed",
+      "Locator:  locator('.player-center-status')",
+      "Expected: \"\"",
+      "Received: \"正在缓冲缓冲 0%\"",
+      "- waiting for locator('.player-center-status')",
+      "> 2590 |   await expect(page.locator(\".player-center-status\")).toHaveText(\"\");"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 40,
+    "test": "tests/ui.spec.ts:2754:1 › writes a complete light and dark UI audit for desktop and mobile",
+    "details": [
+      "Error: expect(locator).toBeVisible() failed",
+      "Locator: getByRole('heading', { name: '影像中的人', exact: true }).first()",
+      "Expected: visible",
+      "Error: element(s) not found",
+      "- waiting for getByRole('heading', { name: '影像中的人', exact: true }).first()",
+      "> 554 |   else await expect(page.getByRole(\"heading\",{name:auditHeadings[destination]!,exact:destination!==\"profile\"}).first()).toBeVisible();",
+      "557 | test(\"desktop home and tag management visual contract\", async ({ page }) => {"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 41,
+    "test": "tests/ui.spec.ts:2820:1 › redesign overlays, details and breakpoints have review evidence",
+    "details": [
+      "Error: expect(locator).toBeVisible() failed",
+      "Locator: getByRole('heading', { name: '影像中的人', exact: true }).first()",
+      "Expected: visible",
+      "Error: element(s) not found",
+      "- waiting for getByRole('heading', { name: '影像中的人', exact: true }).first()",
+      "> 554 |   else await expect(page.getByRole(\"heading\",{name:auditHeadings[destination]!,exact:destination!==\"profile\"}).first()).toBeVisible();",
+      "557 | test(\"desktop home and tag management visual contract\", async ({ page }) => {"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 42,
+    "test": "tests/ui.spec.ts:2924:1 › form controls are self-drawn and icons stay on the UI scale",
+    "details": [
+      "Error: expect(received).toBe(expected) // Object.is equality",
+      "Expected: true",
+      "Received: false",
+      "> 2953 |   expect(globalRules.some(selector=>selector.includes(\"input[type=\\\"checkbox\\\"]\"))).toBe(true);"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 43,
+    "test": "tests/ui.spec.ts:2977:1 › no page renders its eyebrow twice and grouped pages name their navigation group",
+    "details": [
+      "Error: expect(locator).toBeVisible() failed",
+      "Locator:  locator('.page').first()",
+      "Expected: visible",
+      "Received: hidden",
+      "- waiting for locator('.page').first()",
+      "> 2992 |     await expect(page.locator(\".page\").first()).toBeVisible();"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 44,
+    "test": "tests/ui.spec.ts:3161:1 › task centre announces a paused queue and offers the symmetric resume",
+    "details": [
+      "Error: expect(locator).toContainText(expected) failed",
+      "Locator: locator('.task-pause-banner')",
+      "Expected substring: \"后台任务已暂停 · 139 条排队中\"",
+      "Received string:    \"AI 与扫描已暂停 · 139 条排队中原因：用户手动暂停了后台任务。恢复\"",
+      "- waiting for locator('.task-pause-banner')",
+      "> 3187 |   await expect(banner).toContainText(\"后台任务已暂停 · 139 条排队中\");"
+    ],
+    "classification": "已核对的测试契约漂移"
+  },
+  {
+    "id": 45,
+    "test": "tests/ui.spec.ts:3292:1 › settings storage reconciles categories and reports what cleanup actually freed",
+    "details": [
+      "Error: expect(locator).toContainText(expected) failed",
+      "Locator: locator('.storage-panel-v2 .storage-categories')",
+      "Expected substring: \"上传恢复副本\"",
+      "Error: element(s) not found",
+      "- waiting for locator('.storage-panel-v2 .storage-categories')",
+      "> 3319 |   await expect(page.locator(\".storage-panel-v2 .storage-categories\")).toContainText(\"上传恢复副本\");"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 46,
+    "test": "tests/ui.spec.ts:3341:1 › task centre cleanup purges on the server and never claims to free disk space",
+    "details": [
+      "Error: expect(locator).toContainText(expected) failed",
+      "Locator: getByRole('dialog', { name: '清理任务记录' })",
+      "Expected substring: \"任务记录不占磁盘空间\"",
+      "Received string:    \"管理清理任务记录清理已结束的任务记录。范围仅失败仅已完成全部已结束（已完成 + 已取消 + 失败）全部已结束（已完成 + 已取消 + 失败）保留最近 N 天将删除 12 条 · 跳过 3 条未结束 · 例如 job-old-failure、job-a、job-b 等取消删除 12 条\"",
+      "- waiting for getByRole('dialog', { name: '清理任务记录' })",
+      "> 3370 |   await expect(dialog).toContainText(\"任务记录不占磁盘空间\");"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 47,
+    "test": "tests/ui.spec.ts:3378:1 › settings renders its shell before models and storage arrive",
+    "details": [
+      "Error: expect(locator).toBeVisible() failed",
+      "Locator: locator('.storage-panel-v2 .skeleton-rows')",
+      "Expected: visible",
+      "Error: element(s) not found",
+      "- waiting for locator('.storage-panel-v2 .skeleton-rows')",
+      "> 3396 |   await expect(page.locator(\".storage-panel-v2 .skeleton-rows\")).toBeVisible();"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 48,
+    "test": "tests/ui.spec.ts:3403:1 › redesigned library uses real filters, keeps independent views and reports partial favorites",
+    "details": [
+      "Error: locator.click: Test timeout of 90000ms exceeded.",
+      "- waiting for getByRole('button', { name: '筛选', exact: true })",
+      "> 3413 |   await page.setViewportSize({width:390,height:844});await expect(page.locator(\".browser-grid\")).not.toHaveClass(/browser-single/);await page.getByRole(\"button\",{name:\"筛选\",exact:true}).click();const panel=page.getByRole(\"dialog\",{name:\"筛选与管理\"});await panel.getByRole(\"button\",{name:\"单列\",exact:true}).click();await panel.getByRole(\"button\",{name:\"关闭\",exact:true}).click();await expect(page.locator(\".browser-grid\")).toHaveClass(/browser-single/);"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 49,
+    "test": "tests/ui.spec.ts:3424:1 › expanded controls fit every breakpoint and restore keyboard focus",
+    "details": [
+      "Error: locator.click: Test timeout of 90000ms exceeded.",
+      "- waiting for getByRole('button', { name: '筛选', exact: true })",
+      "> 3428 |     if(width<=720){await page.locator(\".page\").evaluate(async node=>{await Promise.all(node.getAnimations().map(a=>a.finished))});const cards=await page.locator(\".mobile-home-grid .video-card\").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect()));if(width===390){expect(cards[0].top).toBeLessThanOrEqual(230);expect(cards.filter(c=>c.bottom<=844).length).toBeGreaterThanOrEqual(6)}await navigateMobileAccount(page,\"资料库\");await page.getByRole(\"button\",{name:\"筛选\",exact:true}).click()}else await page.locator(\".nav-item-3\").click();"
+    ],
+    "classification": "待复核"
+  },
+  {
+    "id": 50,
+    "test": "tests/ui.spec.ts:3558:5 › mobile single navigation offset direct 360",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 51,
+    "test": "tests/ui.spec.ts:3558:5 › mobile single navigation offset direct 390",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 52,
+    "test": "tests/ui.spec.ts:3558:5 › mobile single navigation offset direct 720",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 53,
+    "test": "tests/ui.spec.ts:3558:5 › mobile single navigation offset gateway 360",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 54,
+    "test": "tests/ui.spec.ts:3558:5 › mobile single navigation offset gateway 390",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 55,
+    "test": "tests/ui.spec.ts:3558:5 › mobile single navigation offset gateway 720",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 56,
+    "test": "tests/ui.spec.ts:3605:3 › auth successful transition restores mobile shell login",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  },
+  {
+    "id": 57,
+    "test": "tests/ui.spec.ts:3605:3 › auth successful transition restores mobile shell setup",
+    "details": [
+      "Error: page.evaluate: TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)",
+      "at UtilityScript.<anonymous> (<anonymous>:1:44)"
+    ],
+    "classification": "已核对的测试契约漂移",
+    "root_cause": "expectSingleMobileNavOffset 只查 content 的直接 page 子元素；RetainedPage 增加了包装，child=null。"
+  }
+]

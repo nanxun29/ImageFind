@@ -564,8 +564,7 @@ class BackupService:
                     source,
                     destination,
                     "collection_tags",
-                    "SELECT collection_id,tag_id,created_at FROM collection_tags "
-                    "ORDER BY collection_id,tag_id",
+                    "SELECT collection_id,tag_id,created_at FROM collection_tags ORDER BY collection_id,tag_id",
                 )
                 self._copy_query(
                     source,
@@ -613,7 +612,10 @@ class BackupService:
                 for cover in source.execute("SELECT video_id,version,path FROM video_covers WHERE path IS NOT NULL"):
                     path = Path(cover["path"])
                     if path.is_file():
-                        destination.execute("INSERT INTO video_covers(video_id,version,image_blob) VALUES(?,?,?)", (cover["video_id"], cover["version"], path.read_bytes()))
+                        destination.execute(
+                            "INSERT INTO video_covers(video_id,version,image_blob) VALUES(?,?,?)",
+                            (cover["video_id"], cover["version"], path.read_bytes()),
+                        )
             counts = {
                 table: int(destination.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
                 for table in COUNTED_TABLES
@@ -784,9 +786,7 @@ class BackupService:
     def cleanup_exports(self) -> int:
         now = utcnow()
         with self.db.transaction() as conn:
-            rows = conn.execute(
-                "DELETE FROM backup_exports WHERE expires_at<? RETURNING path", (now,)
-            ).fetchall()
+            rows = conn.execute("DELETE FROM backup_exports WHERE expires_at<? RETURNING path", (now,)).fetchall()
         for row in rows:
             if row["path"]:
                 Path(row["path"]).unlink(missing_ok=True)
@@ -937,8 +937,7 @@ class BackupService:
                 for table in counted_tables
             }
             invalid_count = any(
-                type(declared_counts.get(table)) is not int or declared_counts[table] < 0
-                for table in counted_tables
+                type(declared_counts.get(table)) is not int or declared_counts[table] < 0 for table in counted_tables
             )
             if invalid_count:
                 raise BackupError("备份数据计数清单无效")
@@ -955,9 +954,7 @@ class BackupService:
                 if not isinstance(json.loads(row["match_terms_json"]), list):
                     raise BackupError("备份中的标签匹配词无效")
             if manifest["logical_schema_version"] >= 4:
-                for row in connection.execute(
-                    "SELECT source_key,display_name,deleted_at FROM video_tombstones"
-                ):
+                for row in connection.execute("SELECT source_key,display_name,deleted_at FROM video_tombstones"):
                     if (
                         not row["source_key"]
                         or len(row["source_key"]) > 4096
@@ -1017,9 +1014,7 @@ class BackupService:
             if row["kind"] == "local" and not Path(config["path"]).is_dir():
                 warnings.append(f"本地来源“{row['name']}”路径暂不可用，将在路径恢复后重新扫描")
             elif row["kind"] == "webdav" and row["enabled"]:
-                warnings.append(
-                    f"远程来源“{row['name']}”已恢复，连接状态将在后台扫描中验证；暂时离线不影响本次恢复"
-                )
+                warnings.append(f"远程来源“{row['name']}”已恢复，连接状态将在后台扫描中验证；暂时离线不影响本次恢复")
 
         with self.db.transaction() as destination:
             blockers = {name: value for name, value in self._blocking_counts(destination).items() if value}
@@ -1090,9 +1085,15 @@ class BackupService:
                 self._insert_rows(source, destination, "video_tags")
                 if logical_schema_version < 8:
                     destination.executemany(
-                        "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at,favorited_at) VALUES(?,?,?,?,?,?,?,?)",
-                        (tuple(row) + (row["updated_at"] if row["favorited"] else None,) for row in source.execute(
-                            "SELECT video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at FROM video_state")),
+                        "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,"
+                        "last_played_at,updated_at,favorited_at) VALUES(?,?,?,?,?,?,?,?)",
+                        (
+                            tuple(row) + (row["updated_at"] if row["favorited"] else None,)
+                            for row in source.execute(
+                                "SELECT video_id,liked,favorited,progress_ms,completed,last_played_at,"
+                                "updated_at FROM video_state"
+                            )
+                        ),
                     )
                 else:
                     self._insert_rows(source, destination, "video_state")
@@ -1103,13 +1104,17 @@ class BackupService:
                     self._insert_rows(source, destination, "video_tombstones")
                 if logical_schema_version >= 7:
                     from .covers import CoverService
+
                     cover_root = self.settings.covers_dir
                     cover_root.mkdir(parents=True, exist_ok=True)
                     for row in source.execute("SELECT * FROM video_covers"):
                         version = uuid.uuid4().hex
                         path = cover_root / f"{version}.webp"
                         path.write_bytes(CoverService.normalize(bytes(row["image_blob"])))
-                        destination.execute("INSERT INTO video_covers(video_id,path,version) VALUES(?,?,?)", (row["video_id"], str(path), version))
+                        destination.execute(
+                            "INSERT INTO video_covers(video_id,path,version) VALUES(?,?,?)",
+                            (row["video_id"], str(path), version),
+                        )
                 for row in source.execute("SELECT * FROM settings ORDER BY key"):
                     if row["key"] in {"speech_config", "storage_paths", "storage_target_root", "storage_migration"}:
                         # Older backups still carry the retired speech settings
@@ -1189,9 +1194,7 @@ class BackupService:
             scan_jobs: list[dict[str, str]] = []
             for source_id in enabled_sources:
                 try:
-                    job_id = self.jobs.enqueue(
-                        "scan_source", {"source_id": source_id}, dedupe_key=f"scan:{source_id}"
-                    )
+                    job_id = self.jobs.enqueue("scan_source", {"source_id": source_id}, dedupe_key=f"scan:{source_id}")
                     scan_jobs.append({"source_id": source_id, "job_id": job_id})
                 except Exception:
                     warnings.append(f"来源 {source_id} 已恢复，但自动扫描任务创建失败，请稍后手动扫描")

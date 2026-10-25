@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../state.dart';
@@ -17,6 +18,11 @@ class SplashScreen extends StatelessWidget {
             const SizedBox(height: 18),
             Text('ImageFind', style: context.text.titleLarge),
             const SizedBox(height: 18),
+            TextButton.icon(
+              onPressed: () => context.push('/offline'),
+              icon: const Icon(Icons.offline_pin_outlined),
+              label: const Text('查看本机离线内容'),
+            ),
             const SizedBox(
               width: 22,
               height: 22,
@@ -101,6 +107,11 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                               ),
                             )
                           : const Text('检查并继续'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => context.push('/offline'),
+                      icon: const Icon(Icons.offline_pin_outlined),
+                      label: const Text('查看本机离线内容'),
                     ),
                     const SizedBox(height: 22),
                     Row(

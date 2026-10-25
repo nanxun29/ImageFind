@@ -23,8 +23,8 @@ from imagefind.uploads import UploadService
 
 
 def _uploaded_key(app, upload_id: str) -> str:
-    key = app.state.services.uploads._get(upload_id)['target_key']
-    assert key, 'A committed upload must retain its resolved target key'
+    key = app.state.services.uploads._get(upload_id)["target_key"]
+    assert key, "A committed upload must retain its resolved target key"
     return key
 
 
@@ -84,7 +84,9 @@ def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path, cleanup: s
             app.state.services.uploads.transfer(job_id, upload["id"])
             committed_key = _uploaded_key(app, upload["id"])
             assert (media / committed_key).read_bytes() == payload
-            app.state.services.scanner.refresh_path("refresh-test", source_id, _uploaded_key(app, upload["id"]), upload["id"])
+            app.state.services.scanner.refresh_path(
+                "refresh-test", source_id, _uploaded_key(app, upload["id"]), upload["id"]
+            )
 
             uploads = (await client.get("/api/v1/uploads", headers=headers)).json()
             assert uploads[0]["status"] == "completed"
@@ -103,7 +105,6 @@ def test_chunked_upload_transfer_refresh_and_download(tmp_path: Path, cleanup: s
             assert (media / committed_key).read_bytes() == payload
             remaining = (await client.get("/api/v1/videos", headers=headers)).json()
             assert [video["id"] for video in remaining] == [video["id"] for video in videos]
-
 
     asyncio.run(scenario())
 
@@ -234,13 +235,9 @@ def test_upload_single_task_lookup_returns_public_state(tmp_path: Path):
             assert resumed["received_chunks"] == [0]
             assert resumed["bytes_received"] == len(payload)
 
-            renamed = await client.patch(
-                f"/api/v1/uploads/{upload['id']}", headers=headers, json={"title": "续传标题"}
-            )
+            renamed = await client.patch(f"/api/v1/uploads/{upload['id']}", headers=headers, json={"title": "续传标题"})
             assert renamed.status_code == 200
-            assert (await client.get(f"/api/v1/uploads/{upload['id']}", headers=headers)).json()[
-                "title"
-            ] == "续传标题"
+            assert (await client.get(f"/api/v1/uploads/{upload['id']}", headers=headers)).json()["title"] == "续传标题"
 
             missing = await client.get("/api/v1/uploads/does-not-exist", headers=headers)
             assert missing.status_code == 404
@@ -294,9 +291,7 @@ def test_upload_cancel_is_consistent_and_commit_window_returns_conflict(tmp_path
     assert upload_state["status"] == "cancelled"
     assert job_state["status"] == "cancelled"
     with app.state.services.db.read() as conn:
-        retained_path = Path(
-            conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0]
-        )
+        retained_path = Path(conn.execute("SELECT temp_path FROM uploads WHERE id=?", (upload["id"],)).fetchone()[0])
     assert retained_path.read_bytes() == b"data"
 
     committed = app.state.services.uploads.create(source_id, "", "committed.mp4", 4)
@@ -329,9 +324,7 @@ def test_cancelled_upload_requires_explicit_discard_to_delete_recovery_copy(tmp_
     async def scenario():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.delete(
-                f"/api/v1/uploads/{upload['id']}/recovery", headers=headers
-            )
+            response = await client.delete(f"/api/v1/uploads/{upload['id']}/recovery", headers=headers)
             assert response.status_code == 204
 
     asyncio.run(scenario())
@@ -990,10 +983,13 @@ def test_trash_layout_preserves_basename_and_remote_restore_avoids_rename():
 
     item = {"id": trash_id, "original_key": "课程/第一节.mp4"}
     assert storage._remote_restore_target(Connector(set()), item) == "课程/第一节.mp4"
-    assert storage._remote_restore_target(
-        Connector({"课程/第一节.mp4", f"课程/已恢复-{trash_id}/第一节.mp4"}),
-        item,
-    ) == f"课程/已恢复-{trash_id}-2/第一节.mp4"
+    assert (
+        storage._remote_restore_target(
+            Connector({"课程/第一节.mp4", f"课程/已恢复-{trash_id}/第一节.mp4"}),
+            item,
+        )
+        == f"课程/已恢复-{trash_id}-2/第一节.mp4"
+    )
 
 
 def test_local_trash_restore_and_path_protection(tmp_path: Path):
@@ -1242,9 +1238,7 @@ def test_cancel_with_staging_cleanup_removes_copy_but_keeps_record(tmp_path: Pat
     async def scenario():
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.delete(
-                f"/api/v1/uploads/{upload['id']}?purge_staging=true", headers=headers
-            )
+            response = await client.delete(f"/api/v1/uploads/{upload['id']}?purge_staging=true", headers=headers)
             assert response.status_code == 200
             body = response.json()
             assert body["status"] == "cancelled"
@@ -1344,42 +1338,81 @@ def test_old_encrypted_upload_name_recovers_and_polling_does_not_consume_retries
     app, _, source_id, _ = _app(tmp_path)
     services = app.state.services
     uploads = services.uploads
-    filename = '中' * 55 + '.mp4'
-    created = uploads.create(source_id, '', filename, 4)
-    uploads.receive_chunk(created['id'], 0, b'data')
-    completed = uploads.complete(created['id'])
+    filename = "中" * 55 + ".mp4"
+    created = uploads.create(source_id, "", filename, 4)
+    uploads.receive_chunk(created["id"], 0, b"data")
+    completed = uploads.complete(created["id"])
     with services.db.transaction() as conn:
-        conn.execute("UPDATE uploads SET target_key=?,storage_backend='openlist_native',"
-                     "failure_stage='external' WHERE id=?", (filename, created['id']))
-    monkeypatch.setattr(uploads, 'sources_mode', lambda _: 'encrypted')
-    monkeypatch.setattr(services.storage, 'matching_content_key', lambda *a, **k: None)
-    monkeypatch.setattr(services.storage, 'resolve_target_key',
-                        lambda source, directory, name, conflict: crypt_safe_filename(name))
+        conn.execute(
+            "UPDATE uploads SET target_key=?,storage_backend='openlist_native',failure_stage='external' WHERE id=?",
+            (filename, created["id"]),
+        )
+    monkeypatch.setattr(uploads, "sources_mode", lambda _: "encrypted")
+    monkeypatch.setattr(services.storage, "matching_content_key", lambda *a, **k: None)
+    monkeypatch.setattr(
+        services.storage, "resolve_target_key", lambda source, directory, name, conflict: crypt_safe_filename(name)
+    )
     prepared, submitted = [], []
 
     def prepare(source, upload_id, key, original):
-        assert original.read_bytes() == b'data'
+        assert original.read_bytes() == b"data"
         assert len(key.encode()) <= 143
         prepared.append(key)
-        return dict(local_path=str(original), size_bytes=4, source_path='stage/source',
-                    staged_path='cloud/staged', target_path='cloud/final')
+        return dict(
+            local_path=str(original),
+            size_bytes=4,
+            source_path="stage/source",
+            staged_path="cloud/staged",
+            target_path="cloud/final",
+        )
 
     def submit(*args):
         submitted.append(args)
-        return 'copy-task'
+        return "copy-task"
 
     uploads.openlist_native = SimpleNamespace(
-        prepare=prepare, submit=submit,
-        task_info=lambda *args: dict(state=0, progress=0, status='waiting'),
+        prepare=prepare,
+        submit=submit,
+        task_info=lambda *args: dict(state=0, progress=0, status="waiting"),
     )
     for _ in range(3):
         with pytest.raises(JobRetry):
-            uploads._transfer_openlist_native(completed['job_id'], uploads._get(created['id']))
-    current = uploads._get(created['id'])
+            uploads._transfer_openlist_native(completed["job_id"], uploads._get(created["id"]))
+    current = uploads._get(created["id"])
     assert prepared == [crypt_safe_filename(filename)]
     assert len(submitted) == 1
-    assert current['title'] == Path(filename).stem
-    assert current['target_key'] == prepared[0]
-    assert current['retry_count'] == 0
-    assert current['external_attempts'] == 1
-    assert Path(current['temp_path']).read_bytes() == b'data'
+    assert current["title"] == Path(filename).stem
+    assert current["target_key"] == prepared[0]
+    assert current["retry_count"] == 0
+    assert current["external_attempts"] == 1
+    assert Path(current["temp_path"]).read_bytes() == b"data"
+
+
+def test_folder_upload_preserves_nested_directory_without_date_hash_layout(tmp_path: Path):
+    app, media, source_id, headers = _app(tmp_path)
+    payload = b"folder-video-data"
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            created = await client.post(
+                "/api/v1/uploads",
+                headers=headers,
+                json={
+                    "source_id": source_id,
+                    "relative_path": "目标/Trip/a",
+                    "filename": "clip.mp4",
+                    "size_bytes": len(payload),
+                    "preserve_structure": True,
+                },
+            )
+            assert created.status_code == 201
+            upload = created.json()
+            chunk = await client.put(f"/api/v1/uploads/{upload['id']}/chunks/0", headers=headers, content=payload)
+            assert chunk.status_code == 200
+            completed = await client.post(f"/api/v1/uploads/{upload['id']}/complete", headers=headers)
+            assert completed.status_code == 200
+            app.state.services.uploads.transfer(completed.json()["job_id"], upload["id"])
+            assert _uploaded_key(app, upload["id"]) == "目标/Trip/a/clip.mp4"
+            assert (media / "目标/Trip/a/clip.mp4").read_bytes() == payload
+
+    asyncio.run(scenario())

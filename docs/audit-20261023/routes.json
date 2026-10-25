@@ -1,0 +1,2122 @@
+[
+  {
+    "file": "backend/imagefind/webdav.py",
+    "line": 137,
+    "method": "get",
+    "path": "/v1/webdav/config",
+    "handler": "get_webdav_config",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/webdav.py",
+    "line": 146,
+    "method": "patch",
+    "path": "/v1/webdav/config",
+    "handler": "update_webdav_config",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/webdav.py",
+    "line": 1688,
+    "method": "api_route",
+    "path": "/webdav",
+    "handler": "webdav",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/webdav.py",
+    "line": 1688,
+    "method": "api_route",
+    "path": "/webdav/{dav_path:path}",
+    "handler": "webdav",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 88,
+    "method": "get",
+    "path": "/libraries",
+    "handler": "libraries",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 94,
+    "method": "get",
+    "path": "/libraries/{source_id}/crypto",
+    "handler": "crypto",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 100,
+    "method": "post",
+    "path": "/paths",
+    "handler": "path",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 105,
+    "method": "post",
+    "path": "/bindings",
+    "handler": "binding",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 110,
+    "method": "post",
+    "path": "/bindings/{binding_id}/verify",
+    "handler": "verify",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 127,
+    "method": "post",
+    "path": "/prepare",
+    "handler": "prepare",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 132,
+    "method": "get",
+    "path": "/catalog/directory",
+    "handler": "catalog_directory",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 140,
+    "method": "post",
+    "path": "/catalog/directories",
+    "handler": "catalog_directories",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 146,
+    "method": "get",
+    "path": "/catalog/videos/{video_id}",
+    "handler": "catalog_video",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 156,
+    "method": "post",
+    "path": "/catalog/scan",
+    "handler": "catalog_scan",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 162,
+    "method": "get",
+    "path": "/{task_id}",
+    "handler": "status",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 167,
+    "method": "post",
+    "path": "/{task_id}/heartbeat",
+    "handler": "heartbeat",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 172,
+    "method": "patch",
+    "path": "/{task_id}/destination",
+    "handler": "destination",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 178,
+    "method": "post",
+    "path": "/{task_id}/complete",
+    "handler": "complete",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/direct_transfer_api.py",
+    "line": 183,
+    "method": "delete",
+    "path": "/{task_id}",
+    "handler": "cancel",
+    "handler_mentions_auth": false,
+    "router_level_auth": true,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/main.py",
+    "line": 75,
+    "method": "get",
+    "path": "/{asset_path:path}",
+    "handler": "frontend_asset",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/main.py",
+    "line": 98,
+    "method": "get",
+    "path": "/",
+    "handler": "development_root",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 689,
+    "method": "get",
+    "path": "/v1/status",
+    "handler": "status",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 698,
+    "method": "get",
+    "path": "/v1/backups/status",
+    "handler": "backup_status",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 706,
+    "method": "get",
+    "path": "/v1/backups",
+    "handler": "backup_exports",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 714,
+    "method": "post",
+    "path": "/v1/backups",
+    "handler": "queue_backup_export",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 728,
+    "method": "get",
+    "path": "/v1/backups/{export_id}/download",
+    "handler": "download_backup_export",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 757,
+    "method": "post",
+    "path": "/v1/backups/export",
+    "handler": "export_backup",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 794,
+    "method": "post",
+    "path": "/v1/backups/restore",
+    "handler": "restore_backup",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 833,
+    "method": "post",
+    "path": "/v1/setup",
+    "handler": "setup",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 851,
+    "method": "post",
+    "path": "/v1/auth/login",
+    "handler": "login",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 875,
+    "method": "post",
+    "path": "/v1/auth/gateway",
+    "handler": "gateway_login",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 913,
+    "method": "post",
+    "path": "/v1/auth/gateway/media-token",
+    "handler": "refresh_gateway_media_token",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 928,
+    "method": "get",
+    "path": "/v1/auth/me",
+    "handler": "me",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 933,
+    "method": "post",
+    "path": "/v1/auth/logout",
+    "handler": "logout",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 997,
+    "method": "get",
+    "path": "/v1/profile",
+    "handler": "get_profile",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1005,
+    "method": "patch",
+    "path": "/v1/profile",
+    "handler": "update_profile",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1018,
+    "method": "patch",
+    "path": "/v1/profile/password",
+    "handler": "change_profile_password",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1043,
+    "method": "get",
+    "path": "/v1/sources",
+    "handler": "list_sources",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1048,
+    "method": "post",
+    "path": "/v1/sources/local",
+    "handler": "add_local",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1060,
+    "method": "post",
+    "path": "/v1/sources/webdav",
+    "handler": "add_webdav",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1072,
+    "method": "post",
+    "path": "/v1/sources/alist",
+    "handler": "add_alist",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1094,
+    "method": "post",
+    "path": "/v1/sources/alist/restore",
+    "handler": "restore_alist",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1118,
+    "method": "post",
+    "path": "/v1/sources/{source_id}/openlist/test",
+    "handler": "test_openlist_native",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1133,
+    "method": "patch",
+    "path": "/v1/sources/{source_id}/openlist",
+    "handler": "configure_openlist_native",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1150,
+    "method": "patch",
+    "path": "/v1/sources/{source_id}/writable",
+    "handler": "set_source_writable",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1165,
+    "method": "post",
+    "path": "/v1/sources/{source_id}/scan",
+    "handler": "scan_source",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1179,
+    "method": "delete",
+    "path": "/v1/sources/{source_id}",
+    "handler": "delete_source",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1186,
+    "method": "get",
+    "path": "/v1/videos",
+    "handler": "videos",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1384,
+    "method": "get",
+    "path": "/v1/home/feed",
+    "handler": "mobile_home_feed",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1442,
+    "method": "get",
+    "path": "/v1/videos/{video_id}",
+    "handler": "video_detail",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1499,
+    "method": "get",
+    "path": "/v1/collections",
+    "handler": "list_collections",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1509,
+    "method": "get",
+    "path": "/v1/home",
+    "handler": "home_feed",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1579,
+    "method": "post",
+    "path": "/v1/collections",
+    "handler": "add_collection",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1602,
+    "method": "get",
+    "path": "/v1/collections/{collection_id}",
+    "handler": "get_collection",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1642,
+    "method": "patch",
+    "path": "/v1/collections/{collection_id}",
+    "handler": "update_collection",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1696,
+    "method": "delete",
+    "path": "/v1/collections/{collection_id}",
+    "handler": "delete_collection",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1710,
+    "method": "post",
+    "path": "/v1/collections/{collection_id}/videos",
+    "handler": "add_collection_videos",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1746,
+    "method": "post",
+    "path": "/v1/collections/{collection_id}/groups",
+    "handler": "add_collection_group",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1775,
+    "method": "patch",
+    "path": "/v1/collections/{collection_id}/groups/{group_id}",
+    "handler": "update_collection_group",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1795,
+    "method": "delete",
+    "path": "/v1/collections/{collection_id}/groups/{group_id}",
+    "handler": "remove_collection_group",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1810,
+    "method": "patch",
+    "path": "/v1/collections/{collection_id}/items/{item_id}/move",
+    "handler": "move_collection_item",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1830,
+    "method": "delete",
+    "path": "/v1/collections/{collection_id}/videos/{video_id}",
+    "handler": "remove_collection_video",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1847,
+    "method": "patch",
+    "path": "/v1/collections/{collection_id}/videos/order",
+    "handler": "update_collection_order",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1864,
+    "method": "get",
+    "path": "/v1/collections/{collection_id}/tags",
+    "handler": "get_collection_tags",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1883,
+    "method": "put",
+    "path": "/v1/collections/{collection_id}/tags",
+    "handler": "update_collection_tags",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1902,
+    "method": "get",
+    "path": "/v1/series",
+    "handler": "list_series",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1913,
+    "method": "patch",
+    "path": "/v1/series",
+    "handler": "update_series",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 1943,
+    "method": "post",
+    "path": "/v1/videos/series/bulk",
+    "handler": "bulk_video_series",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2019,
+    "method": "get",
+    "path": "/v1/jobs",
+    "handler": "jobs",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2061,
+    "method": "get",
+    "path": "/v1/jobs/{job_id}",
+    "handler": "job_status",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2070,
+    "method": "post",
+    "path": "/v1/jobs/purge",
+    "handler": "purge_jobs",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2088,
+    "method": "post",
+    "path": "/v1/jobs/bulk-actions",
+    "handler": "bulk_job_actions",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2109,
+    "method": "delete",
+    "path": "/v1/jobs/{job_id}",
+    "handler": "delete_job",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2125,
+    "method": "post",
+    "path": "/v1/jobs/retry-failed",
+    "handler": "retry_failed_jobs",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2136,
+    "method": "post",
+    "path": "/v1/jobs/{job_id}/retry",
+    "handler": "retry_job",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2151,
+    "method": "post",
+    "path": "/v1/jobs/{job_id}/cancel",
+    "handler": "cancel_job",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2166,
+    "method": "post",
+    "path": "/v1/query-images",
+    "handler": "upload_query_image",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2208,
+    "method": "get",
+    "path": "/v1/events",
+    "handler": "events",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2230,
+    "method": "post",
+    "path": "/v1/search",
+    "handler": "search",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2304,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/cover/candidates",
+    "handler": "cover_candidates",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2312,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/cover/pending",
+    "handler": "pending_cover",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2323,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/cover",
+    "handler": "set_video_cover",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2337,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/cover/preview",
+    "handler": "preview_video_cover",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2350,
+    "method": "delete",
+    "path": "/v1/videos/{video_id}/cover",
+    "handler": "restore_video_cover",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2358,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/cover",
+    "handler": "video_cover",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2366,
+    "method": "get",
+    "path": "/v1/frames/{frame_id}/thumbnail",
+    "handler": "thumbnail",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2380,
+    "method": "get",
+    "path": "/v1/faces/{face_id}/thumbnail",
+    "handler": "face_thumbnail",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2525,
+    "method": "get",
+    "path": "/internal/remote/{video_id}",
+    "handler": "internal_remote",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2537,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/stream",
+    "handler": "stream_video",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2639,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/direct-access",
+    "handler": "get_direct_video_access",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2650,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/direct-access",
+    "handler": "post_direct_video_access",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2661,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/download",
+    "handler": "download_video",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2713,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/qualities",
+    "handler": "playback_qualities",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2722,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/playback-sessions",
+    "handler": "create_playback_session",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2734,
+    "method": "get",
+    "path": "/v1/playback-sessions/{session_id}",
+    "handler": "playback_session_status",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2743,
+    "method": "delete",
+    "path": "/v1/playback-sessions/{session_id}",
+    "handler": "release_playback_session",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2750,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/preview",
+    "handler": "prepare_preview",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2779,
+    "method": "get",
+    "path": "/v1/previews/{cache_key}/{filename}",
+    "handler": "preview_file",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2812,
+    "method": "get",
+    "path": "/v1/uploads",
+    "handler": "list_uploads",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2836,
+    "method": "get",
+    "path": "/v1/uploads/{upload_id}",
+    "handler": "get_upload",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2848,
+    "method": "post",
+    "path": "/v1/uploads",
+    "handler": "create_upload",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2876,
+    "method": "patch",
+    "path": "/v1/uploads/{upload_id}",
+    "handler": "update_upload",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2891,
+    "method": "put",
+    "path": "/v1/uploads/{upload_id}/chunks/{index}",
+    "handler": "upload_chunk",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2915,
+    "method": "post",
+    "path": "/v1/uploads/{upload_id}/complete",
+    "handler": "complete_upload",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2929,
+    "method": "delete",
+    "path": "/v1/uploads/{upload_id}",
+    "handler": "cancel_upload",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2953,
+    "method": "post",
+    "path": "/v1/uploads/{upload_id}/cleanup",
+    "handler": "cleanup_upload_staging",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2969,
+    "method": "delete",
+    "path": "/v1/uploads/{upload_id}/recovery",
+    "handler": "discard_upload_recovery",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 2983,
+    "method": "post",
+    "path": "/v1/uploads/bulk-actions",
+    "handler": "bulk_upload_actions",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3004,
+    "method": "post",
+    "path": "/v1/uploads/purge",
+    "handler": "purge_uploads",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3023,
+    "method": "get",
+    "path": "/v1/downloads/proxy",
+    "handler": "download_proxy",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3028,
+    "method": "patch",
+    "path": "/v1/downloads/proxy",
+    "handler": "save_download_proxy",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3036,
+    "method": "patch",
+    "path": "/v1/downloads/{download_id}/proxy",
+    "handler": "save_task_download_proxy",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3046,
+    "method": "get",
+    "path": "/v1/downloads/runtime",
+    "handler": "download_runtime",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3054,
+    "method": "get",
+    "path": "/v1/downloads",
+    "handler": "list_downloads",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3062,
+    "method": "post",
+    "path": "/v1/downloads",
+    "handler": "create_download",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3082,
+    "method": "post",
+    "path": "/v1/downloads/torrent",
+    "handler": "create_torrent_download",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3122,
+    "method": "post",
+    "path": "/v1/downloads/{download_id}/pause",
+    "handler": "pause_download",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3134,
+    "method": "post",
+    "path": "/v1/downloads/{download_id}/resume",
+    "handler": "resume_download",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3146,
+    "method": "post",
+    "path": "/v1/downloads/{download_id}/retry",
+    "handler": "retry_download",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3158,
+    "method": "post",
+    "path": "/v1/downloads/{download_id}/clear-history",
+    "handler": "clear_download_history",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3171,
+    "method": "delete",
+    "path": "/v1/downloads/{download_id}",
+    "handler": "delete_download",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3183,
+    "method": "post",
+    "path": "/v1/uploads/{upload_id}/retry",
+    "handler": "retry_upload",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3197,
+    "method": "get",
+    "path": "/v1/files",
+    "handler": "list_files",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3214,
+    "method": "post",
+    "path": "/v1/files/directories",
+    "handler": "create_directory",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3231,
+    "method": "post",
+    "path": "/v1/files/move",
+    "handler": "move_file",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3258,
+    "method": "post",
+    "path": "/v1/files/trash",
+    "handler": "trash_files",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3275,
+    "method": "get",
+    "path": "/v1/trash",
+    "handler": "list_trash",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3284,
+    "method": "post",
+    "path": "/v1/trash/{trash_id}/restore",
+    "handler": "restore_trash",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3336,
+    "method": "delete",
+    "path": "/v1/trash/{trash_id}",
+    "handler": "purge_trash",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3372,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/markers",
+    "handler": "list_video_markers",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3387,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/markers",
+    "handler": "create_video_marker",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3411,
+    "method": "patch",
+    "path": "/v1/videos/{video_id}/markers/{marker_id}",
+    "handler": "update_video_marker",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3440,
+    "method": "delete",
+    "path": "/v1/videos/{video_id}/markers/{marker_id}",
+    "handler": "delete_video_marker",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3452,
+    "method": "delete",
+    "path": "/v1/videos/{video_id}",
+    "handler": "delete_video",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3471,
+    "method": "patch",
+    "path": "/v1/videos/{video_id}/metadata",
+    "handler": "update_video_metadata",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3564,
+    "method": "get",
+    "path": "/v1/actors/page",
+    "handler": "actors_page",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3606,
+    "method": "get",
+    "path": "/v1/actors",
+    "handler": "list_actors",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3627,
+    "method": "post",
+    "path": "/v1/actors",
+    "handler": "create_actor",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3651,
+    "method": "patch",
+    "path": "/v1/actors/{actor_id}",
+    "handler": "update_actor",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3687,
+    "method": "delete",
+    "path": "/v1/actors/{actor_id}",
+    "handler": "delete_actor",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3698,
+    "method": "post",
+    "path": "/v1/actors/{target_id}/merge",
+    "handler": "merge_actors",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3731,
+    "method": "get",
+    "path": "/v1/tag-groups",
+    "handler": "list_tag_groups",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3753,
+    "method": "post",
+    "path": "/v1/tag-groups",
+    "handler": "create_tag_group",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3772,
+    "method": "patch",
+    "path": "/v1/tag-groups/{group_id}",
+    "handler": "update_tag_group",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3806,
+    "method": "delete",
+    "path": "/v1/tag-groups/{group_id}",
+    "handler": "delete_tag_group",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3821,
+    "method": "get",
+    "path": "/v1/tags",
+    "handler": "list_tags",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3842,
+    "method": "post",
+    "path": "/v1/tags",
+    "handler": "create_tag",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3877,
+    "method": "patch",
+    "path": "/v1/tags/{tag_id}",
+    "handler": "update_tag",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3924,
+    "method": "delete",
+    "path": "/v1/tags/{tag_id}",
+    "handler": "delete_tag",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3935,
+    "method": "post",
+    "path": "/v1/tags/{target_id}/merge",
+    "handler": "merge_tags",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 3968,
+    "method": "post",
+    "path": "/v1/videos/tags/bulk",
+    "handler": "bulk_video_tags",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4012,
+    "method": "post",
+    "path": "/v1/tag-suggestions/analyze",
+    "handler": "analyze_tag_suggestions",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4025,
+    "method": "get",
+    "path": "/v1/tag-suggestions",
+    "handler": "list_tag_suggestions",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4065,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/tag-suggestions",
+    "handler": "video_tag_suggestions",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4098,
+    "method": "post",
+    "path": "/v1/tag-suggestions/decide",
+    "handler": "decide_tag_suggestions",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4160,
+    "method": "patch",
+    "path": "/v1/videos/{video_id}/state",
+    "handler": "update_video_state",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4214,
+    "method": "patch",
+    "path": "/v1/videos/state/bulk",
+    "handler": "update_video_state_bulk",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4253,
+    "method": "get",
+    "path": "/v1/preferences",
+    "handler": "get_preferences",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4261,
+    "method": "patch",
+    "path": "/v1/preferences",
+    "handler": "update_preferences",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4284,
+    "method": "get",
+    "path": "/v1/activity",
+    "handler": "activity",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4347,
+    "method": "post",
+    "path": "/v1/activity/read",
+    "handler": "mark_activity_read",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4358,
+    "method": "get",
+    "path": "/v1/people",
+    "handler": "people",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4379,
+    "method": "get",
+    "path": "/v1/people/page",
+    "handler": "people_page",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4426,
+    "method": "get",
+    "path": "/v1/people/{person_id}/videos/page",
+    "handler": "person_videos_page",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4450,
+    "method": "get",
+    "path": "/v1/people/{person_id}",
+    "handler": "person_detail",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4462,
+    "method": "get",
+    "path": "/v1/people/{person_id}/faces",
+    "handler": "person_faces",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4490,
+    "method": "patch",
+    "path": "/v1/people/{person_id}",
+    "handler": "update_person",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4515,
+    "method": "post",
+    "path": "/v1/people/{target_id}/merge",
+    "handler": "merge_people",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4533,
+    "method": "delete",
+    "path": "/v1/people/{person_id}/reference-samples",
+    "handler": "clear_person_reference_samples",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4542,
+    "method": "post",
+    "path": "/v1/people/{person_id}/split",
+    "handler": "split_person",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4577,
+    "method": "get",
+    "path": "/v1/tokens",
+    "handler": "tokens",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4598,
+    "method": "post",
+    "path": "/v1/tokens",
+    "handler": "create_token",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4606,
+    "method": "delete",
+    "path": "/v1/tokens/{token_id}",
+    "handler": "revoke_token",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4621,
+    "method": "get",
+    "path": "/v1/storage/locations",
+    "handler": "storage_locations",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4626,
+    "method": "post",
+    "path": "/v1/storage/locations/migrate",
+    "handler": "migrate_storage",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4634,
+    "method": "post",
+    "path": "/v1/storage/locations/cleanup",
+    "handler": "cleanup_storage_copies",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4642,
+    "method": "get",
+    "path": "/v1/storage/content-hashes",
+    "handler": "content_hash_status",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4647,
+    "method": "post",
+    "path": "/v1/storage/content-hashes/{action}",
+    "handler": "content_hash_action",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4652,
+    "method": "get",
+    "path": "/v1/storage/usage",
+    "handler": "storage_usage",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4666,
+    "method": "get",
+    "path": "/v1/sources/{source_id}/capacity",
+    "handler": "source_capacity",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4681,
+    "method": "patch",
+    "path": "/v1/sources/{source_id}/capacity",
+    "handler": "configure_source_capacity",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4700,
+    "method": "get",
+    "path": "/v1/system/resources",
+    "handler": "system_resources",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4725,
+    "method": "post",
+    "path": "/v1/system/resources/rclone/reconcile",
+    "handler": "reconcile_rclone_processes",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4734,
+    "method": "patch",
+    "path": "/v1/system/resources",
+    "handler": "configure_system_resources",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4767,
+    "method": "post",
+    "path": "/v1/system/resources/pause",
+    "handler": "pause_system_resources",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4779,
+    "method": "post",
+    "path": "/v1/system/resources/resume",
+    "handler": "resume_system_resources",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4791,
+    "method": "post",
+    "path": "/v1/system/resources/cache/cleanup",
+    "handler": "cleanup_remote_cache",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4809,
+    "method": "get",
+    "path": "/v1/system/diagnostics",
+    "handler": "system_diagnostics",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4823,
+    "method": "get",
+    "path": "/v1/models",
+    "handler": "model_status",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4833,
+    "method": "get",
+    "path": "/v1/models/offline-helper",
+    "handler": "model_offline_helper",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4844,
+    "method": "patch",
+    "path": "/v1/models/config",
+    "handler": "configure_models",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4930,
+    "method": "post",
+    "path": "/v1/models/proxy/test",
+    "handler": "test_model_proxy",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4938,
+    "method": "delete",
+    "path": "/v1/models/{component}",
+    "handler": "uninstall_models",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4958,
+    "method": "post",
+    "path": "/v1/models/visual/cleanup",
+    "handler": "cleanup_visual_models",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4978,
+    "method": "post",
+    "path": "/v1/index/reconcile",
+    "handler": "reconcile_index",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 4987,
+    "method": "post",
+    "path": "/v1/models/install",
+    "handler": "install_models",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5029,
+    "method": "post",
+    "path": "/v1/models/upload",
+    "handler": "upload_model_bundle",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5138,
+    "method": "post",
+    "path": "/v1/auth/device/login",
+    "handler": "device_login",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5151,
+    "method": "post",
+    "path": "/v1/auth/device/refresh",
+    "handler": "device_refresh",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5161,
+    "method": "post",
+    "path": "/v1/auth/device/revoke",
+    "handler": "device_revoke",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5167,
+    "method": "get",
+    "path": "/v1/auth/methods",
+    "handler": "auth_methods",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5174,
+    "method": "get",
+    "path": "/v1/auth/oidc/config",
+    "handler": "oidc_config",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5181,
+    "method": "put",
+    "path": "/v1/auth/oidc/config",
+    "handler": "oidc_config_save",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5189,
+    "method": "post",
+    "path": "/v1/auth/oidc/start",
+    "handler": "oidc_start",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5203,
+    "method": "get",
+    "path": "/v1/auth/oidc/callback",
+    "handler": "oidc_callback",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5221,
+    "method": "post",
+    "path": "/v1/auth/oidc/exchange",
+    "handler": "oidc_exchange",
+    "handler_mentions_auth": false,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5237,
+    "method": "get",
+    "path": "/v1/videos/{video_id}/reference-frames",
+    "handler": "video_reference_frames",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5248,
+    "method": "get",
+    "path": "/v1/tags/{tag_id}/examples",
+    "handler": "get_tag_examples",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5258,
+    "method": "put",
+    "path": "/v1/tags/{tag_id}/examples",
+    "handler": "put_tag_examples",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5271,
+    "method": "post",
+    "path": "/v1/tags/{tag_id}/examples/preview",
+    "handler": "preview_tag_examples",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5294,
+    "method": "post",
+    "path": "/v1/videos/{video_id}/reference-frames/index",
+    "handler": "index_reference_video",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  },
+  {
+    "file": "backend/imagefind/api.py",
+    "line": 5303,
+    "method": "get",
+    "path": "/v1/collections/{collection_id}/unassigned-videos",
+    "handler": "collection_candidates",
+    "handler_mentions_auth": true,
+    "router_level_auth": false,
+    "auth_note": "Static search only; explicit handlers, router dependencies, and token checks must be inspected separately."
+  }
+]

@@ -128,9 +128,12 @@ def test_cancel_and_expired_claim_recovery(direct):
 def test_destination_reservation_renames_different_content(direct):
     d = direct
     first = d.service.prepare("admin", d.body)
-    second = d.service.prepare("admin", dict(d.body, client_id="device-test-client-002", plaintext_sha256=d.body['plaintext_sha256'][:2] + "a" * 62))
-    assert first["target_key"].endswith('/' + d.body['plaintext_sha256'][:2] + '/movie.mp4')
-    assert second["target_key"] == first["target_key"].replace('movie.mp4', 'movie (1).mp4')
+    second = d.service.prepare(
+        "admin",
+        dict(d.body, client_id="device-test-client-002", plaintext_sha256=d.body["plaintext_sha256"][:2] + "a" * 62),
+    )
+    assert first["target_key"].endswith("/" + d.body["plaintext_sha256"][:2] + "/movie.mp4")
+    assert second["target_key"] == first["target_key"].replace("movie.mp4", "movie (1).mp4")
 
 
 def test_key_rotation_requires_rebinding(direct):
@@ -212,170 +215,221 @@ def test_key_material_matches_content_and_name_vectors():
     assert material[32:64].hex() == "725d43008726d2a7e20fd6677002bd21dd12f9dd3e957468093eb3b6db390af9"
     assert material[64:80].hex() == "e4b116db38ab3cb2ada205f6dfc707fc"
 
-@pytest.mark.parametrize('case,code,retryable', [
-    ('pending', 'proof_pending', True),
-    ('size', 'proof_size_mismatch', False),
-    ('content', 'proof_content_mismatch', False),
-    ('oversize', 'proof_content_mismatch', False),
-    ('expired', 'binding_expired', False),
-    ('unavailable', 'remote_unavailable', True),
-    ('valid', None, False),
-])
+
+@pytest.mark.parametrize(
+    "case,code,retryable",
+    [
+        ("pending", "proof_pending", True),
+        ("size", "proof_size_mismatch", False),
+        ("content", "proof_content_mismatch", False),
+        ("oversize", "proof_content_mismatch", False),
+        ("expired", "binding_expired", False),
+        ("unavailable", "remote_unavailable", True),
+        ("valid", None, False),
+    ],
+)
 def test_binding_verification_refreshes_parent_and_reports_status(direct, monkeypatch, case, code, retryable):
     d = direct
-    challenge = d.service.challenge('admin', d.body['source_id'], 'root-id', '139-account')
+    challenge = d.service.challenge("admin", d.body["source_id"], "root-id", "139-account")
     calls = []
-    proof = challenge['probe_content'].encode()
+    proof = challenge["probe_content"].encode()
 
     class Client:
         def refresh_directory(self, path):
-            calls.append(('refresh', path))
-            if case == 'unavailable':
-                raise RuntimeError('upstream unavailable')
+            calls.append(("refresh", path))
+            if case == "unavailable":
+                raise RuntimeError("upstream unavailable")
 
         def object_info(self, path, *, refresh):
-            calls.append(('get', path, refresh))
-            assert calls[0] == ('refresh', 'drive/library')
-            return None if case == 'pending' else {'size': 63 if case == 'size' else 64}
+            calls.append(("get", path, refresh))
+            assert calls[0] == ("refresh", "drive/library")
+            return None if case == "pending" else {"size": 63 if case == "size" else 64}
 
         def raw_access(self, path):
-            return {'url': 'https://proof.test/file', 'headers': {}}
+            return {"url": "https://proof.test/file", "headers": {}}
 
         def close(self):
-            calls.append(('close',))
+            calls.append(("close",))
 
-    monkeypatch.setattr(d.service, 'client', lambda _: Client())
-    content = b'x' * 65 if case == 'oversize' else b'x' * 64 if case == 'content' else proof
+    monkeypatch.setattr(d.service, "client", lambda _: Client())
+    content = b"x" * 65 if case == "oversize" else b"x" * 64 if case == "content" else proof
     transport = httpx.MockTransport(lambda _: httpx.Response(200, content=content))
     with httpx.Client(transport=transport) as client:
-        monkeypatch.setattr('imagefind.direct_transfers.httpx.stream', client.stream)
-        if case == 'expired':
+        monkeypatch.setattr("imagefind.direct_transfers.httpx.stream", client.stream)
+        if case == "expired":
             with d.services.db.transaction() as conn:
-                conn.execute('UPDATE direct_transfer_bindings SET created_at=? WHERE id=?',
-                             ((datetime.now(UTC) - timedelta(hours=2)).isoformat(), challenge['binding_id']))
+                conn.execute(
+                    "UPDATE direct_transfer_bindings SET created_at=? WHERE id=?",
+                    ((datetime.now(UTC) - timedelta(hours=2)).isoformat(), challenge["binding_id"]),
+                )
 
         async def request():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=d.app), base_url='http://test') as api:
-                return await api.post(f"/api/v1/direct-transfers/bindings/{challenge['binding_id']}/verify", headers=d.headers)
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=d.app), base_url="http://test") as api:
+                return await api.post(
+                    f"/api/v1/direct-transfers/bindings/{challenge['binding_id']}/verify", headers=d.headers
+                )
 
         response = asyncio.run(request())
         if code is None:
             assert response.status_code == 200
-            assert response.json()['verified'] is True
+            assert response.json()["verified"] is True
             # Verified bindings remain idempotent after proof cleanup.
-            assert d.service.verify_binding(challenge['binding_id'], 'admin')['verified'] is True
+            assert d.service.verify_binding(challenge["binding_id"], "admin")["verified"] is True
         else:
-            assert response.status_code == (503 if case == 'unavailable' else 409)
-            assert response.json()['code'] == code
-            assert response.json()['retryable'] is retryable
-            assert isinstance(response.json()['detail'], str)
-            assert not d.service.binding(challenge['binding_id'], 'admin')['verified']
-    if case != 'expired':
-        assert calls[-1] == ('close',)
+            assert response.status_code == (503 if case == "unavailable" else 409)
+            assert response.json()["code"] == code
+            assert response.json()["retryable"] is retryable
+            assert isinstance(response.json()["detail"], str)
+            assert not d.service.binding(challenge["binding_id"], "admin")["verified"]
+    if case != "expired":
+        assert calls[-1] == ("close",)
 
 
 def test_retry_after_month_change_preserves_reserved_targets(direct, monkeypatch):
     from imagefind import direct_transfers as module
-    monkeypatch.setattr(module, 'utcnow', lambda: '2026-10-31T23:59:00+00:00')
-    first = direct.service.prepare('admin', direct.body)
-    assert '/2026/10/' in first['target_key']
-    monkeypatch.setattr(module, 'utcnow', lambda: '2026-11-01T00:01:00+00:00')
-    second = direct.service.prepare('admin', direct.body)
-    assert second['id'] == first['id']
-    assert second['target_key'] == first['target_key']
-    assert second['physical_key'] == first['physical_key']
+
+    monkeypatch.setattr(module, "utcnow", lambda: "2026-10-31T23:59:00+00:00")
+    first = direct.service.prepare("admin", direct.body)
+    assert "/2026/10/" in first["target_key"]
+    monkeypatch.setattr(module, "utcnow", lambda: "2026-11-01T00:01:00+00:00")
+    second = direct.service.prepare("admin", direct.body)
+    assert second["id"] == first["id"]
+    assert second["target_key"] == first["target_key"]
+    assert second["physical_key"] == first["physical_key"]
 
 
 def test_collection_directory_import_and_direct_destination(direct):
-    from imagefind.transfer_catalog import directory, resolve_directories
-    from imagefind.collections import create_collection, assign_videos
+    from imagefind.collections import assign_videos
     from imagefind.database import utcnow
+    from imagefind.transfer_catalog import directory, resolve_directories
+
     d = direct
-    request = {'source_id': d.body['source_id'], 'paths': ['旅行/海边', '旅行/海边/日落'], 'collection_id': None, 'parent_id': None}
-    first = resolve_directories(d.service, request)['directories']
-    assert resolve_directories(d.service, request)['directories'] == first
-    cid = first['旅行/海边']['collection_id']
-    pid = first['旅行/海边']['parent_id']
-    assert first['旅行/海边/日落']['parent_id'] != pid
+    request = {
+        "source_id": d.body["source_id"],
+        "paths": ["旅行/海边", "旅行/海边/日落"],
+        "collection_id": None,
+        "parent_id": None,
+    }
+    first = resolve_directories(d.service, request)["directories"]
+    assert resolve_directories(d.service, request)["directories"] == first
+    cid = first["旅行/海边"]["collection_id"]
+    pid = first["旅行/海边"]["parent_id"]
+    assert first["旅行/海边/日落"]["parent_id"] != pid
     with d.services.db.transaction() as conn:
         now = utcnow()
-        for vid in ['root-video', 'group-video']:
-            conn.execute("INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,fingerprint,status,created_at,updated_at) VALUES(?,?,?,?,?,12,'fp','pending',?,?)", (vid, d.body['source_id'], vid+'.mp4', vid+'.mp4', '', now, now))
-        assign_videos(conn, cid, ['group-video'], parent_id=pid, append=True)
-    root = directory(d.service, d.body['source_id'])['items']
-    assert {item['kind'] for item in root} == {'collection', 'video'}
-    assert [item['video_id'] for item in root if item['kind']=='video'] == ['root-video']
-    nested = directory(d.service, d.body['source_id'], cid, pid)['items']
-    assert any(item.get('video_id') == 'group-video' for item in nested)
-    assert any(item['kind'] == 'group' for item in nested)
-    search = directory(d.service, d.body['source_id'], q='group')['items']
-    assert search[0]['location'] == '旅行'
-    plan = d.service.prepare('admin', dict(d.body, directory='', collection_id=cid, collection_parent_id=pid))
-    assert '旅行' not in plan['target_key']
+        for vid in ["root-video", "group-video"]:
+            conn.execute(
+                "INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,"
+                "fingerprint,status,created_at,updated_at) VALUES(?,?,?,?,?,12,'fp',"
+                "'pending',?,?)",
+                (vid, d.body["source_id"], vid + ".mp4", vid + ".mp4", "", now, now),
+            )
+        assign_videos(conn, cid, ["group-video"], parent_id=pid, append=True)
+    root = directory(d.service, d.body["source_id"])["items"]
+    assert {item["kind"] for item in root} == {"collection", "video"}
+    assert [item["video_id"] for item in root if item["kind"] == "video"] == ["root-video"]
+    nested = directory(d.service, d.body["source_id"], cid, pid)["items"]
+    assert any(item.get("video_id") == "group-video" for item in nested)
+    assert any(item["kind"] == "group" for item in nested)
+    search = directory(d.service, d.body["source_id"], q="group")["items"]
+    assert search[0]["location"] == "旅行"
+    plan = d.service.prepare("admin", dict(d.body, directory="", collection_id=cid, collection_parent_id=pid))
+    assert "旅行" not in plan["target_key"]
     import json
+
     with d.services.db.read() as conn:
-        saved = conn.execute('SELECT payload_json FROM direct_transfer_records WHERE id=?', (plan['id'],)).fetchone()
-    assert json.loads(saved['payload_json'])['destination'] == {'collection_id': cid, 'parent_id': pid}
+        saved = conn.execute("SELECT payload_json FROM direct_transfer_records WHERE id=?", (plan["id"],)).fetchone()
+    assert json.loads(saved["payload_json"])["destination"] == {"collection_id": cid, "parent_id": pid}
 
 
 def test_duplicate_still_adds_to_chosen_collection(direct, monkeypatch):
-    from imagefind.collections import create_collection, assign_videos
+    from imagefind.collections import assign_videos, create_collection
     from imagefind.database import utcnow
     from imagefind.transfer_catalog import directory
+
     d = direct
     with d.services.db.transaction() as conn:
         now = utcnow()
-        conn.execute("INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,fingerprint,status,created_at,updated_at) VALUES('dup',?,'existing.mp4','existing.mp4','',12,'fp','pending',?,?)", (d.body['source_id'], now, now))
-        old = create_collection(conn, '旧合集')
-        new = create_collection(conn, '新合集')
-        assign_videos(conn, old, ['dup'], append=True)
-    monkeypatch.setattr(d.service, 'duplicate', lambda *args: {'target_key': 'existing.mp4', 'hash_origin': 'server_verified'})
-    assert d.service.prepare('admin', dict(d.body, collection_id=new))['status'] == 'deduplicated'
+        conn.execute(
+            "INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,"
+            "fingerprint,status,created_at,updated_at) VALUES('dup',?,'existing.mp4',"
+            "'existing.mp4','',12,'fp','pending',?,?)",
+            (d.body["source_id"], now, now),
+        )
+        old = create_collection(conn, "旧合集")
+        new = create_collection(conn, "新合集")
+        assign_videos(conn, old, ["dup"], append=True)
+    monkeypatch.setattr(
+        d.service, "duplicate", lambda *args: {"target_key": "existing.mp4", "hash_origin": "server_verified"}
+    )
+    assert d.service.prepare("admin", dict(d.body, collection_id=new))["status"] == "deduplicated"
     with d.services.db.read() as conn:
-        assert conn.execute("SELECT count(*) AS n FROM collection_videos WHERE video_id='dup'").fetchone()['n'] == 2
-    assert not [item for item in directory(d.service, d.body['source_id'])['items'] if item['kind']=='video']
+        assert conn.execute("SELECT count(*) AS n FROM collection_videos WHERE video_id='dup'").fetchone()["n"] == 2
+    assert not [item for item in directory(d.service, d.body["source_id"])["items"] if item["kind"] == "video"]
 
 
 def test_task_destination_recovery_preserves_physical_file(direct):
     from imagefind.collections import create_collection, create_group
     from imagefind.database import utcnow
+
     d = direct
     with d.services.db.transaction() as conn:
-        cid = create_collection(conn, '旅行')
-        group = create_group(conn, cid, '海边')
-    plan = d.service.prepare('admin', dict(d.body, collection_id=cid, collection_parent_id=group))
+        cid = create_collection(conn, "旅行")
+        group = create_group(conn, cid, "海边")
+    plan = d.service.prepare("admin", dict(d.body, collection_id=cid, collection_parent_id=group))
     with d.services.db.transaction() as conn:
         now = utcnow()
-        conn.execute("INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,fingerprint,status,created_at,updated_at) VALUES('new',?,?,'video.mp4','',12,'fp','pending',?,?)", (d.body['source_id'], plan['target_key'], now, now))
-        conn.execute('DELETE FROM collection_items WHERE id=?', (group,))
-    receipt = d.service.complete(plan['id'], 'admin', {'cloud_file_id':'file', 'ciphertext_sha256':'a'*64})
-    assert receipt['organization_status'] == 'needs_destination'
-    repaired = d.service.set_destination(plan['id'], 'admin', {'collection_id':cid,'parent_id':None})
-    assert repaired['organization_status'] == 'completed'
-    assert repaired['physical_key'] == plan['physical_key']
-    assert repaired['target_key'] == plan['target_key']
+        conn.execute(
+            "INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,"
+            "fingerprint,status,created_at,updated_at) VALUES('new',?,?,'video.mp4','',"
+            "12,'fp','pending',?,?)",
+            (d.body["source_id"], plan["target_key"], now, now),
+        )
+        conn.execute("DELETE FROM collection_items WHERE id=?", (group,))
+    receipt = d.service.complete(plan["id"], "admin", {"cloud_file_id": "file", "ciphertext_sha256": "a" * 64})
+    assert receipt["organization_status"] == "needs_destination"
+    repaired = d.service.set_destination(plan["id"], "admin", {"collection_id": cid, "parent_id": None})
+    assert repaired["organization_status"] == "completed"
+    assert repaired["physical_key"] == plan["physical_key"]
+    assert repaired["target_key"] == plan["target_key"]
 
 
 def test_download_proxy_api_applies_to_links_and_torrents(direct, monkeypatch):
     d = direct
-    d.services.storage.set_writable(d.body['source_id'], True)
-    monkeypatch.setattr(d.services.downloads, 'runtime', lambda: {'available':True,'running':False})
-    monkeypatch.setattr(d.services.downloads, '_check_capacity', lambda: None)
+    d.services.storage.set_writable(d.body["source_id"], True)
+    monkeypatch.setattr(d.services.downloads, "runtime", lambda: {"available": True, "running": False})
+    monkeypatch.setattr(d.services.downloads, "_check_capacity", lambda: None)
+
     async def run():
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=d.app),base_url='http://test',headers=d.headers) as client:
-            response = await client.patch('/api/v1/downloads/proxy',json={'enabled':True,'url':'http://proxy.test:8080','password':'global-secret'})
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=d.app), base_url="http://test", headers=d.headers
+        ) as client:
+            response = await client.patch(
+                "/api/v1/downloads/proxy",
+                json={"enabled": True, "url": "http://proxy.test:8080", "password": "global-secret"},
+            )
             assert response.status_code == 200
-            assert response.json()['has_password']
-            assert 'global-secret' not in response.text
-            task = await client.post('/api/v1/downloads',json={'url':'https://example.test/video.mp4','source_id':d.body['source_id']})
+            assert response.json()["has_password"]
+            assert "global-secret" not in response.text
+            task = await client.post(
+                "/api/v1/downloads", json={"url": "https://example.test/video.mp4", "source_id": d.body["source_id"]}
+            )
             assert task.status_code == 202, task.text
-            tid = task.json()['id']
-            assert d.services.downloads.proxy.options(tid)['all-proxy-passwd'] == 'global-secret'
-            response = await client.patch(f'/api/v1/downloads/{tid}/proxy',json={'mode':'direct'})
+            tid = task.json()["id"]
+            assert d.services.downloads.proxy.options(tid)["all-proxy-passwd"] == "global-secret"
+            response = await client.patch(f"/api/v1/downloads/{tid}/proxy", json={"mode": "direct"})
             assert response.status_code == 200
-            assert d.services.downloads.proxy.options(tid)['all-proxy'] == ''
-            torrent = await client.post('/api/v1/downloads/torrent',data={'source_id':d.body['source_id'],'proxy':'{"mode":"custom","url":"http://task.test:3128","password":"task-secret"}'},files={'file':('test.torrent',b'd4:infod4:name4:testee','application/x-bittorrent')})
+            assert d.services.downloads.proxy.options(tid)["all-proxy"] == ""
+            torrent = await client.post(
+                "/api/v1/downloads/torrent",
+                data={
+                    "source_id": d.body["source_id"],
+                    "proxy": '{"mode":"custom","url":"http://task.test:3128","password":"task-secret"}',
+                },
+                files={"file": ("test.torrent", b"d4:infod4:name4:testee", "application/x-bittorrent")},
+            )
             assert torrent.status_code == 202
-            assert 'task-secret' not in torrent.text
-            assert d.services.downloads.proxy.options(torrent.json()['id'])['all-proxy'] == 'http://task.test:3128'
+            assert "task-secret" not in torrent.text
+            assert d.services.downloads.proxy.options(torrent.json()["id"])["all-proxy"] == "http://task.test:3128"
+
     asyncio.run(run())

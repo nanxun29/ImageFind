@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+test.beforeEach(async({page})=>{await page.route('**/api/v1/videos/page?*',route=>route.fulfill({status:404,json:{detail:'old server'}}))});
 
 function rows(start:number,count:number){return Array.from({length:count},(_,index)=>({id:`video-${start+index}`,
   title:`Video ${start+index}`,display_name:`Video ${start+index}`,tag_items:[],thumbnail_url:null,

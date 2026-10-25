@@ -23,20 +23,34 @@ class Diagnostics:
     def __init__(self) -> None:
         self._guard = threading.Lock()
         self._requests: deque[dict[str, Any]] = deque(maxlen=200)
+        self._sse_requests: deque[dict[str, Any]] = deque(maxlen=50)
+        self._active_sse = 0
         self._loop_lag_ms = 0.0
         self._loop_max_lag_ms = 0.0
 
-    def record_request(self, method: str, path: str, status: int, duration_ms: float) -> None:
+    def record_request(
+        self, method: str, path: str, status: int, duration_ms: float, *, stream_end: str | None = None
+    ) -> None:
         with self._guard:
-            self._requests.append(
+            window = self._sse_requests if _is_streaming_path(path) else self._requests
+            window.append(
                 {
                     "method": method,
                     "path": path,
                     "status": status,
                     "duration_ms": round(duration_ms, 2),
                     "at": time.time(),
+                    **({"stream_end": stream_end} if stream_end is not None else {}),
                 }
             )
+
+    def stream_opened(self) -> None:
+        with self._guard:
+            self._active_sse += 1
+
+    def stream_closed(self) -> None:
+        with self._guard:
+            self._active_sse = max(0, self._active_sse - 1)
 
     async def monitor(self, stopping: asyncio.Event) -> None:
         interval = 1.0
@@ -66,23 +80,27 @@ class Diagnostics:
 
     def status(self) -> dict[str, Any]:
         with self._guard:
-            requests = list(self._requests)
+            ordinary = list(self._requests)
+            streams = list(self._sse_requests)
+            requests = sorted([*ordinary, *streams], key=lambda item: item["at"])
+            active_sse = self._active_sse
             lag = self._loop_lag_ms
             max_lag = self._loop_max_lag_ms
-        durations = sorted(float(item["duration_ms"]) for item in requests)
+        durations = sorted(float(item["duration_ms"]) for item in ordinary)
         p95_index = max(0, math.ceil(len(durations) * 0.95) - 1)
         return {
             "process_rss_bytes": self._rss_bytes(),
             "event_loop_lag_ms": round(lag, 2),
             "event_loop_max_lag_ms": round(max_lag, 2),
-            "request_count_window": len(requests),
+            "request_count_window": len(ordinary),
+            "sse_count_window": len(streams),
+            "sse_active_connections": active_sse,
+            "recent_sse": streams[-20:],
             "request_p95_ms": durations[p95_index] if durations else 0,
             # /v1/events 是长连接 SSE：它的"耗时"等于连接存活时间，会把慢请求指标彻底带偏。
             # 这类流单独分类，不参与 slow_requests。
             "slow_requests": [
-                item
-                for item in requests
-                if item["duration_ms"] >= 1000 and not _is_streaming_path(str(item["path"]))
+                item for item in requests if item["duration_ms"] >= 1000 and not _is_streaming_path(str(item["path"]))
             ][-30:],
             "recent_errors": [item for item in requests if item["status"] >= 500][-20:],
         }
@@ -145,6 +163,9 @@ class ObservabilityMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        streaming = _is_streaming_path(str(scope.get("path", "")))
+        if streaming:
+            self.diagnostics.stream_opened()
         started = time.monotonic()
         status = 500
 
@@ -158,13 +179,23 @@ class ObservabilityMiddleware:
                 message = {**message, "headers": headers}
             await send(message)
 
+        stream_end = "completed"
         try:
             await self.app(scope, receive, observed)
+        except asyncio.CancelledError:
+            stream_end = "cancelled"
+            raise
+        except Exception:
+            stream_end = "error"
+            raise
         finally:
+            if streaming:
+                self.diagnostics.stream_closed()
             duration_ms = (time.monotonic() - started) * 1000
             self.diagnostics.record_request(
                 str(scope.get("method") or ""),
                 str(scope.get("path") or "")[:500],
                 status,
                 duration_ms,
+                stream_end=stream_end if streaming else None,
             )

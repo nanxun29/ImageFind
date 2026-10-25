@@ -304,8 +304,7 @@ class AuthService:
             session_expires = datetime.fromisoformat(row["expires_at"])
             expires = min(session_expires, now + timedelta(hours=self.GATEWAY_MEDIA_TOKEN_HOURS))
             conn.execute(
-                "INSERT INTO gateway_media_tokens(token_hash,session_token_hash,expires_at,created_at) "
-                "VALUES(?,?,?,?)",
+                "INSERT INTO gateway_media_tokens(token_hash,session_token_hash,expires_at,created_at) VALUES(?,?,?,?)",
                 (self._digest(token), session_hash, expires.isoformat(), now.isoformat()),
             )
             conn.execute(
@@ -436,9 +435,7 @@ class AuthService:
             conn.execute("UPDATE api_tokens SET revoked_at=? WHERE id=?", (utcnow(), token_id))
         with self._auth_cache_lock:
             self._api_token_cache = {
-                digest: cached
-                for digest, cached in self._api_token_cache.items()
-                if cached[1]["id"] != token_id
+                digest: cached for digest, cached in self._api_token_cache.items() if cached[1]["id"] != token_id
             }
         with self._token_usage_lock:
             self._token_usage_pending.pop(token_id, None)

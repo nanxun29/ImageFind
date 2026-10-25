@@ -3,6 +3,7 @@ import 'overlay_sheet.dart';
 import 'dart:async';
 import 'update_coalescing.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'models.dart';
@@ -78,7 +79,8 @@ class PlayerSurface extends StatefulWidget {
   State<PlayerSurface> createState() => _PlayerSurfaceState();
 }
 
-class _PlayerSurfaceState extends State<PlayerSurface> {
+class _PlayerSurfaceState extends State<PlayerSurface>
+    with WidgetsBindingObserver {
   late Stream<Duration> _positions;
   void _bindPositions() {
     _positions = sampleLatest(
@@ -125,13 +127,56 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   BoxFit _fit = BoxFit.contain;
   bool _adjustPicture = false;
   double _zoom = 1, _panX = 0, _panY = 0;
+  static const _display = MethodChannel('imagefind/display');
+  double _brightness = .5;
+  bool _brightnessReady = false;
+  bool _brightnessAdjusted = false;
+  bool _gestureLeft = false;
+  double _gestureLevel = 0;
+  double _gestureStartMs = 0;
+
+  Future<void> _readBrightness({bool preserve = false}) async {
+    try {
+      final value = await _display.invokeMethod<double>('brightness');
+      if (mounted && value != null) {
+        if (!preserve) _brightness = value;
+        _brightnessReady = true;
+      }
+    } on PlatformException catch (_) {
+      // A failed native control is reported if the user tries to adjust it.
+    } on MissingPluginException catch (_) {}
+  }
+
+  Future<void> _setBrightness(double value) async {
+    try {
+      await _display.invokeMethod<void>('setBrightness', value);
+      _brightnessAdjusted = true;
+    } on PlatformException catch (_) {
+      if (mounted) _flash('无法调整亮度，请使用系统亮度设置');
+    } on MissingPluginException catch (_) {
+      if (mounted) _flash('当前设备不支持调节亮度');
+    }
+  }
+
+  Future<void> _restoreBrightness() async {
+    try {
+      await _display.invokeMethod<void>('restoreBrightness');
+    } on PlatformException catch (_) {
+    } on MissingPluginException catch (_) {}
+  }
+
+  double _gestureDx = 0;
+  double _gestureDy = 0;
+  bool? _horizontalGesture;
   String? _hint;
   Timer? _hintTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _listenBuffering();
+    unawaited(_readBrightness());
     _quarterTurns = widget.rotationTurns;
     _bindPositions();
     _armHide();
@@ -139,11 +184,28 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _hide?.cancel();
+    if (_brightnessReady) unawaited(_restoreBrightness());
     _bufferingSubscription?.cancel();
     _hintTimer?.cancel();
     if (_boost) unawaited(widget.player.setRate(_restoreRate));
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_brightnessAdjusted) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      unawaited(_restoreBrightness());
+    } else if (state == AppLifecycleState.resumed) {
+      unawaited(
+        _readBrightness(preserve: true).then((_) async {
+          if (mounted) await _setBrightness(_brightness);
+        }),
+      );
+    }
   }
 
   void _armHide() {
@@ -469,28 +531,97 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             child: LayoutBuilder(
               builder: (context, constraints) => GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onScaleStart: !_locked && _adjustPicture
-                    ? (_) => _hide?.cancel()
-                    : null,
-                onScaleUpdate: !_locked && _adjustPicture
-                    ? (details) => setState(() {
-                        _panX =
-                            (_panX +
-                                    details.focalPointDelta.dx /
-                                        constraints.maxWidth *
-                                        2)
-                                .clamp(-1.0, 1.0);
-                        _panY =
-                            (_panY +
-                                    details.focalPointDelta.dy /
-                                        constraints.maxHeight *
-                                        2)
-                                .clamp(-1.0, 1.0);
-                      })
-                    : null,
-                onScaleEnd: !_locked && _adjustPicture
-                    ? (_) => _armHide()
-                    : null,
+                onScaleStart: _locked
+                    ? null
+                    : (details) {
+                        _hide?.cancel();
+                        _gestureLeft =
+                            details.localFocalPoint.dx <
+                            constraints.maxWidth / 2;
+                        _gestureLevel = _gestureLeft
+                            ? _brightness
+                            : widget.player.state.volume / 100;
+                        _gestureStartMs =
+                            (widget.player.state.position.inMilliseconds +
+                                    widget.positionOffsetMs)
+                                .toDouble();
+                        _gestureDx = 0;
+                        _gestureDy = 0;
+                        _horizontalGesture = null;
+                      },
+                onScaleUpdate: _locked
+                    ? null
+                    : (details) {
+                        if (_adjustPicture) {
+                          setState(() {
+                            _panX =
+                                (_panX +
+                                        details.focalPointDelta.dx /
+                                            constraints.maxWidth *
+                                            2)
+                                    .clamp(-1.0, 1.0);
+                            _panY =
+                                (_panY +
+                                        details.focalPointDelta.dy /
+                                            constraints.maxHeight *
+                                            2)
+                                    .clamp(-1.0, 1.0);
+                          });
+                          return;
+                        }
+                        if (details.pointerCount != 1) return;
+                        _gestureDx += details.focalPointDelta.dx;
+                        _gestureDy += details.focalPointDelta.dy;
+                        if (_horizontalGesture == null &&
+                            (_gestureDx.abs() >= 8 || _gestureDy.abs() >= 8)) {
+                          _horizontalGesture =
+                              _gestureDx.abs() > _gestureDy.abs();
+                        }
+                        if (_horizontalGesture == false) {
+                          final level =
+                              (_gestureLevel -
+                                      _gestureDy / constraints.maxHeight)
+                                  .clamp(0.0, 1.0);
+                          if (_gestureLeft) {
+                            if (!_brightnessReady) {
+                              _flash('当前设备不支持调节亮度');
+                              return;
+                            }
+                            _brightness = level;
+                            unawaited(_setBrightness(level));
+                          } else {
+                            unawaited(widget.player.setVolume(level * 100));
+                          }
+                          _flash(
+                            '${_gestureLeft ? '亮度' : '音量'} ${(level * 100).round()}%',
+                          );
+                          return;
+                        }
+                        if (_horizontalGesture != true ||
+                            _duration <= Duration.zero)
+                          return;
+                        final target =
+                            (_gestureStartMs +
+                                    _gestureDx / constraints.maxWidth * 120000)
+                                .clamp(0, _duration.inMilliseconds)
+                                .toDouble();
+                        setState(() => _scrubbing = target);
+                        _flash('跳转至 ${formatDuration(target.round())}');
+                      },
+                onScaleEnd: _locked
+                    ? null
+                    : (_) {
+                        final target = _scrubbing;
+                        setState(() => _scrubbing = null);
+                        if (!_adjustPicture && target != null) {
+                          unawaited(
+                            (widget.onSeek ?? widget.player.seek)(
+                              Duration(milliseconds: target.round()),
+                            ),
+                          );
+                        }
+                        _armHide();
+                      },
                 onTap: () {
                   setState(() {
                     _visible = _locked ? true : !_visible;
@@ -559,17 +690,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 ),
               ),
             ),
-          if (_locked && _visible)
-            Positioned(
-              left: 12,
-              top: 48,
-              child: _button(Icons.lock_open, '解锁播放器', () {
-                setState(() {
-                  _locked = false;
-                  _visible = true;
-                });
-                _armHide();
-              }),
+          if (_visible)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: _button(
+                  _locked ? Icons.lock_open : Icons.lock_outline,
+                  _locked ? '解锁播放器' : '锁定播放器',
+                  () {
+                    _boostEnd();
+                    setState(() {
+                      _locked = !_locked;
+                      _visible = true;
+                      _informationOpen = false;
+                    });
+                  },
+                ),
+              ),
             ),
           StreamBuilder<bool>(
             stream: widget.player.stream.buffering,
@@ -583,7 +721,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                     child: Center(
                       child: Container(
                         padding: const EdgeInsets.all(10),
-                        color: Colors.black54,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -707,15 +844,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                               ),
                             ),
                           ),
-                          _button(Icons.lock_outline, '锁定播放器', () {
-                            _boostEnd();
-                            setState(() {
-                              _locked = true;
-                              _visible = true;
-                              _informationOpen = false;
-                            });
-                            _armHide();
-                          }),
                           _button(Icons.more_horiz, '更多', () {
                             _hide?.cancel();
                             setState(
@@ -727,72 +855,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                       ),
                     ),
                   ),
-                  if (!widget.loading &&
-                      !widget.qualityBusy &&
-                      widget.error == null &&
-                      !widget.player.state.buffering)
-                    Positioned(
-                      top: 48,
-                      bottom: 76,
-                      left: 0,
-                      right: 0,
-                      child: Center(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (widget.collectionPlayback)
-                              IconButton(
-                                tooltip: '上一集',
-                                onPressed: widget.onPrevious,
-                                color: Colors.white,
-                                disabledColor: Colors.white38,
-                                icon: const Icon(Icons.skip_previous),
-                                constraints: const BoxConstraints(
-                                  minWidth: 48,
-                                  minHeight: 48,
-                                ),
-                              )
-                            else
-                              _button(
-                                Icons.replay_10,
-                                '后退 10 秒',
-                                () => _seek(-10),
-                              ),
-                            const SizedBox(width: 20),
-                            StreamBuilder<bool>(
-                              stream: widget.player.stream.playing,
-                              initialData: widget.player.state.playing,
-                              builder: (context, snapshot) => _button(
-                                snapshot.data == true
-                                    ? Icons.pause
-                                    : Icons.play_arrow,
-                                snapshot.data == true ? '暂停' : '播放',
-                                () => unawaited(widget.player.playOrPause()),
-                              ),
-                            ),
-                            const SizedBox(width: 20),
-                            if (widget.collectionPlayback)
-                              IconButton(
-                                tooltip: '下一集',
-                                onPressed: widget.onNext,
-                                color: Colors.white,
-                                disabledColor: Colors.white38,
-                                icon: const Icon(Icons.skip_next),
-                                constraints: const BoxConstraints(
-                                  minWidth: 48,
-                                  minHeight: 48,
-                                ),
-                              )
-                            else
-                              _button(
-                                Icons.forward_10,
-                                '快进 10 秒',
-                                () => _seek(10),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
                   Align(
                     alignment: Alignment.bottomCenter,
                     child: DecoratedBox(
@@ -856,6 +918,27 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                                 ),
                                 Row(
                                   children: [
+                                    StreamBuilder<bool>(
+                                      stream: widget.player.stream.playing,
+                                      initialData: widget.player.state.playing,
+                                      builder: (context, snapshot) => _button(
+                                        snapshot.data == true
+                                            ? Icons.pause
+                                            : Icons.play_arrow,
+                                        snapshot.data == true ? '暂停' : '播放',
+                                        () => unawaited(
+                                          widget.player.playOrPause(),
+                                        ),
+                                      ),
+                                    ),
+                                    if (widget.collectionPlayback) ...[
+                                      IconButton(
+                                        tooltip: '下一集',
+                                        onPressed: widget.onNext,
+                                        color: Colors.white,
+                                        icon: const Icon(Icons.skip_next),
+                                      ),
+                                    ],
                                     Expanded(
                                       child: Text(
                                         '${formatDuration(position.round())} / ${duration > 0 ? formatDuration(duration) : "--:--"}',
@@ -866,7 +949,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                                         ),
                                       ),
                                     ),
-                                    if (viewport.maxWidth < 360 ||
+                                    if (widget.collectionPlayback ||
+                                        viewport.maxWidth < 440 ||
                                         MediaQuery.textScalerOf(
                                               context,
                                             ).scale(12) >

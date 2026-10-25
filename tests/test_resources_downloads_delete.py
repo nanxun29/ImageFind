@@ -187,9 +187,7 @@ def test_resource_api_and_aria2_unavailable(tmp_path: Path, monkeypatch):
             assert status.json()["database"]["engine"] == "postgresql"
             assert status.json()["database"]["journal_mode"] == "server"
             assert status.json()["database"]["writer_queue_depth"] >= 0
-            paused = await client.patch(
-                "/api/v1/system/resources", headers=headers, json={"manual_pause": True}
-            )
+            paused = await client.patch("/api/v1/system/resources", headers=headers, json={"manual_pause": True})
             assert paused.json()["manual_pause"] is True
             invalid = await client.patch(
                 "/api/v1/system/resources",
@@ -403,9 +401,7 @@ def test_aria2_rejects_files_outside_its_private_staging_tree(tmp_path: Path):
     outside = tmp_path / "outside.mp4"
     outside.write_bytes(b"video")
     try:
-        app.state.services.downloads._safe_files(
-            task_dir, [{"path": str(outside), "selected": "true"}]
-        )
+        app.state.services.downloads._safe_files(task_dir, [{"path": str(outside), "selected": "true"}])
     except ValueError as exc:
         assert "暂存目录之外" in str(exc)
     else:
@@ -715,8 +711,7 @@ def test_video_delete_moves_source_to_recoverable_trash(tmp_path: Path):
             (video_id, str(thumbnail), pack_vector([1.0, 0.0]), now),
         )
         conn.execute(
-            "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,updated_at) "
-            "VALUES(?,1,1,500,0,?)",
+            "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,updated_at) VALUES(?,1,1,500,0,?)",
             (video_id, now),
         )
 
@@ -757,10 +752,13 @@ def test_video_delete_moves_source_to_recoverable_trash(tmp_path: Path):
 
     asyncio.run(restore_request())
     with app.state.services.db.read() as conn:
-        assert conn.execute(
-            "SELECT 1 FROM video_tombstones WHERE source_id=? AND source_key='movie.mp4'",
-            (source_id,),
-        ).fetchone() is None
+        assert (
+            conn.execute(
+                "SELECT 1 FROM video_tombstones WHERE source_id=? AND source_key='movie.mp4'",
+                (source_id,),
+            ).fetchone()
+            is None
+        )
 
 
 def test_video_delete_preserves_people_that_still_have_faces(tmp_path: Path):
@@ -884,9 +882,7 @@ def test_video_delete_restores_cancelled_jobs_when_later_stage_fails(tmp_path: P
     asyncio.run(scenario())
     with app.state.services.db.read() as conn:
         video = conn.execute("SELECT available,status FROM videos WHERE id=?", (video_id,)).fetchone()
-        job = conn.execute(
-            "SELECT status,cancel_requested,finished_at FROM jobs WHERE id=?", (job_id,)
-        ).fetchone()
+        job = conn.execute("SELECT status,cancel_requested,finished_at FROM jobs WHERE id=?", (job_id,)).fetchone()
         trash = conn.execute("SELECT 1 FROM trash WHERE original_key='movie.mp4'").fetchone()
     assert dict(video) == {"available": 1, "status": "pending"}
     assert dict(job) == {"status": "queued", "cancel_requested": 0, "finished_at": None}
@@ -919,8 +915,7 @@ def test_library_only_delete_tombstone_prevents_scan_resurrection(tmp_path: Path
     with app.state.services.db.read() as conn:
         assert conn.execute("SELECT 1 FROM videos WHERE source_key='ghost.mp4'").fetchone() is None
         tombstone = conn.execute(
-            "SELECT video_id,source_deleted FROM video_tombstones "
-            "WHERE source_id=? AND source_key='ghost.mp4'",
+            "SELECT video_id,source_deleted FROM video_tombstones WHERE source_id=? AND source_key='ghost.mp4'",
             (source_id,),
         ).fetchone()
     assert dict(tombstone) == {"video_id": video_id, "source_deleted": 0}
@@ -930,10 +925,13 @@ def test_library_only_delete_tombstone_prevents_scan_resurrection(tmp_path: Path
     app.state.services.scanner.refresh_path("explicit-refresh", source_id, "ghost.mp4")
     with app.state.services.db.read() as conn:
         assert conn.execute("SELECT 1 FROM videos WHERE source_key='ghost.mp4'").fetchone()
-        assert conn.execute(
-            "SELECT 1 FROM video_tombstones WHERE source_id=? AND source_key='ghost.mp4'",
-            (source_id,),
-        ).fetchone() is None
+        assert (
+            conn.execute(
+                "SELECT 1 FROM video_tombstones WHERE source_id=? AND source_key='ghost.mp4'",
+                (source_id,),
+            ).fetchone()
+            is None
+        )
 
 
 def test_stale_visible_deleting_videos_are_hidden_on_recovery(tmp_path: Path):
@@ -967,9 +965,7 @@ def test_legacy_delete_jobs_are_migrated_synchronously(tmp_path: Path):
     app.state.services.scanner.refresh_path("refresh", source_id, "movie.mp4")
     with app.state.services.db.read() as conn:
         video_id = conn.execute("SELECT id FROM videos WHERE source_key='movie.mp4'").fetchone()[0]
-    legacy = app.state.services.jobs.enqueue(
-        "delete_video", {"video_id": video_id}, dedupe_key=f"delete:{video_id}"
-    )
+    legacy = app.state.services.jobs.enqueue("delete_video", {"video_id": video_id}, dedupe_key=f"delete:{video_id}")
 
     app.state.services._migrate_legacy_deletes()
 

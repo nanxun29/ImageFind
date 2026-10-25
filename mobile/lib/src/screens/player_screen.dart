@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../api.dart';
@@ -15,6 +16,8 @@ import '../media_engine.dart';
 import '../models.dart';
 import '../playback_information.dart';
 import '../player_surface.dart';
+import '../playback_resume.dart';
+import '../playback_readiness.dart';
 import '../playback_quality.dart';
 import '../offline_actions.dart';
 import '../offline_database.dart';
@@ -30,12 +33,16 @@ class PlayerScreen extends ConsumerStatefulWidget {
     super.key,
     required this.videoId,
     this.initialVideo,
-    this.startMs = 0,
+    this.queue = const [],
+    this.startMs,
     this.collectionId,
+    this.offlineOnly = false,
   });
+  final bool offlineOnly;
   final String videoId;
   final VideoRecord? initialVideo;
-  final int startMs;
+  final List<VideoRecord> queue;
+  final int? startMs;
   final String? collectionId;
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
@@ -43,6 +50,8 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen>
     with WidgetsBindingObserver {
+  SharedPreferences? _progressPreferences;
+  String? _progressKey;
   late Player _player;
   late VideoController _controller;
   StreamSubscription<String>? _errorSubscription;
@@ -106,6 +115,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _switchingRenderer = false;
   String? _playbackError;
   Media? _currentMedia;
+  PlaybackReadiness? _readiness;
+  bool _bufferConfigured = false;
+  DateTime? _mediaOpenedAt;
+  DateTime? _mediaReadyAt;
   Timer? _firstFrameTimer;
 
   /// 0 = 收藏时刻，1 = 详情。
@@ -116,6 +129,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _video = widget.initialVideo;
+    _episodes = List.of(widget.queue);
     if (widget.collectionId != null) unawaited(_loadEpisodes());
     _favorited = _video?.favorited ?? false;
     WidgetsBinding.instance.addPostFrameCallback((_) => _initialize());
@@ -124,6 +138,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _initialize() async {
     try {
       final api = ref.read(apiProvider);
+      _progressPreferences = await SharedPreferences.getInstance();
+      _progressKey = 'playback:${api.serverRoot}:${widget.videoId}';
       _preferredRoute =
           await ref.read(secureStorageProvider).read(key: _routeKey) ??
           'direct';
@@ -147,9 +163,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           offline != null &&
           await File(offline.localPath).exists();
       if (!mounted) return;
+      if (widget.offlineOnly && !useOffline) {
+        throw StateError('本机缓存不可用，请联网后重新下载');
+      }
       if (!useOffline) {
         try {
           _video = await api.video(widget.videoId);
+          if (api.networkUnavailable.value) {
+            throw StateError('当前离线，此视频尚未下载到本机。请联网后播放或下载。');
+          }
         } catch (error) {
           if (offlineError != null) {
             throw StateError('离线存储暂不可用，且无法连接服务器。请联网后重试');
@@ -158,6 +180,19 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         }
       }
       if (!mounted) return;
+      Map<String, dynamic>? cachedProgress, pendingProgress;
+      if (useOffline && api.offlineNamespace != null) {
+        cachedProgress = await api.offlineCatalog?.record(
+          api.offlineNamespace!,
+          widget.videoId,
+        );
+        pendingProgress = await api.offlineCatalog?.progress(
+          api.offlineNamespace!,
+          widget.videoId,
+        );
+        if (_video == null && cachedProgress != null)
+          _video = VideoRecord.fromJson(cachedProgress);
+      }
       _video ??= VideoRecord(
         id: widget.videoId,
         title: offline?.title ?? '视频详情',
@@ -198,8 +233,27 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         }
       }
       if (!mounted) return;
-      if (widget.startMs > 0)
-        await _seekSource(Duration(milliseconds: widget.startMs));
+      final resumeMs = playbackResumeMs(
+        requestedMs: widget.startMs,
+        savedMs: useOffline
+            ? ((pendingProgress?['position_ms'] as num?)?.toInt() ??
+                  (cachedProgress?['progress_ms'] as num?)?.toInt() ??
+                  _progressPreferences?.getInt(_progressKey!) ??
+                  0)
+            : _video!.progressMs,
+        completed: useOffline
+            ? (pendingProgress != null
+                  ? pendingProgress['completed'] == 1
+                  : cachedProgress?['completed'] == true ||
+                        cachedProgress?['completed'] == 1)
+            : _video!.completed,
+        durationMs: _video!.durationMs > 0
+            ? _video!.durationMs
+            : _player.state.duration.inMilliseconds,
+      );
+      if (resumeMs > 0) {
+        await _seekSource(Duration(milliseconds: resumeMs));
+      }
       _progressTimer = Timer.periodic(
         const Duration(seconds: 15),
         (_) => _saveProgress(),
@@ -248,8 +302,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     unawaited(_saveProgress());
     final video = _episodes[next];
     context.pushReplacement(
-      '/player/${video.id}?collection=${Uri.encodeComponent(widget.collectionId!)}',
-      extra: video,
+      '/player/${video.id}${widget.collectionId == null ? '' : '?collection=${Uri.encodeComponent(widget.collectionId!)}'}',
+      extra: PlaybackListEntry(video, _episodes),
     );
   }
 
@@ -500,6 +554,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             resumePlaying: true,
           ),
         );
+      } else if (completed) {
+        unawaited(_saveProgress(completed: true));
       }
     });
     _errorSubscription = _player.stream.error.listen((message) {
@@ -551,6 +607,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
     try {
       _surfaceOutput = surface;
+      _bufferConfigured = false;
+      _readiness?.dispose();
       _player = Player(
         configuration: const PlayerConfiguration(bufferSize: 32 * 1024 * 1024),
       );
@@ -706,30 +764,57 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _openMedia(Media media, {bool play = true}) async {
     _currentMedia = media;
     final generation = ++_mediaGeneration;
+    _readiness?.dispose();
     _firstFrameTimer?.cancel();
-    _firstFrameTimer = Timer(const Duration(seconds: 18), () {
-      if (mounted) setState(() => _playbackError = '视频尚未显示画面，可重试或切换兼容解码');
-    });
-    unawaited(
-      Future.wait([
-            _controller.waitUntilFirstFrameRendered,
-            // The native resize/texture callback can precede a failing video output.
-            // Require actual playback progress too, including after opening again.
-            _player.stream.position.firstWhere(
-              (value) => value > Duration.zero || !_player.state.playing,
-            ),
-          ])
-          .then((_) {
-            if (generation == _mediaGeneration) {
-              _firstFrameTimer?.cancel();
-              if (mounted && _playbackError == '视频尚未显示画面，可重试或切换兼容解码') {
-                setState(() => _playbackError = null);
-              }
-            }
-          })
-          .catchError((Object _) {}),
+    _mediaOpenedAt = DateTime.now();
+    _mediaReadyAt = null;
+    if (!_bufferConfigured && _player.platform is NativePlayer) {
+      final native = _player.platform as NativePlayer;
+      // media_kit otherwise enables disk cache. Keep this bounded memory buffer
+      // independent of device storage throughput and whole-file download size.
+      for (final entry in {
+        'cache-on-disk': 'no',
+        'demuxer-max-back-bytes': '8388608',
+        'cache-pause-wait': '1',
+      }.entries) {
+        await native
+            .setProperty(entry.key, entry.value)
+            .timeout(const Duration(seconds: 10));
+      }
+      _bufferConfigured = true;
+    }
+    if (!mounted || generation != _mediaGeneration) return;
+    _readiness = PlaybackReadiness(
+      positions: _player.stream.position,
+      durations: _player.stream.duration,
+      firstFrame: _controller.waitUntilFirstFrameRendered,
+      play: play,
+      onReady: () {
+        if (mounted && generation == _mediaGeneration) {
+          _mediaReadyAt = DateTime.now();
+          setState(() {
+            _loading = false;
+            if (_playbackError == '视频尚未显示画面，可重试或切换兼容解码') _playbackError = null;
+          });
+        }
+      },
+      onTimeout: () {
+        if (mounted && generation == _mediaGeneration)
+          setState(() {
+            _loading = false;
+            _playbackError = '视频尚未显示画面，可重试或切换兼容解码';
+          });
+      },
     );
-    await _player.open(media, play: play);
+    await _player
+        .open(media, play: play)
+        .timeout(
+          const Duration(seconds: 25),
+          onTimeout: () {
+            if (generation == _mediaGeneration && _mediaReadyAt != null) return;
+            throw const ApiException('播放器打开超时，请重试或切换播放方式');
+          },
+        );
   }
 
   Future<void> _openHlsFallback({Duration? position}) async {
@@ -891,11 +976,35 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   Future<void> _saveProgress({bool completed = false}) async {
     if (_video == null || !_engineReady || _switchingRenderer) return;
+    final position = _sourcePosition.inMilliseconds;
+    final session = _qualityClient?.active;
+    final finished =
+        completed ||
+        (_player.state.completed &&
+            (session == null || position >= session.durationMs - 500));
+    // Capture dependencies before awaiting, including when called by dispose.
+    final api = ref.read(apiProvider);
     try {
-      await ref.read(apiProvider).updateVideoState(widget.videoId, {
-        'progress_ms': _sourcePosition.inMilliseconds,
-        if (completed) 'completed': true,
-      });
+      if (_progressKey != null) {
+        await _progressPreferences?.setInt(
+          _progressKey!,
+          finished ? 0 : position,
+        );
+      }
+    } catch (_) {}
+    try {
+      if (_offlinePlayback &&
+          api.offlineNamespace != null &&
+          api.offlineCatalog != null) {
+        await api.offlineCatalog!.queueProgress(
+          api.offlineNamespace!,
+          widget.videoId,
+          position,
+          finished,
+        );
+      } else {
+        await api.rememberPlayback(widget.videoId, position, finished);
+      }
     } catch (_) {}
   }
 
@@ -923,6 +1032,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final qualityClient = _qualityClient;
     if (qualityClient != null) unawaited(qualityClient.close());
     _firstFrameTimer?.cancel();
+    _readiness?.dispose();
+    _mediaGeneration++;
     _errorSubscription?.cancel();
     _outputErrors?.cancel();
     _videoDimensions?.cancel();
@@ -958,6 +1069,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ? '${state.width} × ${state.height}'
           : '待播放器读取',
       '时长': formatDuration(video?.durationMs ?? 0),
+      '打开至首帧': _mediaOpenedAt != null && _mediaReadyAt != null
+          ? '${_mediaReadyAt!.difference(_mediaOpenedAt!).inMilliseconds} ms'
+          : '等待首帧与播放进度',
+      '播放器缓存': '32 MB 内存缓冲，关闭磁盘缓存',
       '编码': video?.codec.isNotEmpty == true ? video!.codec : '未知',
       '原视频码率': bitrate > 0
           ? formatBitrate(bitrate)
@@ -1015,7 +1130,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             onRoute: _offlinePlayback
                 ? null
                 : (value) => unawaited(_switchRoute(value)),
-            collectionPlayback: widget.collectionId != null,
+            collectionPlayback:
+                widget.collectionId != null || widget.queue.length > 1,
             onPrevious: _episodes.indexWhere((v) => v.id == widget.videoId) > 0
                 ? () => _episode(-1)
                 : null,
@@ -1153,6 +1269,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       await ref.read(apiProvider).updateVideoState(widget.videoId, {
         'favorited': next,
       });
+      if (mounted) showMessage(context, next ? '已收藏' : '已取消收藏');
     } on ApiException catch (error) {
       if (mounted) {
         setState(() => _favorited = !next);

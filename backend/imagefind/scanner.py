@@ -295,16 +295,26 @@ class Scanner:
                             now,
                         ),
                     )
-                if transfer_destination and transfer_destination.get('detach_all'):
+                if transfer_destination and transfer_destination.get("detach_all"):
                     assign_videos(conn, None, [video_id])
-                if transfer_destination and transfer_destination.get('collection_id'):
+                if transfer_destination and transfer_destination.get("collection_id"):
                     from .transfer_catalog import validate_destination
+
                     try:
-                        validate_destination(conn, transfer_destination['collection_id'], transfer_destination.get('parent_id'))
+                        validate_destination(
+                            conn, transfer_destination["collection_id"], transfer_destination.get("parent_id")
+                        )
                     except (ValueError, LookupError):
                         pass
                     else:
-                        assign_videos(conn, transfer_destination['collection_id'], [video_id], parent_id=transfer_destination.get('parent_id'), append=True, move_existing=True)
+                        assign_videos(
+                            conn,
+                            transfer_destination["collection_id"],
+                            [video_id],
+                            parent_id=transfer_destination.get("parent_id"),
+                            append=True,
+                            move_existing=True,
+                        )
                 ensure_inferred_metadata(conn, video_id, item.display_name)
                 if not (existing and preserve_index):
                     self.jobs.enqueue(

@@ -39,12 +39,35 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [apiProvider.overrideWithValue(HomeApi())],
+          overrides: [
+            apiProvider.overrideWithValue(HomeApi()),
+            profileProvider.overrideWith(
+              (ref) async => {
+                'nickname': '验收',
+                'avatar': {'text': '验'},
+              },
+            ),
+          ],
           child: const MaterialApp(home: HomeScreen()),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('南'), width < 600 ? findsOneWidget : findsNothing);
+      expect(
+        find.byType(AccountAvatar),
+        width < 600 ? findsOneWidget : findsNothing,
+      );
+      expect(find.text('南'), findsNothing);
+      if (width < 600) {
+        final touch = find
+            .ancestor(
+              of: find.byType(AccountAvatar),
+              matching: find.byType(InkWell),
+            )
+            .first;
+        expect(tester.getSize(touch).width, greaterThanOrEqualTo(48));
+        expect(tester.getSize(touch).height, greaterThanOrEqualTo(48));
+      }
+      expect(find.text('验'), width < 600 ? findsOneWidget : findsNothing);
       expect(tester.takeException(), isNull);
     });
   }

@@ -77,7 +77,22 @@ cp -R "$PROJECT_ROOT/frontend/dist/." "$STAGE/app/frontend/"
 cp -p "$PROJECT_ROOT/vendor/libOpenCL.so.1" "$STAGE/app/bin/libOpenCL.so.1"
 cp -p "$PROJECT_ROOT/requirements/runtime-core.txt" "$STAGE/app/runtime/runtime-core.txt"
 cp -p "$PROJECT_ROOT/requirements/runtime-ai/"*.txt "$STAGE/app/runtime/ai/"
-cp -p "$WHEEL_CACHE/"*.whl "$STAGE/app/runtime/wheels/"
+"$PYTHON_BIN" - "$PROJECT_ROOT/requirements/runtime-core.txt" "$WHEEL_CACHE" "$STAGE/app/runtime/wheels" <<'PYWHEELS'
+import pathlib, re, shutil, sys
+lock, cache, target = map(pathlib.Path, sys.argv[1:])
+normalize = lambda name: re.sub(r"[-_.]+", "-", name).lower()
+for line in lock.read_text().splitlines():
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    match = re.fullmatch(r"([A-Za-z0-9_.-]+)(?:\[[^]]+\])?==([^\s]+)", line)
+    if not match:
+        raise SystemExit(f"Unsupported core lock entry: {line}")
+    name, version = match.groups()
+    wheels = [p for p in cache.glob("*.whl") if normalize(p.name.split("-")[0]) == normalize(name) and p.name.split("-")[1] == version]
+    if len(wheels) != 1:
+        raise SystemExit(f"Expected exactly one target wheel for {name}=={version}, got {len(wheels)}")
+    shutil.copy2(wheels[0], target / wheels[0].name)
+PYWHEELS
 cp -p "$WHEEL_BUILD_ROOT/"imagefind-*.whl "$STAGE/app/runtime/"
 STAGED_APP_WHEEL=""
 for candidate in "$STAGE/app/runtime/"imagefind-*.whl; do

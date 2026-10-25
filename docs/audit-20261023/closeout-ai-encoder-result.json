@@ -1,0 +1,8 @@
+{
+  "torch": "2.14.1+cpu",
+  "transformers": "5.5.0",
+  "text_encoder_verified": true,
+  "image_encoder_verified": true,
+  "xlm_roberta_verified": true,
+  "fixture": "tiny locally initialized encoders; no production model weights"
+}

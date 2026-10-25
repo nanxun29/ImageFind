@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import {DuplicateSuggestionsPanel,type DuplicatePanelProps} from './DuplicateSuggestionsPanel';
 import { api } from "../api";
 
 type Migration = { status: string; progress: number; error?: string; target: string; categories: string[]; cleaned?: boolean };
@@ -6,7 +7,7 @@ type Locations = { target_root: string; categories: Array<{ id: string; label: s
 type HashStatus = { total: number; verified: number; paused: boolean; job?: { status: string; message?: string; error?: string } };
 const size = (bytes: number) => `${(bytes / 1024**3).toFixed(2)} GB`;
 
-export function StorageLocationsPanel() {
+export function StorageLocationsPanel(props:DuplicatePanelProps) {
   const [value, setValue] = useState<Locations>();
   const [hashes, setHashes] = useState<HashStatus>();
   const [target, setTarget] = useState("");
@@ -17,6 +18,8 @@ export function StorageLocationsPanel() {
   const load = useCallback(async () => {
     try {
       const data = await api<Locations>("/storage/locations");
+      if(!data || !Array.isArray(data.categories))throw new Error("无法读取存储位置，请更新服务器或重试");
+      setError("");
       setValue(data);
       setTarget(current => current || data.target_root);
       if (!["waiting","copying"].includes(data.migration?.status || "")) {
@@ -50,6 +53,7 @@ export function StorageLocationsPanel() {
       {migration?.status === "completed" && !migration.cleaned && <button className="secondary" disabled={busy} onClick={() => void perform("/storage/locations/cleanup")}>校验并清理旧副本</button>}
     </div>
     {migration && <div role="status"><p>{migration.status === "waiting" ? "正在等待文件释放，新的文件操作已暂停" : migration.status === "copying" ? "正在复制并校验文件" : migration.status === "completed" ? (migration.cleaned ? "迁移完成，旧副本已清理" : "迁移完成，旧副本已保留。清理后可进行下一次迁移") : `迁移失败：${migration.error}`}</p>{running && <progress max={1} value={migration.progress}/>}</div>}
+    <DuplicateSuggestionsPanel {...props}/>
     <h3>重复文件检查</h3>
     <p className="muted">同一存储连接内按完整内容查重。旧媒体需要先补全内容指纹；补全时会读取文件，远程媒体会使用缓存。</p>
     {hashes && <p role="status">已核验 {hashes.verified} / {hashes.total} 个文件 · {hashes.paused ? "已暂停" : hashes.job?.message || "等待开始"}</p>}

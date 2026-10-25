@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.imagefind.mobile.UploadHashSessionsTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-10-24T06:22:12.673Z" hostname="192" time="10.492">
+  <properties/>
+  <testcase name="pauseResumeKeepsOwnedStreamAndDigest" classname="com.imagefind.mobile.UploadHashSessionsTest" time="0.031"/>
+  <testcase name="incompleteStreamNeverProducesDigest" classname="com.imagefind.mobile.UploadHashSessionsTest" time="0.012"/>
+  <testcase name="largeStreamsMatchIndependentPythonSha256AcrossIntegerBoundaries" classname="com.imagefind.mobile.UploadHashSessionsTest" time="10.447"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

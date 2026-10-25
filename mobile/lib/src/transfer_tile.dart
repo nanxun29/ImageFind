@@ -15,13 +15,14 @@ class TransferTile extends StatelessWidget {
     this.action,
     this.actionIcon,
     this.actionLabel,
+    this.onMore,
   });
   final String title, subtitle;
   final Widget cover;
   final VoidCallback onTap, onSelect;
   final bool selecting, selected;
   final double? progress;
-  final VoidCallback? action;
+  final VoidCallback? action, onMore;
   final IconData? actionIcon;
   final String? actionLabel;
   @override
@@ -69,7 +70,13 @@ class TransferTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (!selecting)
+            if (!selecting && onMore != null)
+              IconButton(
+                tooltip: '更多',
+                onPressed: onMore,
+                icon: const Icon(Icons.more_horiz),
+              ),
+            if (!selecting && (action != null || onMore == null))
               IconButton(
                 tooltip: actionLabel ?? '查看详情',
                 onPressed: action ?? onTap,

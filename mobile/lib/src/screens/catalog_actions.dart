@@ -143,6 +143,12 @@ class _CatalogEditDialogState extends State<_CatalogEditDialog> {
       await widget.save(value);
       if (mounted) {
         setState(() => _busy = false);
+        showMessage(context, switch (widget.title) {
+          '编辑人物' => '人物资料已保存',
+          '编辑合集' => '合集已保存',
+          '新建合集' => '合集已创建',
+          _ => '资料已保存',
+        });
         Navigator.pop(context, value);
       }
     } catch (error) {

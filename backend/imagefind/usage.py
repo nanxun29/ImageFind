@@ -431,7 +431,8 @@ class StorageUsageService:
         # its physical bytes once, according to the task rather than the folder.
         with self.db.read() as conn:
             recovery_rows = conn.execute(
-                "SELECT temp_path,external_local_path FROM uploads WHERE status IN ('failed','cancelled') OR recovery_state='available'"
+                "SELECT temp_path,external_local_path FROM uploads WHERE status IN ('failed',"
+                "'cancelled') OR recovery_state='available'"
             ).fetchall()
         recovery_paths = {
             Path(row[column]).resolve()
@@ -548,7 +549,8 @@ class StorageUsageService:
         try:
             with self.db.read() as conn:
                 rows = conn.execute(
-                    "SELECT temp_path,external_local_path FROM uploads WHERE (coalesce(temp_path,'')<>'' OR coalesce(external_local_path,'')<>'') "
+                    "SELECT temp_path,external_local_path FROM uploads WHERE (coalesce(temp_path,"
+                    "'')<>'' OR coalesce(external_local_path,'')<>'') "
                     "AND (status IN ('failed','cancelled') OR recovery_state='available')"
                 ).fetchall()
         except Exception:  # pragma: no cover - 统计失败不应该让整个端点 500

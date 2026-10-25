@@ -31,7 +31,16 @@ export async function installRedesignFixtures(page:Page,baseVideos:Array<Record<
  await page.route('**/api/v1/profile',route=>route.fulfill(json({nickname:'我的影像空间',avatar:{text:'N',color:'#e5edff',accent:'#e5edff'},role:'administrator',counts:{favorites:2,likes:1,history:3,continue_watching:3}})));
  await page.route('**/api/v1/sources',route=>route.fulfill(json([{id:'source-1',kind:'local',name:'本地媒体库',status:'idle',enabled:true,config:{path:'/media',writable:true}}])));
  await page.route('**/api/v1/actors',route=>route.fulfill(json([])));
- await page.route('**/api/v1/people',route=>route.fulfill(json(Array.from({length:4},(_,index)=>({id:`design-person-${index}`,name:`人物 ${index+1}`,face_count:12-index*2,video_count:3,hidden:false,thumbnail_url:null})))));
+ const people=Array.from({length:4},(_,index)=>({id:`design-person-${index}`,name:`人物 ${index+1}`,face_count:12-index*2,video_count:3,hidden:false,thumbnail_url:null}));
+ await page.route('**/api/v1/people',route=>route.fulfill(json(people)));
+ await page.route('**/api/v1/people/page?*',route=>route.fulfill(json({items:people,next_cursor:null})));
+ await page.route('**/api/v1/actors/page?*',route=>route.fulfill(json({items:[],next_cursor:null})));
+ await page.route('**/api/v1/people/design-person-*',route=>{
+  const id=new URL(route.request().url()).pathname.split('/').at(-1);return route.fulfill(json(people.find(person=>person.id===id)));
+ });
+ await page.route('**/api/v1/people/design-person-*/videos/page?*',route=>route.fulfill(json({items:rows.slice(0,3),next_cursor:null})));
+ await page.route('**/api/v1/people/design-person-*/reference-samples',route=>route.fulfill(json({items:[]})));
+ await page.route('**/api/v1/people/design-person-*/faces?*',route=>route.fulfill(json(rows.slice(0,3).map((video,index)=>({id:`design-face-${index}`,video_id:video.id,video_title:video.title,timestamp_ms:index*30000,thumbnail_url:video.thumbnail_url})))));
  await page.route('**/api/v1/people/design-person-*/faces',route=>route.fulfill(json(rows.slice(0,3).map((video,index)=>({id:`design-face-${index}`,video_id:video.id,video_title:video.title,timestamp_ms:index*30000,thumbnail_url:video.thumbnail_url})))));
  await page.route('**/api/v1/videos/video-*',route=>{const id=new URL(route.request().url()).pathname.match(/\/videos\/(video-\d+)$/)?.[1];const video=rows.find(row=>row.id===id);return video?route.fulfill(json(video)):route.fallback()});
  await page.route('**/api/v1/jobs?*',route=>route.fulfill(json({items:[

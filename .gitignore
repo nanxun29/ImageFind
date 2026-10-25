@@ -35,3 +35,17 @@ mytest/
 imagefind-frames-*/
 sshpass_*.deb
 .claude/
+
+# Local Android signing identities (never package or commit).
+**/android/key.properties
+*.keystore
+*.jks
+
+# Local feedback images, design review captures and generated build archives.
+test1/
+.impeccable/review/
+docs/audit-*/screenshots/
+docs/audit-*/*.tar.gz
+docs/audit-*/*.log
+docs/audit-*/*.stderr
+docs/audit-*/web-failure-evidence/

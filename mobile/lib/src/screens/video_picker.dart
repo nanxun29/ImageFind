@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../api.dart';
 import '../models.dart';
+import '../widgets.dart';
 
 Future<List<VideoRecord>?> pickLibraryVideos(
   BuildContext context,
@@ -12,8 +13,10 @@ Future<List<VideoRecord>?> pickLibraryVideos(
   Future<void> Function(List<VideoRecord>)? onSubmit,
 }) => showModalBottomSheet<List<VideoRecord>>(
   context: context,
+  useRootNavigator: true,
   isScrollControlled: true,
   useSafeArea: true,
+  showDragHandle: false,
   builder: (context) => Padding(
     padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
     child: FractionallySizedBox(
@@ -197,7 +200,20 @@ class _VideoPickerState extends State<_VideoPicker> {
                 selected = _selected.containsKey(_rows[index].id);
             return CheckboxListTile(
               key: ValueKey(row.id),
-              title: Text(row.title),
+              secondary: SizedBox(
+                width: 96,
+                height: 60,
+                child: MediaCover(
+                  api: widget.api,
+                  url: row.thumbnailUrl,
+                  fit: BoxFit.contain,
+                ),
+              ),
+              title: Text(
+                row.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(formatDuration(row.durationMs)),
               value: selected,
               onChanged: !selected && _selected.length >= widget.maximum

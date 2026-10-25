@@ -194,5 +194,5 @@ export const PEOPLE_NOTE = "人物信息由本地聚类生成；命名、合并�
  * 其余空状态沿用各页原本更具体的文案，不强行套用原型。
  */
 export const EMPTY = {
-  libraryEmpty: { title: "媒体库还是空的", desc: "添加本地目录或网盘媒体库，然后上传或扫描视频。", action: "添加资料库" },
+  libraryEmpty: { title: "媒体库还是空的", desc: "添加本地目录或网盘等媒体来源，然后上传或扫描视频。", action: "添加媒体来源" },
 } as const;

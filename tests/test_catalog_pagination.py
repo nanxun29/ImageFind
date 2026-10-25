@@ -128,12 +128,14 @@ def test_person_filter_matches_faces_and_linked_actors_without_duplicates(catalo
             )
         conn.execute(
             "INSERT INTO frames(id,video_id,timestamp_ms,segment_start_ms,segment_end_ms,thumbnail_path,created_at) "
-            "VALUES('person-frame','video-000',0,0,0,'frame.webp',?)", (now,),
+            "VALUES('person-frame','video-000',0,0,0,'frame.webp',?)",
+            (now,),
         )
         for face_id in ("face-one", "face-two"):
             conn.execute(
                 "INSERT INTO faces(id,frame_id,video_id,person_id,bbox_json,confidence,created_at) "
-                "VALUES(?,'person-frame','video-000','p-one','[]',0.99,?)", (face_id, now),
+                "VALUES(?,'person-frame','video-000','p-one','[]',0.99,?)",
+                (face_id, now),
             )
         for actor_id, person_id, video_id in (
             ("actor-one", "p-one", "video-001"),
@@ -159,7 +161,11 @@ def test_large_collection_summary_and_video_pages_keep_legacy_response(catalog, 
 
     now = utcnow()
     with catalog.db.transaction() as conn:
-        conn.execute("INSERT INTO collections(id,name,description,created_at,updated_at) VALUES('large','Large','Description',?,?)", (now, now))
+        conn.execute(
+            "INSERT INTO collections(id,name,description,created_at,updated_at) "
+            "VALUES('large','Large','Description',?,?)",
+            (now, now),
+        )
         for index in range(91, 531):
             conn.execute(
                 "INSERT INTO videos(id,source_id,source_key,display_name,location,fingerprint,created_at,updated_at) "
@@ -167,7 +173,10 @@ def test_large_collection_summary_and_video_pages_keep_legacy_response(catalog, 
                 (f"video-{index:03}", "source", f"{index}.mp4", f"{index}.mp4", f"{index}.mp4", str(index), now, now),
             )
         for index in range(531):
-            conn.execute("INSERT INTO collection_videos(collection_id,video_id,position,added_at) VALUES('large',?,?,?)", (f"video-{index:03}", index, now))
+            conn.execute(
+                "INSERT INTO collection_videos(collection_id,video_id,position,added_at) VALUES('large',?,?,?)",
+                (f"video-{index:03}", index, now),
+            )
     legacy = api.get_collection("large", catalog, {})
     assert len(legacy["videos"]) == 500
     assert legacy["video_count"] == 531
@@ -177,8 +186,10 @@ def test_large_collection_summary_and_video_pages_keep_legacy_response(catalog, 
         assert len(page) <= 24
         ids.extend(item["id"] for item in page)
     assert ids == [f"video-{index:03}" for index in range(531)]
+
     def unexpected(*args, **kwargs):
         raise AssertionError("summary must not load videos or chapter tree")
+
     monkeypatch.setattr(api, "videos", unexpected)
     monkeypatch.setattr(api, "collection_tree", unexpected)
     summary = api.get_collection("large", catalog, {}, summary_only=True)
@@ -188,6 +199,7 @@ def test_large_collection_summary_and_video_pages_keep_legacy_response(catalog, 
 
 def test_actor_pages_are_bounded_searchable_and_stable(catalog):
     from imagefind.api import actors_page, list_actors
+
     now = utcnow()
     with catalog.db.transaction() as conn:
         for index in range(95):
@@ -206,23 +218,73 @@ def test_actor_pages_are_bounded_searchable_and_stable(catalog):
 
 def test_person_video_pages_deduplicate_faces_and_actor_links(catalog):
     from imagefind.api import person_videos_page
+
     now = utcnow()
     with catalog.db.transaction() as conn:
-        conn.execute("INSERT INTO people(id,name,normalized_name,created_at,updated_at) VALUES('p','P','p',?,?)", (now, now))
-        conn.execute("INSERT INTO people(id,name,normalized_name,created_at,updated_at) VALUES('other','Other','other',?,?)", (now, now))
-        conn.execute("INSERT INTO actors(id,name,aliases_json,person_id,created_at,updated_at) VALUES('actor','A','[]','p',?,?)", (now, now))
+        conn.execute(
+            "INSERT INTO people(id,name,normalized_name,created_at,updated_at) VALUES('p','P','p',?,?)", (now, now)
+        )
+        conn.execute(
+            "INSERT INTO people(id,name,normalized_name,created_at,updated_at) VALUES('other','Other','other',?,?)",
+            (now, now),
+        )
+        conn.execute(
+            "INSERT INTO actors(id,name,aliases_json,person_id,created_at,updated_at) VALUES('actor','A','[]','p',?,?)",
+            (now, now),
+        )
         for index in range(91):
             conn.execute("INSERT INTO video_actors(video_id,actor_id) VALUES(?,?)", (f"video-{index:03}", "actor"))
-        conn.execute("INSERT INTO frames(id,video_id,timestamp_ms,segment_start_ms,segment_end_ms,thumbnail_path,created_at) VALUES('paged-frame','video-000',0,0,0,'frame.webp',?)", (now,))
-        for face_id in ('paged-face-one', 'paged-face-two'):
-            conn.execute("INSERT INTO faces(id,frame_id,video_id,person_id,bbox_json,confidence,created_at) VALUES(?,'paged-frame','video-000','p','[]',0.99,?)", (face_id, now))
-    ids = walk(lambda cursor: person_videos_page('p', catalog, {}, cursor, 30))
+        conn.execute(
+            "INSERT INTO frames(id,video_id,timestamp_ms,segment_start_ms,segment_end_ms,"
+            "thumbnail_path,created_at) VALUES('paged-frame','video-000',0,0,0,"
+            "'frame.webp',?)",
+            (now,),
+        )
+        for face_id in ("paged-face-one", "paged-face-two"):
+            conn.execute(
+                "INSERT INTO faces(id,frame_id,video_id,person_id,bbox_json,confidence,"
+                "created_at) VALUES(?,'paged-frame','video-000','p','[]',0.99,?)",
+                (face_id, now),
+            )
+    ids = walk(lambda cursor: person_videos_page("p", catalog, {}, cursor, 30))
     assert len(ids) == len(set(ids)) == 91
-    first = person_videos_page('p', catalog, {}, limit=30)
+    first = person_videos_page("p", catalog, {}, limit=30)
     with pytest.raises(HTTPException):
-        person_videos_page('other', catalog, {}, first['next_cursor'])
+        person_videos_page("other", catalog, {}, first["next_cursor"])
     with pytest.raises(HTTPException):
-        person_videos_page('p', catalog, {}, 'invalid')
+        person_videos_page("p", catalog, {}, "invalid")
     with pytest.raises(HTTPException) as missing:
-        person_videos_page('missing', catalog, {})
+        person_videos_page("missing", catalog, {})
     assert missing.value.status_code == 404
+
+
+def test_video_cursor_matches_legacy_and_binds_filters(catalog):
+    from imagefind.api import videos, videos_page
+
+    for sort in ("updated", "added", "last_played", "favorited"):
+        cursor = None
+        items = []
+        while True:
+            page = videos_page(catalog, {}, sort=sort, cursor=cursor, limit=17)
+            items.extend(page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        assert items == videos(catalog, {}, sort=sort, limit=100)
+    first = videos_page(catalog, {}, sort="added", limit=10)
+    with pytest.raises(HTTPException) as error:
+        videos_page(catalog, {}, sort="updated", cursor=first["next_cursor"])
+    assert error.value.status_code == 422
+    with pytest.raises(HTTPException):
+        videos_page(catalog, {}, sort="added", q="different", cursor=first["next_cursor"])
+    with pytest.raises(HTTPException):
+        videos_page(catalog, {}, cursor="broken")
+    now = utcnow()
+    with catalog.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO videos(id,source_id,source_key,display_name,location,fingerprint,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            ("late", "source", "late.mp4", "late", "late", "late", now, now),
+        )
+    remainder = videos_page(catalog, {}, sort="added", cursor=first["next_cursor"], limit=100)
+    assert "late" not in [item["id"] for item in remainder["items"]]

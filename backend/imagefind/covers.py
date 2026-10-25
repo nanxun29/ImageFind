@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import io
-import logging
 import json
+import logging
 import uuid
 from pathlib import Path
 
@@ -57,7 +57,11 @@ class CoverService:
             if data is not None or timestamp_ms is not None:
                 raise ValueError("请选择一种封面来源")
             with self.db.read() as conn:
-                frame = conn.execute("SELECT thumbnail_path FROM frames WHERE id=? AND video_id=? AND EXISTS(SELECT 1 FROM faces WHERE frame_id=frames.id)", (frame_id, video_id)).fetchone()
+                frame = conn.execute(
+                    "SELECT thumbnail_path FROM frames WHERE id=? AND video_id=? AND "
+                    "EXISTS(SELECT 1 FROM faces WHERE frame_id=frames.id)",
+                    (frame_id, video_id),
+                ).fetchone()
             if not frame or not Path(frame["thumbnail_path"]).is_file():
                 raise ValueError("人物画面已失效，请刷新候选")
             data = Path(frame["thumbnail_path"]).read_bytes()
@@ -160,7 +164,10 @@ class CoverService:
             upload.unlink(missing_ok=True)
             if not committed:
                 with self.db.transaction() as conn:
-                    conn.execute("UPDATE video_covers SET pending_version=NULL WHERE video_id=? AND pending_version=?", (video_id, version))
+                    conn.execute(
+                        "UPDATE video_covers SET pending_version=NULL WHERE video_id=? AND pending_version=?",
+                        (video_id, version),
+                    )
             raw.unlink(missing_ok=True)
             if lease:
                 lease.close()
@@ -168,7 +175,9 @@ class CoverService:
     def restore(self, video_id):
         self.video(video_id)
         with self.db.transaction() as conn:
-            row = conn.execute("DELETE FROM video_covers WHERE video_id=? RETURNING path,pending_version", (video_id,)).fetchone()
+            row = conn.execute(
+                "DELETE FROM video_covers WHERE video_id=? RETURNING path,pending_version", (video_id,)
+            ).fetchone()
         if row and row["pending_version"]:
             (self.root / f"{row['pending_version']}.upload").unlink(missing_ok=True)
         if row and row["path"]:
@@ -196,14 +205,22 @@ class CoverService:
                 continue
             seen.add(row["timestamp_ms"])
             items.append({**dict(row), "thumbnail_url": f"/api/v1/frames/{row['frame_id']}/thumbnail"})
-        return {"items": items[:limit], "next_after_ms": items[limit-1]["timestamp_ms"] if len(rows) > limit and len(items) >= limit else None}
+        return {
+            "items": items[:limit],
+            "next_after_ms": items[limit - 1]["timestamp_ms"] if len(rows) > limit and len(items) >= limit else None,
+        }
 
     def select_automatic(self, video_id):
         video = self.video(video_id)
         if video.get("auto_cover_policy") != "people_v1":
             return
         with self.db.read() as conn:
-            rows = conn.execute("SELECT fr.id,fr.thumbnail_path,f.confidence,f.bbox_json FROM frames fr JOIN faces f ON f.frame_id=fr.id WHERE fr.video_id=? ORDER BY f.confidence DESC LIMIT 96", (video_id,)).fetchall()
+            rows = conn.execute(
+                "SELECT fr.id,fr.thumbnail_path,f.confidence,f.bbox_json FROM frames fr JOIN "
+                "faces f ON f.frame_id=fr.id WHERE fr.video_id=? ORDER BY f.confidence DESC "
+                "LIMIT 96",
+                (video_id,),
+            ).fetchall()
         best, score = None, -1.0
         for row in rows:
             try:
@@ -213,14 +230,19 @@ class CoverService:
                 # not the original video's dimensions (which may be 4K).
                 width = min(640, video.get("width") or 640)
                 height = max(2, (video.get("height") or 360) * width / (video.get("width") or 640))
-                area = max(0, min(width, box[2])-max(0, box[0])) * max(0, min(height, box[3])-max(0, box[1])) / (width*height)
-                if confidence < .65 or area < .002:
+                area = (
+                    max(0, min(width, box[2]) - max(0, box[0]))
+                    * max(0, min(height, box[3]) - max(0, box[1]))
+                    / (width * height)
+                )
+                if confidence < 0.65 or area < 0.002:
                     continue
                 from PIL import ImageFilter, ImageStat
+
                 with Image.open(row["thumbnail_path"]) as image:
                     gray = image.convert("L").resize((160, 90))
-                    sharpness = min(1., ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).stddev[0] / 50)
-                value = confidence * .5 + min(1., area * 5) * .3 + sharpness * .2
+                    sharpness = min(1.0, ImageStat.Stat(gray.filter(ImageFilter.FIND_EDGES)).stddev[0] / 50)
+                value = confidence * 0.5 + min(1.0, area * 5) * 0.3 + sharpness * 0.2
                 if value > score:
                     best, score = row["id"], value
             except (OSError, ValueError, TypeError, IndexError):
@@ -230,9 +252,14 @@ class CoverService:
 
     def cancel_queued(self, job_id):
         with self.db.transaction() as conn:
-            row = conn.execute("SELECT payload_json FROM jobs WHERE id=? AND kind='set_video_cover' AND status='cancelled'", (job_id,)).fetchone()
+            row = conn.execute(
+                "SELECT payload_json FROM jobs WHERE id=? AND kind='set_video_cover' AND status='cancelled'", (job_id,)
+            ).fetchone()
             if not row:
                 return
             payload = json.loads(row["payload_json"])
-            conn.execute("UPDATE video_covers SET pending_version=NULL WHERE video_id=? AND pending_version=?", (payload["video_id"], payload["version"]))
+            conn.execute(
+                "UPDATE video_covers SET pending_version=NULL WHERE video_id=? AND pending_version=?",
+                (payload["video_id"], payload["version"]),
+            )
         (self.root / f"{payload['version']}.upload").unlink(missing_ok=True)

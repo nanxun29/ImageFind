@@ -31,7 +31,56 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final index = navigationShell?.currentIndex ?? previewIndex ?? 0;
-    final content = navigationShell ?? previewChild ?? const SizedBox.shrink();
+    final page = navigationShell ?? previewChild ?? const SizedBox.shrink();
+    final content = ValueListenableBuilder<bool>(
+      valueListenable: ref.watch(apiProvider).networkUnavailable,
+      builder: (context, offline, _) => Column(
+        children: [
+          if (offline)
+            SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.wifi_off, size: 16),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        '当前离线，显示本机已有内容',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        final api = ref.read(apiProvider);
+                        try {
+                          if (await api.verifySession()) {
+                            api.markNetworkAvailable();
+                            api.catalogMemory.clear();
+                          } else {
+                            await ref
+                                .read(sessionProvider.notifier)
+                                .bootstrap();
+                          }
+                        } catch (_) {
+                          if (context.mounted)
+                            showMessage(context, '仍无法连接，请检查网络后重试');
+                        }
+                      },
+                      child: const Text('重试连接'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(child: page),
+        ],
+      ),
+    );
     void selectBranch(int branch) {
       if (branch == index) {
         appScrollToTop.request();

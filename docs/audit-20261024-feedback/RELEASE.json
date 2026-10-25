@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "completed_at": "2026-10-25T00:49:34.417569+00:00",
+  "scope": "15 screenshot/product feedback items: local remediation, automated regression, build and package checks",
+  "release_channel": "compatibility_test",
+  "application_version": "0.5.70",
+  "main_app_version": "1.0.22+25",
+  "source_inputs_verified": 185,
+  "source_hashes": "source-hashes.json",
+  "artifacts": [
+    {
+      "label": "FPK",
+      "path": "dist/imagefind-0.5.7000000-x86_64.fpk",
+      "reused_from_previous_verified_release": false,
+      "verification_path": "dist/imagefind-0.5.7000000-x86_64.verification.json",
+      "checksum_path": "dist/imagefind-0.5.7000000-x86_64.fpk.sha256",
+      "verification": {
+        "package": "imagefind-0.5.7000000-x86_64.fpk",
+        "package_version": "0.5.7000000",
+        "application_version": "0.5.70",
+        "size_bytes": 44783526,
+        "sha256": "6d5673a96effd2a634f86249c6046683ec336c25d9f227b9e91a8e0f40c09e85",
+        "frontend_files_matched": 6,
+        "backend_files_matched": 60,
+        "offline_linux_wheels": 42,
+        "lifecycle_files_matched": 9,
+        "lifecycle_script_syntax_verified": true,
+        "package_identity": "a13d0daa7c2e62cc4910b1d3da52ac76a34808ac3fced05ce8a240fae001d079",
+        "fnpack": "1.2.3",
+        "target": "x86_64 fnOS >= 1.2.0",
+        "device_install_verified": false
+      }
+    },
+    {
+      "label": "主 App",
+      "path": "dist/imagefind-mobile-1.0.22-25.apk",
+      "reused_from_previous_verified_release": false,
+      "verification_path": "dist/imagefind-mobile-1.0.22-25.verification.json",
+      "checksum_path": "dist/imagefind-mobile-1.0.22-25.apk.sha256",
+      "verification": {
+        "package": "imagefind-mobile-1.0.22-25.apk",
+        "application_id": "com.imagefind.mobile",
+        "version_name": "1.0.22",
+        "version_code": 25,
+        "size_bytes": 49066804,
+        "sha256": "6c33c8f419290dbb7621cda960074233ab99790a53c716e4a0a202ee153d35a7",
+        "certificate_sha256": "dc625141f914c86e30001a2c6187eb4a73babcd62e739d4b053f1fc7e93d3e6c",
+        "signature_v2_verified": true,
+        "same_certificate_as_previous_release": true,
+        "alignment_16k_verified": true,
+        "zip_crc_verified": true,
+        "abis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86_64"
+        ],
+        "sqlite_native_libraries_verified": true,
+        "sqlite_native_asset_manifest_verified": true,
+        "debuggable": false,
+        "native_library_elf_headers_verified": true,
+        "native_library_architectures_verified": true,
+        "native_libraries": {
+          "arm64-v8a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libdatastore_shared_counter.so",
+            "libflutter.so",
+            "libmediakitandroidhelper.so",
+            "libmpv.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "armeabi-v7a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libdatastore_shared_counter.so",
+            "libflutter.so",
+            "libmediakitandroidhelper.so",
+            "libmpv.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "x86_64": [
+            "libapp.so",
+            "libdartjni.so",
+            "libdatastore_shared_counter.so",
+            "libflutter.so",
+            "libmediakitandroidhelper.so",
+            "libmpv.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ]
+        },
+        "physical_device_verified": false
+      }
+    },
+    {
+      "label": "独立传输 App",
+      "path": "dist/transfer-app/imagefind-transfer-0.1.4-5.apk",
+      "reused_from_previous_verified_release": true,
+      "verification_path": "dist/transfer-app/imagefind-transfer-0.1.4-5.verification.json",
+      "checksum_path": "dist/transfer-app/imagefind-transfer-0.1.4-5.apk.sha256",
+      "verification": {
+        "package": "imagefind-transfer-0.1.4-5.apk",
+        "application_id": "com.imagefind.transfer",
+        "version_name": "0.1.4",
+        "version_code": 5,
+        "size_bytes": 27065789,
+        "sha256": "53104ec560d12bb26702bdbac0271cb5079a2cccd04fc79e6cc118ea56561510",
+        "certificate_sha256": "dc625141f914c86e30001a2c6187eb4a73babcd62e739d4b053f1fc7e93d3e6c",
+        "signature_v2_verified": true,
+        "same_certificate_as_previous_release": true,
+        "alignment_16k_verified": true,
+        "zip_crc_verified": true,
+        "abis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86_64"
+        ],
+        "sqlite_native_libraries_verified": true,
+        "sqlite_native_asset_manifest_verified": true,
+        "debuggable": false,
+        "native_library_elf_headers_verified": true,
+        "native_library_architectures_verified": true,
+        "native_libraries": {
+          "arm64-v8a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libflutter.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "armeabi-v7a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libflutter.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "x86_64": [
+            "libapp.so",
+            "libdartjni.so",
+            "libflutter.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ]
+        },
+        "physical_device_verified": false
+      }
+    }
+  ],
+  "validation": {
+    "mobile_unique_cases_with_passing_evidence": 247,
+    "mobile_full_run_passed": 246,
+    "mobile_full_run_failed_before_fix": 1,
+    "mobile_targeted_after_fix_passed": 29,
+    "mobile_analyze": "No issues found",
+    "web_unique_cases_with_passing_evidence": 43,
+    "backend_targeted_upload_cases_passed": 3
+  },
+  "limits": {
+    "physical_android_tested": false,
+    "ios_built": false,
+    "production_nas_installed": false,
+    "folder_scope": "supported video files; browser directory input cannot expose empty directories",
+    "generic_playback_queue": "current loaded list order; collections load their complete directory",
+    "production_apk_signing": false,
+    "prior_ai_dependency_advisories": "unchanged; see ../audit-20261023/closeout-ai-security.md"
+  }
+}

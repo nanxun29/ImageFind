@@ -34,8 +34,10 @@ def test_bulk_clear_deduplicated_history_without_staging_keeps_media(tmp_path, b
         ("cancelled", "cancelled", ""),
         ("active", "receiving", ""),
     ]
-    conn.executemany("INSERT INTO uploads VALUES(?,?,?,?,?,?)",
-                     [(key, status, path, backend, "source", "[]") for key, status, path in rows])
+    conn.executemany(
+        "INSERT INTO uploads VALUES(?,?,?,?,?,?)",
+        [(key, status, path, backend, "source", "[]") for key, status, path in rows],
+    )
     conn.execute("INSERT INTO videos VALUES('video',?)", (str(media),))
     conn.executemany("INSERT INTO ingest_guards VALUES(?)", [(row[0],) for row in rows])
     conn.commit()
@@ -47,7 +49,10 @@ def test_bulk_clear_deduplicated_history_without_staging_keeps_media(tmp_path, b
 
     native_cleanups = []
     uploads = UploadService(
-        SimpleNamespace(read=transaction, transaction=transaction), None, None, None,
+        SimpleNamespace(read=transaction, transaction=transaction),
+        None,
+        None,
+        None,
         SimpleNamespace(cleanup=lambda *args: native_cleanups.append(args)),
     )
     app = FastAPI()
@@ -58,9 +63,13 @@ def test_bulk_clear_deduplicated_history_without_staging_keeps_media(tmp_path, b
     async def scenario():
         transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            response = await client.post("/api/v1/uploads/bulk-actions", json={
-                "action": "discard", "upload_ids": [row[0] for row in rows] + ["deduplicated"],
-            })
+            response = await client.post(
+                "/api/v1/uploads/bulk-actions",
+                json={
+                    "action": "discard",
+                    "upload_ids": [row[0] for row in rows] + ["deduplicated"],
+                },
+            )
             assert response.status_code == 200
             results = response.json()["results"]
             assert [item["id"] for item in results] == [row[0] for row in rows]

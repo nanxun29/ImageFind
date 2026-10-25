@@ -203,7 +203,7 @@ def test_cover_api_auth_version_and_current_frame_preview(tmp_path, monkeypatch)
             )
             assert result.status_code == 202
             pending = result.json()
-            assert (await client.get("/api/v1/jobs/" + pending["job_id"], headers=headers)).json()["lane"] == "scan"
+            assert (await client.get("/api/v1/jobs/" + pending["job_id"], headers=headers)).json()["lane"] == "cover"
             service.covers.generate(pending["job_id"], {"video_id": "video", **pending})
             detail = (await client.get("/api/v1/videos/video", headers=headers)).json()
             assert pending["version"] in detail["thumbnail_url"]

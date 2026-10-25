@@ -56,7 +56,7 @@ def crypt_safe_filename(name: str, limit: int = 143) -> str:
     budget = limit - len(ending.encode("utf-8"))
     if budget < 1:
         raise PermanentTransferError("文件扩展名过长，请缩短文件名后重试")
-    prefix = name[:-len(suffix)] if suffix else name
+    prefix = name[: -len(suffix)] if suffix else name
     prefix = prefix.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
     return prefix + ending
 
@@ -201,10 +201,16 @@ class AlistClient:
 
     def refresh_directory(self, path: str) -> None:
         """Invalidate the directory cache used by providers' object lookups."""
-        self._post("fs/list", {
-            "path": self._absolute_path(path), "password": "",
-            "page": 1, "per_page": 1, "refresh": True,
-        })
+        self._post(
+            "fs/list",
+            {
+                "path": self._absolute_path(path),
+                "password": "",
+                "page": 1,
+                "per_page": 1,
+                "refresh": True,
+            },
+        )
 
     def ensure_directory(self, path: str) -> None:
         current = ""
@@ -543,10 +549,7 @@ class RcloneManager:
         for registry in instances.glob("*/*/instance.json") if instances.is_dir() else ():
             try:
                 value = json.loads(registry.read_text(encoding="utf-8"))
-                matches = (
-                    int(value.get("pid") or 0) == pid
-                    and int(value.get("start_ticks") or -1) == start_ticks
-                )
+                matches = int(value.get("pid") or 0) == pid and int(value.get("start_ticks") or -1) == start_ticks
             except (OSError, ValueError, TypeError, json.JSONDecodeError):
                 continue
             if matches:
@@ -812,9 +815,7 @@ class RcloneManager:
         driver = str(config.get("driver") or "webdav")
         if driver == "alist":
             url = alist_webdav_url(str(config.get("base_url") or ""))
-            root = safe_relative_path(
-                str(config.get("openlist_target_path") or config.get("root_path") or "")
-            )
+            root = safe_relative_path(str(config.get("openlist_target_path") or config.get("root_path") or ""))
         else:
             url = str(config.get("base_url") or "")
             root = ""
@@ -995,31 +996,31 @@ class RcloneManager:
                 password = secrets.token_urlsafe(32)
                 process = subprocess.Popen(
                     [
-                    self._binary(),
-                    "--config",
-                    str(config_path),
-                    "serve",
-                    "webdav",
-                    f"{crypt_name}:",
-                    "--read-only",
-                    "--addr",
-                    f"127.0.0.1:{port}",
-                    "--user",
-                    username,
-                    "--pass",
-                    password,
-                    "--vfs-cache-mode",
-                    "off",
-                    "--cache-dir",
-                    str(instance_dir / "cache"),
-                    "--buffer-size",
-                    "4M",
-                    "--dir-cache-time",
-                    "5m",
-                    "--poll-interval",
-                    "0",
-                    "--log-level",
-                    "ERROR",
+                        self._binary(),
+                        "--config",
+                        str(config_path),
+                        "serve",
+                        "webdav",
+                        f"{crypt_name}:",
+                        "--read-only",
+                        "--addr",
+                        f"127.0.0.1:{port}",
+                        "--user",
+                        username,
+                        "--pass",
+                        password,
+                        "--vfs-cache-mode",
+                        "off",
+                        "--cache-dir",
+                        str(instance_dir / "cache"),
+                        "--buffer-size",
+                        "4M",
+                        "--dir-cache-time",
+                        "5m",
+                        "--poll-interval",
+                        "0",
+                        "--log-level",
+                        "ERROR",
                     ],
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
@@ -1248,9 +1249,7 @@ class RcloneManager:
         snapshot = self._storage_snapshot()
         freed = removed = skipped = 0
         idle_sources = {
-            row["source_id"]
-            for row in snapshot["instances"]
-            if row["state"] == "idle" and row["cache_bytes"]
+            row["source_id"] for row in snapshot["instances"] if row["state"] == "idle" and row["cache_bytes"]
         }
         for source_id in idle_sources:
             row = next(

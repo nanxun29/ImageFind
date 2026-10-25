@@ -1,0 +1,6 @@
+{
+  "input_mime": "image/jpeg",
+  "actual_format": "TIFF",
+  "accepted": true,
+  "scope": "direct handler; stub DB; ordinary 2x2 TIFF; no exploit payload"
+}

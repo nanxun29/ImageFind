@@ -12,9 +12,11 @@ for(const width of [320,360,390,430]) test(`mobile header keeps touch targets se
   await page.setViewportSize({width,height:844});await fixtures(page);await page.goto('/');
   await expect(page.locator('.video-card:visible').first()).toBeVisible();
   async function verify(){
-    const targets=await page.locator('.mobile-top button:visible').all();
-    const boxes=[];
-    for(const target of targets){const box=await target.boundingBox();expect(box).toBeTruthy();expect(box!.x).toBeGreaterThanOrEqual(-1);expect(box!.x+box!.width).toBeLessThanOrEqual(width+1);expect(box!.height).toBeGreaterThanOrEqual(44);boxes.push(box!)}
+    await expect(page.locator('.mobile-top button:visible').first()).toBeVisible();
+    // Read one rendered frame; navigation can replace indexed button locators.
+    const boxes=await page.locator('.mobile-top button:visible').evaluateAll(items=>items.map(item=>{const box=item.getBoundingClientRect();return {x:box.x,y:box.y,width:box.width,height:box.height}}));
+    expect(boxes.length).toBeGreaterThan(0);
+    for(const box of boxes){expect(box.x).toBeGreaterThanOrEqual(-1);expect(box.x+box.width).toBeLessThanOrEqual(width+1);expect(box.height).toBeGreaterThanOrEqual(44)}
     for(let a=0;a<boxes.length;a++)for(let b=a+1;b<boxes.length;b++){
       const x=Math.min(boxes[a].x+boxes[a].width,boxes[b].x+boxes[b].width)-Math.max(boxes[a].x,boxes[b].x);
       const y=Math.min(boxes[a].y+boxes[a].height,boxes[b].y+boxes[b].height)-Math.max(boxes[a].y,boxes[b].y);
@@ -62,10 +64,10 @@ test('example tag can choose frames and preview without applying tags',async({pa
   await page.locator('.tag-pill').filter({hasText:'示例分类'}).click();
   await page.getByRole('button',{name:'选择示例视频与画面'}).click();
   let picker=page.getByRole('dialog',{name:'选择视频',exact:true});
-  await picker.getByLabel('测试视频 0',{exact:true}).check();await picker.getByRole('button',{name:/使用所选视频/}).click();
+  await picker.getByRole('checkbox',{name:/测试视频 0$/}).check();await picker.getByRole('button',{name:/使用所选视频/}).click();
   const frames=page.getByRole('dialog',{name:/选择最多 3 张代表画面/});await frames.getByRole('checkbox').check();await frames.getByRole('button',{name:'使用所选画面'}).click();
   await page.getByRole('button',{name:'选择视频试运行'}).click();picker=page.getByRole('dialog',{name:'选择视频',exact:true});
-  await picker.getByLabel('测试视频 1',{exact:true}).check();await picker.getByRole('button',{name:/使用所选视频/}).click();
+  await picker.getByRole('checkbox',{name:/测试视频 1$/}).check();await picker.getByRole('button',{name:/使用所选视频/}).click();
   await expect(page.getByText('相似度 0.910',{exact:true})).toBeVisible();
   expect(writes.some(w=>w.path==='/tags/t/examples'&&JSON.stringify(w.body).includes('frame'))).toBeTruthy();
   expect(writes.some(w=>w.path==='/preview')).toBeTruthy();

@@ -21,12 +21,12 @@ export function AsyncNotice({ label = "正在加载数据…", compact = false }
 
 /**
  * 异步边界：把一个资源的加载中／加载失败／刷新中状态统一成同一套呈现。
- * 传入的 children 只在资源就绪后渲染，刷新或刷新失败时在顶部追加提示条而不是替换内容。
+ * 资源就绪后保留 children，后台刷新不插入加载横幅；刷新失败显示可重试提示。
  */
 export function AsyncBoundary({ status, label, onRetry, children }: { status: LoadStatus; label: string; onRetry: () => void; children: ReactNode }) {
   if (status.phase === "idle" || status.phase === "loading") return <div className="page async-page"><AsyncNotice label={`正在加载${label}…`} /></div>;
   if (status.phase === "error") return <div className="page async-page"><div className="empty async-error"><AlertCircle /><h3>{label}加载失败</h3><p>{status.error || "暂时无法读取数据，请稍后重试。"}</p><button className="secondary" onClick={onRetry}><RefreshCw />重新加载</button></div></div>;
-  return <>{(status.refreshing || status.error) && <div className={`async-update ${status.error ? "failed" : ""}`} role="status">{status.error ? <AlertCircle /> : <RefreshCw className="spin" />}<span>{status.error ? `${label}更新失败：${status.error}` : `正在更新${label}…`}</span>{status.error && <button onClick={onRetry}>重试</button>}</div>}{children}</>;
+  return <>{status.error && <div className={`async-update ${status.error ? "failed" : ""}`} role="status">{status.error ? <AlertCircle /> : <RefreshCw className="spin" />}<span>{status.error ? `${label}更新失败：${status.error}` : `正在更新${label}…`}</span>{status.error && <button onClick={onRetry}>重试</button>}</div>}{children}</>;
 }
 
 /** 开关偏好项：保留 role=switch 语义与"开／关"文字状态。 */

@@ -30,9 +30,9 @@ function VideoChoice({maximum,onClose,onChoose}:{maximum:number;onClose:()=>void
 export function TagExamplesEditor({tagId,onChange,save,autoChoose=false}:{autoChoose?:boolean;tagId?:string;onChange:(frames:ReferenceFrame[]|null)=>void;save:()=>Promise<string>}){
   const [frames,setFrames]=useState<ReferenceFrame[]>([]),[loading,setLoading]=useState(Boolean(tagId)),[examplesReady,setExamplesReady]=useState(!tagId);
   const autoOpened=useRef(false);
-  useEffect(()=>{if(!autoChoose||loading||!examplesReady||autoOpened.current)return;const frame=requestAnimationFrame(()=>{autoOpened.current=true;setChoice('example')});return()=>cancelAnimationFrame(frame)},[autoChoose,loading,examplesReady]);
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [choice,setChoice]=useState<'example'|'preview'|'analyze'|null>(null),[video,setVideo]=useState<ChoiceVideo|null>(null),[available,setAvailable]=useState<ReferenceFrame[]|null>(null);
+  useEffect(()=>{if(!autoChoose||loading||!examplesReady||autoOpened.current)return;const frame=requestAnimationFrame(()=>{autoOpened.current=true;setChoice('example')});return()=>cancelAnimationFrame(frame)},[autoChoose,loading,examplesReady]);
   const [frameMore,setFrameMore]=useState(false),[frameOffset,setFrameOffset]=useState(0);
   const [selected,setSelected]=useState<Set<string>>(new Set()),[preview,setPreview]=useState<Preview[]>([]),[suggestions,setSuggestions]=useState<Suggestion[]>([]),[decisions,setDecisions]=useState<Set<string>>(new Set());
   useEffect(()=>{let active=true;if(!tagId){setLoading(false);onChange([]);return}

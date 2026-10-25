@@ -265,8 +265,7 @@ def test_full_backup_restores_collection_membership_cover_and_order(tmp_path: Pa
     now = utcnow()
     with source.db.transaction() as conn:
         conn.execute(
-            "INSERT INTO collections(id,name,description,cover_video_id,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?)",
+            "INSERT INTO collections(id,name,description,cover_video_id,created_at,updated_at) VALUES(?,?,?,?,?,?)",
             ("collection-1", "Weekend", "Saved for the weekend", "video-1", now, now),
         )
         conn.execute(
@@ -290,8 +289,7 @@ def test_full_backup_restores_collection_membership_cover_and_order(tmp_path: Pa
             ("collection-1", "tag-1", now),
         )
         conn.execute(
-            "INSERT INTO video_markers(id,video_id,position_ms,title,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?)",
+            "INSERT INTO video_markers(id,video_id,position_ms,title,created_at,updated_at) VALUES(?,?,?,?,?,?)",
             ("marker-1", "video-1", 12_345, "精彩片段", now, now),
         )
         conn.execute(
@@ -331,9 +329,10 @@ def test_full_backup_restores_collection_membership_cover_and_order(tmp_path: Pa
             "kind": "video",
             "video_id": "video-1",
         }
-        assert conn.execute(
-            "SELECT tag_id FROM collection_tags WHERE collection_id='collection-1'"
-        ).fetchone()[0] == "tag-1"
+        assert (
+            conn.execute("SELECT tag_id FROM collection_tags WHERE collection_id='collection-1'").fetchone()[0]
+            == "tag-1"
+        )
         marker = conn.execute("SELECT * FROM video_markers WHERE id='marker-1'").fetchone()
         assert marker["position_ms"] == 12_345
         assert marker["title"] == "精彩片段"
@@ -659,9 +658,7 @@ def test_async_backup_api_tracks_job_resource_download_and_clears_secret(tmp_pat
             export_id = queued.json()["id"]
             job_id = queued.json()["job_id"]
             with app.state.services.db.read() as conn:
-                row = conn.execute(
-                    "SELECT status,secret_blob FROM backup_exports WHERE id=?", (export_id,)
-                ).fetchone()
+                row = conn.execute("SELECT status,secret_blob FROM backup_exports WHERE id=?", (export_id,)).fetchone()
                 resource = conn.execute(
                     "SELECT resource_type,resource_id FROM job_resources WHERE job_id=?", (job_id,)
                 ).fetchone()
@@ -718,23 +715,24 @@ def test_async_backup_api_tracks_job_resource_download_and_clears_secret(tmp_pat
 
 
 def test_v7_favorites_restore_with_approximate_timestamp(tmp_path: Path):
-    source = make_services(tmp_path / 'old-v7')
-    seed_full(source, tmp_path / 'media-v7')
-    artifact = source.backups.export('full', PASSWORD)
-    work = tmp_path / 'v7-work'; work.mkdir()
-    compressed, logical = work / 'plain.gz', work / 'logical.sqlite'
+    source = make_services(tmp_path / "old-v7")
+    seed_full(source, tmp_path / "media-v7")
+    artifact = source.backups.export("full", PASSWORD)
+    work = tmp_path / "v7-work"
+    work.mkdir()
+    compressed, logical = work / "plain.gz", work / "logical.sqlite"
     source.backups._decrypt(artifact.path, compressed, PASSWORD)
     source.backups._decompress(compressed, logical)
     with sqlite3.connect(logical) as conn:
-        conn.execute('ALTER TABLE video_state DROP COLUMN favorited_at')
-        conn.execute('UPDATE manifest SET logical_schema_version=7')
-    recompressed = work / 'v7.gz'
+        conn.execute("ALTER TABLE video_state DROP COLUMN favorited_at")
+        conn.execute("UPDATE manifest SET logical_schema_version=7")
+    recompressed = work / "v7.gz"
     source.backups._compress(logical, recompressed)
-    legacy = work / 'legacy.ifbackup'
+    legacy = work / "legacy.ifbackup"
     source.backups._encrypt(recompressed, legacy, PASSWORD)
-    target = make_services(tmp_path / 'new-v7')
+    target = make_services(tmp_path / "new-v7")
     target.backups.restore(legacy, PASSWORD, True)
     with target.db.read() as conn:
         row = conn.execute("SELECT favorited_at,updated_at FROM video_state WHERE video_id='video-1'").fetchone()
-        assert row['favorited_at'] == row['updated_at']
+        assert row["favorited_at"] == row["updated_at"]
     artifact.cleanup()

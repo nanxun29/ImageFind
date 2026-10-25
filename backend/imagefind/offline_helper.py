@@ -7,7 +7,7 @@ def offline_helper_script() -> str:
     """Return the self-contained helper served to an internet-connected computer."""
 
     return dedent(
-        r'''#!/usr/bin/env python3
+        r"""#!/usr/bin/env python3
 from __future__ import annotations
 
 import argparse
@@ -142,5 +142,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-'''
+"""
     )

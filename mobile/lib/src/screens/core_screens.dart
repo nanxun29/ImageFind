@@ -21,6 +21,29 @@ import '../theme.dart';
 import '../video_actions.dart';
 import '../widgets.dart';
 
+class AccountAvatar extends ConsumerWidget {
+  const AccountAvatar({super.key, this.size = 18});
+  final double size;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final profile = ref.watch(profileProvider).asData?.value;
+    final avatar = profile?['avatar'];
+    final text = avatar is Map ? '${avatar['text'] ?? ''}'.trim() : '';
+    if (text.isEmpty)
+      return Icon(Icons.person_outline, color: Colors.white, size: size + 6);
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: Colors.white,
+        fontSize: size,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+}
+
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -28,6 +51,7 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final _playQueues = <String, List<VideoRecord>>{};
   int selected = 0;
   @override
   Widget build(BuildContext context) {
@@ -47,20 +71,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   onTap: () => context.go('/profile'),
                   borderRadius: BorderRadius.circular(14),
                   child: Container(
-                    width: 44,
-                    height: 44,
+                    width: context.minTouch,
+                    height: context.minTouch,
                     decoration: BoxDecoration(
                       color: context.colors.primary,
                       borderRadius: BorderRadius.circular(14),
                     ),
                     alignment: Alignment.center,
-                    child: const Text(
-                      '南',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+                    child: const AccountAvatar(),
                   ),
                 ),
               ),
@@ -71,7 +89,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 onTap: () => context.go('/search'),
                 borderRadius: BorderRadius.circular(14),
                 child: Container(
-                  height: 44,
+                  height: context.minTouch,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   decoration: BoxDecoration(
                     color: context.colors.surface,
@@ -139,6 +157,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               active: active == entry.key,
               memory: api.catalogMemory,
               cacheKey: 'feed:${entry.value}',
+              toolbar: (context, items) {
+                _playQueues[entry.value] = items;
+                return const SizedBox.shrink();
+              },
               load: (cursor) => api.homePage(entry.value, cursor: cursor),
               identity: (video) => video.id,
               emptyTitle: entry.value == 'unorganized' ? '没有待整理的视频' : '暂无视频',
@@ -146,7 +168,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 video: video,
                 api: api,
                 treatment: index % 2,
-                onTap: () => context.push('/player/${video.id}', extra: video),
+                onTap: () => context.push(
+                  '/player/${video.id}',
+                  extra: PlaybackListEntry(
+                    video,
+                    _playQueues[entry.value] ?? [video],
+                  ),
+                ),
                 onLongPress: () => showVideoActions(context, ref, video),
               ),
             ),
@@ -926,6 +954,7 @@ class ProfileScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final themeMode = ref.watch(themeModeProvider);
+    final profile = ref.watch(profileProvider).asData?.value;
     return ScrollToTopRegion(
       child: Scaffold(
         body: SafeArea(
@@ -949,21 +978,17 @@ class ProfileScreen extends ConsumerWidget {
                         borderRadius: BorderRadius.circular(20),
                       ),
                       alignment: Alignment.center,
-                      child: const Text(
-                        '南',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                      child: const AccountAvatar(size: 22),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('管理员', style: context.text.titleLarge),
+                          Text(
+                            '${profile?['nickname'] ?? '管理员'}',
+                            style: context.text.titleLarge,
+                          ),
                           const SizedBox(height: 4),
                           Text(
                             '仅私人可见',
@@ -1030,7 +1055,7 @@ class ProfileScreen extends ConsumerWidget {
                     child: _ProfileShortcut(
                       icon: Icons.download_for_offline_outlined,
                       label: '离线内容',
-                      onTap: () => context.push('/manage/transfers'),
+                      onTap: () => context.push('/offline'),
                     ),
                   ),
                 ],
@@ -1155,6 +1180,8 @@ class ProfileScreen extends ConsumerWidget {
                 ],
               ),
               const SizedBox(height: 16),
+              const Text('退出登录会清理缓存资料和待同步进度；已下载视频保留在本机，可在离线内容中手动删除。'),
+              const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: () => ref.read(sessionProvider.notifier).logout(),
                 icon: Icon(Icons.logout_rounded, color: context.colors.error),
@@ -1651,7 +1678,7 @@ class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
                 ? _toggle(video.id)
                 : context.push(
                     '/player/${video.id}${widget.query['collection_id'] != null ? '?collection=${Uri.encodeComponent(widget.query['collection_id'].toString())}' : ''}',
-                    extra: video,
+                    extra: PlaybackListEntry(video, _loaded),
                   ),
             onLongPress: () => _selecting
                 ? _toggle(video.id)

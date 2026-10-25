@@ -115,9 +115,7 @@ def test_local_capacity_uses_source_filesystem(monkeypatch, tmp_path: Path):
     source = {"id": "local", "kind": "local", "config": {"path": str(tmp_path)}}
     monkeypatch.setattr(
         "imagefind.usage.shutil.disk_usage",
-        lambda path: SimpleNamespace(total=10_000, used=4_000, free=6_000)
-        if path == tmp_path
-        else None,
+        lambda path: SimpleNamespace(total=10_000, used=4_000, free=6_000) if path == tmp_path else None,
     )
 
     result = _usage(source).capacity("local")
@@ -137,8 +135,9 @@ def test_openlist_capacity_uses_remote_quota_and_cache():
     }
     calls = []
     rclone = SimpleNamespace(
-        about=lambda value: calls.append(value["id"])
-        or {"total_bytes": 5_000, "used_bytes": 1_000, "available_bytes": 4_000}
+        about=lambda value: (
+            calls.append(value["id"]) or {"total_bytes": 5_000, "used_bytes": 1_000, "available_bytes": 4_000}
+        )
     )
     usage = _usage(source, rclone=rclone)
 

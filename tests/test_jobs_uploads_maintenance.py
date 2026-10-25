@@ -34,8 +34,17 @@ def _ago(days: float) -> str:
     return (datetime.now(UTC) - timedelta(days=days)).isoformat()
 
 
-def _insert_upload(services, source_id: str, upload_id: str, *, status: str, temp_path: Path | None = None,
-                   recovery_state: str = "receiving", age_days: float = 0.0, expires_days: float = 30.0) -> None:
+def _insert_upload(
+    services,
+    source_id: str,
+    upload_id: str,
+    *,
+    status: str,
+    temp_path: Path | None = None,
+    recovery_state: str = "receiving",
+    age_days: float = 0.0,
+    expires_days: float = 30.0,
+) -> None:
     if temp_path is not None:
         temp_path.parent.mkdir(parents=True, exist_ok=True)
         temp_path.write_bytes(b"x" * 2048)
@@ -46,25 +55,61 @@ def _insert_upload(services, source_id: str, upload_id: str, *, status: str, tem
             "message,created_at,updated_at,expires_at) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                upload_id, f"{upload_id}.mp4", None, source_id, status, "receiving", 1.0, 2048, 2048,
-                "", 1024, 2, json.dumps([0, 1]), str(temp_path) if temp_path else "", recovery_state,
-                "rename", "browser", "test", _ago(age_days), _ago(age_days), _ago(-expires_days),
+                upload_id,
+                f"{upload_id}.mp4",
+                None,
+                source_id,
+                status,
+                "receiving",
+                1.0,
+                2048,
+                2048,
+                "",
+                1024,
+                2,
+                json.dumps([0, 1]),
+                str(temp_path) if temp_path else "",
+                recovery_state,
+                "rename",
+                "browser",
+                "test",
+                _ago(age_days),
+                _ago(age_days),
+                _ago(-expires_days),
             ),
         )
 
 
-def _insert_job(services, job_id: str, *, status: str, kind: str = "index_video", payload: dict | None = None,
-                dedupe_key: str | None = None, age_days: float = 0.0, heartbeat_at: str | None = None,
-                attempts: int = 1) -> None:
+def _insert_job(
+    services,
+    job_id: str,
+    *,
+    status: str,
+    kind: str = "index_video",
+    payload: dict | None = None,
+    dedupe_key: str | None = None,
+    age_days: float = 0.0,
+    heartbeat_at: str | None = None,
+    attempts: int = 1,
+) -> None:
     with services.db.transaction() as conn:
         conn.execute(
             "INSERT INTO jobs(id,kind,payload_json,dedupe_key,status,progress,attempts,priority,run_after,"
             "created_at,finished_at,error,heartbeat_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
-                job_id, kind, json.dumps(payload or {}), dedupe_key, status, 1.0, attempts, 100,
-                _ago(age_days), _ago(age_days),
+                job_id,
+                kind,
+                json.dumps(payload or {}),
+                dedupe_key,
+                status,
+                1.0,
+                attempts,
+                100,
+                _ago(age_days),
+                _ago(age_days),
                 _ago(age_days) if status in {"completed", "failed", "cancelled"} else None,
-                "boom" if status == "failed" else None, heartbeat_at,
+                "boom" if status == "failed" else None,
+                heartbeat_at,
             ),
         )
 
@@ -74,6 +119,7 @@ async def _client(app):
 
 
 # ---------------------------------------------------------------- jobs
+
 
 def test_job_delete_is_terminal_only(tmp_path: Path):
     app, _, _, headers = _app(tmp_path)
@@ -109,7 +155,8 @@ def test_job_purge_scope_age_and_active_protection(tmp_path: Path):
     async def scenario():
         async with await _client(app) as client:
             preview = await client.post(
-                "/api/v1/jobs/purge", headers=headers,
+                "/api/v1/jobs/purge",
+                headers=headers,
                 json={"scope": "failed", "older_than_days": 30, "dry_run": True},
             )
             body = preview.json()
@@ -118,25 +165,34 @@ def test_job_purge_scope_age_and_active_protection(tmp_path: Path):
             assert body["job_ids"] == ["old-failed"]
             assert body["removed"] == 0
 
-            real = (await client.post(
-                "/api/v1/jobs/purge", headers=headers,
-                json={"scope": "failed", "older_than_days": 30},
-            )).json()
+            real = (
+                await client.post(
+                    "/api/v1/jobs/purge",
+                    headers=headers,
+                    json={"scope": "failed", "older_than_days": 30},
+                )
+            ).json()
             assert real["matched"] == body["matched"]
             assert real["removed"] == len(body["job_ids"])
             assert "job_ids" not in real
 
-            terminal = (await client.post(
-                "/api/v1/jobs/purge", headers=headers,
-                json={"scope": "terminal", "older_than_days": 30, "dry_run": True},
-            )).json()
+            terminal = (
+                await client.post(
+                    "/api/v1/jobs/purge",
+                    headers=headers,
+                    json={"scope": "terminal", "older_than_days": 30, "dry_run": True},
+                )
+            ).json()
             # 受 dedupe 保护的 guarded-failed 不会出现在可删除清单里
             assert sorted(terminal["job_ids"]) == ["old-cancelled", "old-completed"]
 
             with services.db.read() as conn:
-                left = {row["id"] for row in conn.execute(
-                    "SELECT id FROM jobs WHERE id IN ('live-queued','guarded-failed','guarded-live','new-failed')"
-                ).fetchall()}
+                left = {
+                    row["id"]
+                    for row in conn.execute(
+                        "SELECT id FROM jobs WHERE id IN ('live-queued','guarded-failed','guarded-live','new-failed')"
+                    ).fetchall()
+                }
             assert left == {"live-queued", "guarded-failed", "guarded-live", "new-failed"}
 
     import asyncio
@@ -177,13 +233,9 @@ def test_job_pagination_reports_terminal_count_and_searches(tmp_path: Path):
             assert [item["id"] for item in search["items"]] == ["j-failed"]
 
             # sort=failed_first 把失败行排在最前
-            ordered = (await client.get(
-                "/api/v1/jobs?page=1&page_size=10&sort=failed_first", headers=headers
-            )).json()
+            ordered = (await client.get("/api/v1/jobs?page=1&page_size=10&sort=failed_first", headers=headers)).json()
             assert ordered["items"][0]["id"] == "j-failed"
-            oldest = (await client.get(
-                "/api/v1/jobs?page=1&page_size=10&sort=oldest", headers=headers
-            )).json()
+            oldest = (await client.get("/api/v1/jobs?page=1&page_size=10&sort=oldest", headers=headers)).json()
             assert oldest["items"][0]["id"] == "j-failed"
 
     import asyncio
@@ -199,10 +251,13 @@ def test_job_bulk_actions_report_per_id_failures(tmp_path: Path):
 
     async def scenario():
         async with await _client(app) as client:
-            body = (await client.post(
-                "/api/v1/jobs/bulk-actions", headers=headers,
-                json={"job_ids": ["q1", "missing", "q2"], "action": "cancel"},
-            )).json()
+            body = (
+                await client.post(
+                    "/api/v1/jobs/bulk-actions",
+                    headers=headers,
+                    json={"job_ids": ["q1", "missing", "q2"], "action": "cancel"},
+                )
+            ).json()
             results = {item["id"]: item for item in body["results"]}
             assert results["q1"]["ok"] is True and results["q2"]["ok"] is True
             assert results["missing"]["ok"] is False and results["missing"]["error"]
@@ -223,9 +278,10 @@ def test_lost_process_heartbeat_is_recovered(tmp_path: Path):
     assert report["checked"] == 2
     assert report["requeued"] == 1 and report["failed"] == 1
     with services.db.read() as conn:
-        rows = {row["id"]: row for row in conn.execute(
-            "SELECT id,status,error FROM jobs WHERE id IN ('zombie','tired')"
-        ).fetchall()}
+        rows = {
+            row["id"]: row
+            for row in conn.execute("SELECT id,status,error FROM jobs WHERE id IN ('zombie','tired')").fetchall()
+        }
     assert rows["zombie"]["status"] == "queued"
     assert rows["tired"]["status"] == "failed"
     assert rows["tired"]["error"] == "进程丢失，已标记失败"
@@ -238,39 +294,51 @@ def test_lost_process_heartbeat_is_recovered(tmp_path: Path):
 
 # ---------------------------------------------------------------- uploads
 
+
 def test_upload_bulk_discard_and_purge_frees_recovery(tmp_path: Path):
     app, settings, source_id, headers = _app(tmp_path)
     services = app.state.services
     staging = settings.upload_staging_dir
     keep = staging / "keep.part"
     gone = staging / "gone.part"
-    _insert_upload(services, source_id, "u-failed", status="failed", temp_path=gone, recovery_state="available",
-                   age_days=40)
-    _insert_upload(services, source_id, "u-active", status="receiving", temp_path=keep, recovery_state="receiving",
-                   age_days=40)
+    _insert_upload(
+        services, source_id, "u-failed", status="failed", temp_path=gone, recovery_state="available", age_days=40
+    )
+    _insert_upload(
+        services, source_id, "u-active", status="receiving", temp_path=keep, recovery_state="receiving", age_days=40
+    )
 
     async def scenario():
         async with await _client(app) as client:
-            bulk = (await client.post(
-                "/api/v1/uploads/bulk-actions", headers=headers,
-                json={"upload_ids": ["u-active"], "action": "discard"},
-            )).json()
+            bulk = (
+                await client.post(
+                    "/api/v1/uploads/bulk-actions",
+                    headers=headers,
+                    json={"upload_ids": ["u-active"], "action": "discard"},
+                )
+            ).json()
             assert bulk["results"][0]["ok"] is False  # 进行中的记录不允许丢弃
 
-            preview = (await client.post(
-                "/api/v1/uploads/purge", headers=headers,
-                json={"scope": "failed", "older_than_days": 30, "dry_run": True},
-            )).json()
+            preview = (
+                await client.post(
+                    "/api/v1/uploads/purge",
+                    headers=headers,
+                    json={"scope": "failed", "older_than_days": 30, "dry_run": True},
+                )
+            ).json()
             assert preview["matched"] == 1
             assert preview["upload_ids"] == ["u-failed"]
             assert preview["will_free_bytes"] == 2048
             assert preview["freed_bytes"] == 0
             assert gone.exists()
 
-            real = (await client.post(
-                "/api/v1/uploads/purge", headers=headers,
-                json={"scope": "failed", "older_than_days": 30},
-            )).json()
+            real = (
+                await client.post(
+                    "/api/v1/uploads/purge",
+                    headers=headers,
+                    json={"scope": "failed", "older_than_days": 30},
+                )
+            ).json()
             assert real["removed"] == 1
             assert real["freed_bytes"] == 2048
             assert not gone.exists()
@@ -287,10 +355,19 @@ def test_upload_cleanup_handles_stale_recovery_state(tmp_path: Path):
     stale_rcv = settings.upload_staging_dir / "stale.part"
     history = settings.upload_staging_dir / "hist.part"
     # 线上故障模式：completed 行带着过期的 recovery_state='receiving'
-    _insert_upload(services, source_id, "c-stale", status="completed", temp_path=stale_rcv,
-                   recovery_state="receiving", age_days=53, expires_days=-1)
-    _insert_upload(services, source_id, "f-old", status="failed", temp_path=history,
-                   recovery_state="available", age_days=40)
+    _insert_upload(
+        services,
+        source_id,
+        "c-stale",
+        status="completed",
+        temp_path=stale_rcv,
+        recovery_state="receiving",
+        age_days=53,
+        expires_days=-1,
+    )
+    _insert_upload(
+        services, source_id, "f-old", status="failed", temp_path=history, recovery_state="available", age_days=40
+    )
     removed = services.uploads.cleanup()
     assert removed >= 2
     with services.db.read() as conn:
@@ -314,8 +391,9 @@ def test_upload_payload_exposes_purgeable_summary(tmp_path: Path):
     app, settings, source_id, headers = _app(tmp_path)
     services = app.state.services
     temp = settings.upload_staging_dir / "p.part"
-    _insert_upload(services, source_id, "f-old", status="failed", temp_path=temp, recovery_state="available",
-                   age_days=40)
+    _insert_upload(
+        services, source_id, "f-old", status="failed", temp_path=temp, recovery_state="available", age_days=40
+    )
     _insert_upload(services, source_id, "c-old", status="completed", age_days=53, expires_days=-1)
 
     async def scenario():
@@ -333,12 +411,14 @@ def test_upload_payload_exposes_purgeable_summary(tmp_path: Path):
 
 # ---------------------------------------------------------------- storage / diagnostics
 
+
 def test_storage_usage_recovery_category_reconciles(tmp_path: Path):
     app, settings, source_id, headers = _app(tmp_path)
     services = app.state.services
     temp = settings.upload_staging_dir / "r.part"
-    _insert_upload(services, source_id, "f-old", status="failed", temp_path=temp, recovery_state="available",
-                   age_days=1)
+    _insert_upload(
+        services, source_id, "f-old", status="failed", temp_path=temp, recovery_state="available", age_days=1
+    )
 
     usage = services.storage_usage.usage(refresh=True)
     categories = usage["categories"]
@@ -382,10 +462,20 @@ def test_manual_pause_can_be_cleared_by_resume_endpoint(tmp_path: Path):
 def test_upload_purge_explains_age_and_unlimited_scope(tmp_path: Path):
     app, settings, source_id, _ = _app(tmp_path)
     services = app.state.services
-    for upload_id, status, age in [("recent-failed", "failed", 1), ("old-failed", "failed", 40),
-                                   ("recent-done", "completed", 1), ("active", "receiving", 40)]:
-        _insert_upload(services, source_id, upload_id, status=status,
-                       temp_path=settings.upload_staging_dir / f"{upload_id}.part", age_days=age)
+    for upload_id, status, age in [
+        ("recent-failed", "failed", 1),
+        ("old-failed", "failed", 40),
+        ("recent-done", "completed", 1),
+        ("active", "receiving", 40),
+    ]:
+        _insert_upload(
+            services,
+            source_id,
+            upload_id,
+            status=status,
+            temp_path=settings.upload_staging_dir / f"{upload_id}.part",
+            age_days=age,
+        )
     preview = services.uploads.purge(scope="failed", older_than_days=30, dry_run=True)
     assert (preview["eligible_terminal_count"], preview["skipped_recent"], preview["matched"]) == (2, 1, 1)
     recent = services.uploads.purge(scope="completed", older_than_days=30, dry_run=True)
@@ -426,8 +516,14 @@ def test_upload_mutations_invalidate_cached_pages(tmp_path: Path):
     app, settings, source_id, _ = _app(tmp_path)
     services = app.state.services
     for upload_id in ("discard-cache", "cancel-cache", "retry-cache"):
-        _insert_upload(services, source_id, upload_id, status="failed",
-                       temp_path=settings.upload_staging_dir / f"{upload_id}.part", recovery_state="available")
+        _insert_upload(
+            services,
+            source_id,
+            upload_id,
+            status="failed",
+            temp_path=settings.upload_staging_dir / f"{upload_id}.part",
+            recovery_state="available",
+        )
     services.uploads.paginate()
     assert services.uploads.cached_paginate()["items"]
     services.uploads.discard("discard-cache")

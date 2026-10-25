@@ -16,6 +16,9 @@ parser.add_argument('--previous', type=Path, required=True)
 parser.add_argument('--version-name', required=True)
 parser.add_argument('--version-code', required=True)
 args = parser.parse_args()
+# A failed verification must not leave a previous APK's success sidecars.
+for sidecar in (args.apk.with_suffix('.apk.sha256'), args.apk.with_suffix('.verification.json')):
+    sidecar.unlink(missing_ok=True)
 commands = args.sdk / 'build-tools' / args.build_tools
 
 def run(name, *values):
@@ -40,6 +43,9 @@ with zipfile.ZipFile(args.apk) as archive:
     assert abis == ['arm64-v8a', 'armeabi-v7a', 'x86_64']
     assert all(f'lib/{abi}/libapp.so' in archive.namelist() for abi in abis)
     assert all(f'lib/{abi}/libsqlite3.so' in archive.namelist() for abi in abis), 'SQLite native library missing from one or more ABIs'
+    native_assets = json.loads(archive.read('assets/flutter_assets/NativeAssetsManifest.json'))['native-assets']
+    for native_arch in ('android_arm', 'android_arm64', 'android_x64'):
+        assert native_assets.get(native_arch, {}).get('package:sqlite3/src/ffi/libsqlite3.g.dart') == ['absolute', 'libsqlite3.so'], f'SQLite native asset mapping missing for {native_arch}'
     native_libraries = {}
     for abi in abis:
         libraries = [name for name in archive.namelist() if name.startswith(f'lib/{abi}/') and name.endswith('.so')]
@@ -62,7 +68,7 @@ result = {
     'size_bytes': args.apk.stat().st_size, 'sha256': checksum,
     'certificate_sha256': certificate(signature), 'signature_v2_verified': True,
     'same_certificate_as_previous_release': True, 'alignment_16k_verified': True,
-    'zip_crc_verified': True, 'abis': abis, 'sqlite_native_libraries_verified': True, 'debuggable': False,
+    'zip_crc_verified': True, 'abis': abis, 'sqlite_native_libraries_verified': True, 'sqlite_native_asset_manifest_verified': True, 'debuggable': False,
     'native_library_elf_headers_verified': True, 'native_library_architectures_verified': True, 'native_libraries': native_libraries,
     'physical_device_verified': False,
 }

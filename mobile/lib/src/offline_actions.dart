@@ -84,7 +84,13 @@ Future<bool> downloadOfflineWithFallback(
       return false;
     }
     if (!{'direct', 'encrypted'}.contains(video.sourceMode)) {
+      if (context.mounted) showMessage(context, '已开始下载，可在传输中心查看');
       await controller.download(video, proxy: true);
+      if (context.mounted)
+        showMessage(
+          context,
+          AndroidTransferHost.supported ? '已加入后台下载队列' : '已保存到本机离线内容',
+        );
       return true;
     }
     final access = await ref

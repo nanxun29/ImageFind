@@ -182,8 +182,12 @@ def test_oidc_claim_validation_and_config_secrets(services, provider):
     with pytest.raises(ValueError):
         identity._claims("malformed-token", private, discovery, state["nonce"])
     other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    forged = jwt.encode({"iss": config["issuer"], "aud": config["client_id"], "sub": "admin-subject"},
-                       other_key, algorithm="RS256", headers={"kid": "signing-key"})
+    forged = jwt.encode(
+        {"iss": config["issuer"], "aud": config["client_id"], "sub": "admin-subject"},
+        other_key,
+        algorithm="RS256",
+        headers={"kid": "signing-key"},
+    )
     with pytest.raises(ValueError):
         identity._claims(forged, private, discovery, state["nonce"])
     with pytest.raises(ValueError):

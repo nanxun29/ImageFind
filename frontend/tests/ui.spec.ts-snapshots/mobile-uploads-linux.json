@@ -7,18 +7,8 @@
     "width": 390,
     "height": 844
   },
-  "topbar": {
-    "x": 0,
-    "y": 0,
-    "width": 0,
-    "height": 0
-  },
-  "sidebar": {
-    "x": 0,
-    "y": 0,
-    "width": 0,
-    "height": 0
-  },
+  "topbar": null,
+  "sidebar": null,
   "content": {
     "x": 0,
     "y": 0,
@@ -27,11 +17,17 @@
   },
   "page": {
     "x": 0,
-    "y": 0,
+    "y": 52,
     "width": 390,
-    "height": 758
+    "height": 761
   },
   "videoGrid": null,
   "tagGroups": null,
-  "mobileMore": null
+  "mobileTop": {
+    "x": 0,
+    "y": 0,
+    "width": 390,
+    "height": 52
+  },
+  "mobileChannels": null
 }

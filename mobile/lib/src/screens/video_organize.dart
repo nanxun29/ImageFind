@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets.dart';
 import '../api.dart';
 import '../models.dart';
 
@@ -109,6 +110,7 @@ class _VideoOrganizeDialogState extends State<_VideoOrganizeDialog> {
       }
       if (mounted) {
         setState(() => _saving = false);
+        showMessage(context, '整理已完成');
         Navigator.pop(context, true);
       }
     } catch (error) {

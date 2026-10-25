@@ -65,8 +65,7 @@ class RemoteMediaCache:
 
     def _key(self, video: dict) -> str:
         identity = "\0".join(
-            str(video.get(name) or "")
-            for name in ("source_id", "source_key", "fingerprint", "size_bytes")
+            str(video.get(name) or "") for name in ("source_id", "source_key", "fingerprint", "size_bytes")
         )
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
 
@@ -146,9 +145,7 @@ class RemoteMediaCache:
         opener = getattr(self.sources, "open_remote_access", None)
         access = opener(video["source_id"], video["source_key"]) if opener is not None else None
         if access is None:
-            url, username, password, verify_tls = self.sources.remote_access(
-                video["source_id"], video["source_key"]
-            )
+            url, username, password, verify_tls = self.sources.remote_access(video["source_id"], video["source_key"])
         else:
             url, username, password, verify_tls = access.as_tuple()
         timeout = httpx.Timeout(

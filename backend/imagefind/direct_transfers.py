@@ -14,15 +14,14 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from .upload_layout import upload_directory
-from .collections import assign_videos
-from .transfer_catalog import validate_destination
-
 import httpx
 
+from .collections import assign_videos
 from .database import utcnow
 from .remote import AlistClient, crypt_safe_key, safe_relative_path
 from .sources import VIDEO_EXTENSIONS
+from .transfer_catalog import validate_destination
+from .upload_layout import upload_directory
 
 
 class DirectTransferConflict(ValueError):
@@ -181,7 +180,8 @@ class DirectTransfers:
             if not info:
                 raise BindingVerificationError(
                     "尚未发现验证文件，正在等待网盘同步；请确认网盘目录与媒体库目标目录一致",
-                    "proof_pending", retryable=True,
+                    "proof_pending",
+                    retryable=True,
                 )
             try:
                 size = int(info.get("size", -1))
@@ -253,7 +253,7 @@ class DirectTransfers:
         directory = safe_relative_path(body.get("directory", ""))
         destination = {"collection_id": body.get("collection_id"), "parent_id": body.get("collection_parent_id")}
         with self.app.db.read() as conn:
-            validate_destination(conn, destination['collection_id'], destination['parent_id'])
+            validate_destination(conn, destination["collection_id"], destination["parent_id"])
         with self.app.db.read() as conn:
             old = conn.execute(
                 "SELECT * FROM direct_transfer_records WHERE owner=? AND client_id=?", (owner, body["client_id"])
@@ -268,24 +268,61 @@ class DirectTransfers:
         duplicate = self.duplicate(body["source_id"], size, sha)
         if duplicate:
             with self.app.db.transaction() as conn:
-                video = conn.execute("SELECT id FROM videos WHERE source_id=? AND source_key=? AND available=1", (body['source_id'], duplicate['target_key'])).fetchone()
-                if video and destination['collection_id']:
-                    assign_videos(conn, destination['collection_id'], [video['id']], parent_id=destination['parent_id'], append=True, move_existing=True)
-            if destination['collection_id']:
+                video = conn.execute(
+                    "SELECT id FROM videos WHERE source_id=? AND source_key=? AND available=1",
+                    (body["source_id"], duplicate["target_key"]),
+                ).fetchone()
+                if video and destination["collection_id"]:
+                    assign_videos(
+                        conn,
+                        destination["collection_id"],
+                        [video["id"]],
+                        parent_id=destination["parent_id"],
+                        append=True,
+                        move_existing=True,
+                    )
+            if destination["collection_id"]:
                 duplicate_id = str(uuid.uuid4())
                 with self.app.db.transaction() as conn:
-                    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ('direct:' + body['source_id'],))
+                    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("direct:" + body["source_id"],))
                     conn.execute(
-                        "INSERT INTO direct_transfer_records(id,owner,client_id,source_id,binding_id,plaintext_sha256,plaintext_size,target_key,physical_key,key_version,status,lease_until,payload_json,created_at,updated_at) "
+                        "INSERT INTO direct_transfer_records(id,owner,client_id,source_id,binding_id,"
+                        "plaintext_sha256,plaintext_size,target_key,physical_key,key_version,status,"
+                        "lease_until,payload_json,created_at,updated_at) "
                         "VALUES(?,?,?,?,?,?,?,?,?,?,'registered',?,?,?,?) ON CONFLICT(owner,client_id) DO NOTHING",
-                        (duplicate_id, owner, body['client_id'], body['source_id'], body['binding_id'], sha, size, duplicate['target_key'], self.encode(body['source_id'], duplicate['target_key']), version, now,
-                         json.dumps({'destination': destination, 'deduplicated': True}), now, now),
+                        (
+                            duplicate_id,
+                            owner,
+                            body["client_id"],
+                            body["source_id"],
+                            body["binding_id"],
+                            sha,
+                            size,
+                            duplicate["target_key"],
+                            self.encode(body["source_id"], duplicate["target_key"]),
+                            version,
+                            now,
+                            json.dumps({"destination": destination, "deduplicated": True}),
+                            now,
+                            now,
+                        ),
                     )
-                    saved = conn.execute('SELECT id FROM direct_transfer_records WHERE owner=? AND client_id=?', (owner, body['client_id'])).fetchone()
-                self.ensure_scan(saved['id'], owner)
-                return {'status': 'deduplicated', **duplicate, 'registration_id': saved['id']}
+                    saved = conn.execute(
+                        "SELECT id FROM direct_transfer_records WHERE owner=? AND client_id=?",
+                        (owner, body["client_id"]),
+                    ).fetchone()
+                self.ensure_scan(saved["id"], owner)
+                return {"status": "deduplicated", **duplicate, "registration_id": saved["id"]}
             if not video:
-                self.app.jobs.enqueue('refresh_path', {'source_id': body['source_id'], 'key': duplicate['target_key'], 'transfer_destination': destination}, dedupe_key=f"direct-duplicate:{body['client_id']}")
+                self.app.jobs.enqueue(
+                    "refresh_path",
+                    {
+                        "source_id": body["source_id"],
+                        "key": duplicate["target_key"],
+                        "transfer_destination": destination,
+                    },
+                    dedupe_key=f"direct-duplicate:{body['client_id']}",
+                )
             return {"status": "deduplicated", **duplicate}
         until = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
         task_id = str(uuid.uuid4())
@@ -336,7 +373,10 @@ class DirectTransfers:
                     now,
                 ),
             )
-            conn.execute("UPDATE direct_transfer_records SET payload_json=? WHERE id=?", (json.dumps({'destination': destination}), task_id))
+            conn.execute(
+                "UPDATE direct_transfer_records SET payload_json=? WHERE id=?",
+                (json.dumps({"destination": destination}), task_id),
+            )
         return self.status(task_id, owner)
 
     def row(self, task_id, owner):
@@ -359,9 +399,9 @@ class DirectTransfers:
             else row["plaintext_size"]
         )
         result["hash_origin"] = "authenticated_device"
-        if payload.get('deduplicated'):
-            result['status'] = 'deduplicated'
-            result['registration_id'] = row['id']
+        if payload.get("deduplicated"):
+            result["status"] = "deduplicated"
+            result["registration_id"] = row["id"]
         result["job_id"] = payload.get("job_id")
         with self.app.db.read() as conn:
             video = conn.execute(
@@ -371,20 +411,27 @@ class DirectTransfers:
         if video:
             result["video_id"] = video["id"]
             result["media_status"] = video["status"]
-            destination = payload.get('destination') or {}
-            if row['status'] == 'registered' and destination.get('detach_all'):
+            destination = payload.get("destination") or {}
+            if row["status"] == "registered" and destination.get("detach_all"):
                 with self.app.db.transaction() as conn:
-                    assign_videos(conn, None, [video['id']])
-                result['organization_status'] = 'completed'
-            if row['status'] == 'registered' and destination.get('collection_id'):
+                    assign_videos(conn, None, [video["id"]])
+                result["organization_status"] = "completed"
+            if row["status"] == "registered" and destination.get("collection_id"):
                 try:
                     with self.app.db.transaction() as conn:
-                        validate_destination(conn, destination['collection_id'], destination.get('parent_id'))
-                        assign_videos(conn, destination['collection_id'], [video['id']], parent_id=destination.get('parent_id'), append=True, move_existing=True)
-                    result['organization_status'] = 'completed'
+                        validate_destination(conn, destination["collection_id"], destination.get("parent_id"))
+                        assign_videos(
+                            conn,
+                            destination["collection_id"],
+                            [video["id"]],
+                            parent_id=destination.get("parent_id"),
+                            append=True,
+                            move_existing=True,
+                        )
+                    result["organization_status"] = "completed"
                 except (ValueError, LookupError):
-                    result['organization_status'] = 'needs_destination'
-                    result['organization_error'] = '目标合集或分组已删除，请重新选择归属'
+                    result["organization_status"] = "needs_destination"
+                    result["organization_error"] = "目标合集或分组已删除，请重新选择归属"
         return result
 
     def heartbeat(self, task_id, owner):
@@ -473,7 +520,7 @@ class DirectTransfers:
                     return self.status(task_id, owner)
                 raise DirectTransferConflict("任务已取消")
             payload = {
-                **json.loads(row['payload_json']),
+                **json.loads(row["payload_json"]),
                 "observed": observed,
                 "ciphertext_sha256": cipher_sha,
                 "cloud_file_id": body["cloud_file_id"],
@@ -492,7 +539,11 @@ class DirectTransfers:
         if row["status"] == "registered" and not payload.get("job_id"):
             job = self.app.jobs.enqueue(
                 "refresh_path",
-                {"source_id": row["source_id"], "key": row["target_key"], "transfer_destination": payload.get('destination')},
+                {
+                    "source_id": row["source_id"],
+                    "key": row["target_key"],
+                    "transfer_destination": payload.get("destination"),
+                },
                 dedupe_key=f"direct-refresh:{task_id}",
             )
             payload["job_id"] = job
@@ -506,11 +557,11 @@ class DirectTransfers:
     def set_destination(self, task_id, owner, destination):
         row = self.row(task_id, owner)
         with self.app.db.transaction() as conn:
-            validate_destination(conn, destination.get('collection_id'), destination.get('parent_id'))
-            payload = json.loads(row['payload_json'])
-            destination = dict(destination, detach_all=not destination.get('collection_id'))
-            payload['destination'] = destination
-            conn.execute('UPDATE direct_transfer_records SET payload_json=? WHERE id=?', (json.dumps(payload), task_id))
+            validate_destination(conn, destination.get("collection_id"), destination.get("parent_id"))
+            payload = json.loads(row["payload_json"])
+            destination = dict(destination, detach_all=not destination.get("collection_id"))
+            payload["destination"] = destination
+            conn.execute("UPDATE direct_transfer_records SET payload_json=? WHERE id=?", (json.dumps(payload), task_id))
         return self.status(task_id, owner)
 
     def cancel(self, task_id, owner):

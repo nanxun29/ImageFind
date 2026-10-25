@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .collections import apply_video_tags, assign_videos, validate_tag_ids
-from .upload_layout import upload_directory
 from .config import Settings
 from .database import Database, DatabaseTransientError, utcnow
 from .jobs import JobCancelled, JobQueue, JobRetry
@@ -23,6 +22,7 @@ from .remote import PermanentTransferError, crypt_safe_key, safe_relative_path
 from .sources import VIDEO_EXTENSIONS
 from .storage import StorageService, TransferCancelled
 from .transfer_metrics import TransferRates, public_metrics
+from .upload_layout import upload_directory
 
 UPLOAD_PROGRESS_INTERVAL_SECONDS = 1
 UPLOAD_PROGRESS_INTERVAL_BYTES = 256 * 1024**2
@@ -92,7 +92,9 @@ class UploadService:
         rows = conn.execute(
             "SELECT v.id AS video_id,vc.version,f.id AS frame_id FROM videos v "
             "LEFT JOIN video_covers vc ON vc.video_id=v.id "
-            "LEFT JOIN LATERAL (SELECT id FROM frames WHERE video_id=v.id ORDER BY (id=v.auto_cover_frame_id) DESC NULLS LAST,timestamp_ms,id LIMIT 1) f ON TRUE "
+            "LEFT JOIN LATERAL (SELECT id FROM frames WHERE video_id=v.id ORDER BY "
+            "(id=v.auto_cover_frame_id) DESC NULLS LAST,timestamp_ms,id LIMIT 1) f ON "
+            "TRUE "
             "WHERE v.id IN (" + ",".join("?" for _ in video_ids) + ")",
             video_ids,
         ).fetchall()
@@ -127,9 +129,7 @@ class UploadService:
                 governor = getattr(self.jobs, "governor", None)
                 reason = governor.pressure_reason(lane="transfer") if governor else None
                 retry_at = item.get("next_retry_at")
-                item["waiting_reason"] = reason or (
-                    "等待自动重试" if retry_at else "等待上传转存通道"
-                )
+                item["waiting_reason"] = reason or ("等待自动重试" if retry_at else "等待上传转存通道")
                 item["stage_label"] = "等待校验与转存"
                 item["message"] = item["waiting_reason"]
                 for step in item.get("stages", []):
@@ -151,8 +151,14 @@ class UploadService:
         result = dict(item)
         result.update(public_metrics(result, active=result["status"] in {"receiving", "transferring"}))
         status = result["status"]
-        if status != 'receiving' and result.get('transfer_phase') == 'receiving':
-            for field in ('transfer_phase', 'transfer_done_bytes', 'transfer_total_bytes', 'transfer_speed', 'transfer_sample_at'):
+        if status != "receiving" and result.get("transfer_phase") == "receiving":
+            for field in (
+                "transfer_phase",
+                "transfer_done_bytes",
+                "transfer_total_bytes",
+                "transfer_speed",
+                "transfer_sample_at",
+            ):
                 result.pop(field, None)
         recovery_state = str(result.get("recovery_state") or "")
         if status in {"failed", "cancelled"} and recovery_state in {"", "receiving"}:
@@ -411,7 +417,12 @@ class UploadService:
                 filename = args[2] if len(args) > 2 else kwargs.get("filename")
                 size = args[3] if len(args) > 3 else kwargs.get("size_bytes")
                 directory = args[1] if len(args) > 1 else kwargs.get("relative_path", "")
-                if (upload["source_id"], upload["filename"], upload["size_bytes"], upload["relative_path"]) != (source_id, safe_relative_path(filename, allow_empty=False), size, safe_relative_path(directory)):
+                if (upload["source_id"], upload["filename"], upload["size_bytes"], upload["relative_path"]) != (
+                    source_id,
+                    safe_relative_path(filename, allow_empty=False),
+                    size,
+                    safe_relative_path(directory),
+                ):
                     raise ValueError("客户端任务标识已被不同文件使用")
                 if kwargs.get("content_sha256") and upload.get("content_sha256") != kwargs["content_sha256"].lower():
                     raise ValueError("客户端任务标识对应的文件内容已变化")
@@ -435,6 +446,7 @@ class UploadService:
         webdav_path: str | None = None,
         content_sha256_verified: bool = False,
         client_task_id: str | None = None,
+        preserve_structure: bool = False,
     ) -> dict:
         source = self.storage.require_writable(source_id)
         relative_path = safe_relative_path(relative_path)
@@ -482,23 +494,56 @@ class UploadService:
         )
         encrypted_native = storage_backend == "openlist_native" and source.get("config", {}).get("mode") == "encrypted"
         if content_sha256:
-            duplicate_key = self.storage.matching_content_key(source_id, relative_path, filename,
-                size_bytes=size_bytes, content_sha256=content_sha256)
+            duplicate_key = self.storage.matching_content_key(
+                source_id, relative_path, filename, size_bytes=size_bytes, content_sha256=content_sha256
+            )
             if duplicate_key:
                 upload_id = str(uuid.uuid4())
                 timestamp = utcnow()
                 with self.db.transaction() as conn:
-                    video = conn.execute("SELECT id FROM videos WHERE source_id=? AND source_key=? AND available=1", (source_id, duplicate_key)).fetchone()
+                    video = conn.execute(
+                        "SELECT id FROM videos WHERE source_id=? AND source_key=? AND available=1",
+                        (source_id, duplicate_key),
+                    ).fetchone()
                     if video:
-                        conn.execute("INSERT INTO uploads(id,client_task_id,source_id,relative_path,filename,title,collection_id,collection_parent_id,tag_ids_json,origin,size_bytes,chunk_size,total_chunks,temp_path,conflict,content_sha256,status,phase,progress,deduplicated,video_id,target_key,storage_backend,message,created_at,updated_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'completed','completed',1,1,?,?,?,'已存在，已跳过上传',?,?,?)",
-                            (upload_id, client_task_id, source_id, relative_path, filename, title, collection_id, collection_parent_id,
-                             json.dumps(selected_tags), origin, size_bytes, self.settings.upload_chunk_mb * 1024**2, 0, "", conflict,
-                             content_sha256, video["id"], duplicate_key, storage_backend, timestamp, timestamp,
-                             (datetime.now(UTC) + timedelta(days=self.settings.upload_incomplete_days)).isoformat()))
+                        conn.execute(
+                            "INSERT INTO uploads(id,client_task_id,source_id,relative_path,filename,"
+                            "title,collection_id,collection_parent_id,tag_ids_json,origin,size_bytes,"
+                            "chunk_size,total_chunks,temp_path,conflict,content_sha256,status,phase,"
+                            "progress,deduplicated,video_id,target_key,storage_backend,message,"
+                            "created_at,updated_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
+                            "'completed','completed',1,1,?,?,?,'已存在，已跳过上传',?,?,?)",
+                            (
+                                upload_id,
+                                client_task_id,
+                                source_id,
+                                relative_path,
+                                filename,
+                                title,
+                                collection_id,
+                                collection_parent_id,
+                                json.dumps(selected_tags),
+                                origin,
+                                size_bytes,
+                                self.settings.upload_chunk_mb * 1024**2,
+                                0,
+                                "",
+                                conflict,
+                                content_sha256,
+                                video["id"],
+                                duplicate_key,
+                                storage_backend,
+                                timestamp,
+                                timestamp,
+                                (datetime.now(UTC) + timedelta(days=self.settings.upload_incomplete_days)).isoformat(),
+                            ),
+                        )
                         if selected_tags:
                             apply_video_tags(conn, [video["id"]], selected_tags, append=True)
                         if collection_id:
-                            assign_videos(conn, collection_id, [video["id"]], parent_id=collection_parent_id, append=True)
+                            assign_videos(
+                                conn, collection_id, [video["id"]], parent_id=collection_parent_id, append=True
+                            )
                 if video:
                     return self._public_one(upload_id)
         quota = int(self.settings.upload_staging_gb * 1024**3)
@@ -564,7 +609,8 @@ class UploadService:
 
             def insert_upload(conn):
                 conn.execute(
-                    "INSERT INTO uploads(id,client_task_id,source_id,relative_path,filename,title,collection_id,collection_parent_id,"
+                    "INSERT INTO uploads(id,client_task_id,source_id,relative_path,filename,"
+                    "title,collection_id,collection_parent_id,"
                     "tag_ids_json,origin,webdav_path,content_sha256_verified,"
                     "size_bytes,chunk_size,total_chunks,received_json,bytes_received,temp_path,conflict,content_sha256,"
                     "status,phase,storage_backend,storage_layout,progress,"
@@ -592,7 +638,7 @@ class UploadService:
                         conflict,
                         content_sha256,
                         storage_backend,
-                        'legacy' if origin == 'webdav' else 'date_hash_v1',
+                        "legacy" if origin == "webdav" or preserve_structure else "date_hash_v1",
                         1 if staged_path is not None else 0,
                         "WebDAV 文件已接收，等待转存" if staged_path is not None else "等待浏览器上传分块",
                         now.isoformat(),
@@ -739,7 +785,7 @@ class UploadService:
             received.add(index)
             bytes_received = upload["bytes_received"] + (len(data) if was_new else 0)
             progress = bytes_received / upload["size_bytes"]
-            metrics = self._rates.sample(upload_id, 'receiving', bytes_received, upload['size_bytes'])
+            metrics = self._rates.sample(upload_id, "receiving", bytes_received, upload["size_bytes"])
             with self.db.transaction() as conn:
                 conn.execute("UPDATE uploads SET transfer_metrics_json=? WHERE id=?", (metrics, upload_id))
                 conn.execute(
@@ -767,7 +813,11 @@ class UploadService:
         with self._lock(upload_id):
             upload = self._get(upload_id)
             if upload["status"] in {"queued", "transferring", "indexing", "completed"}:
-                return {"completed": True, "job_id": upload.get("job_id"), "deduplicated": bool(upload.get("deduplicated"))}
+                return {
+                    "completed": True,
+                    "job_id": upload.get("job_id"),
+                    "deduplicated": bool(upload.get("deduplicated")),
+                }
             if upload["status"] != "receiving":
                 raise ValueError("上传任务状态不允许完成")
             missing = sorted(set(range(upload["total_chunks"])) - set(upload["received_chunks"]))
@@ -892,9 +942,7 @@ class UploadService:
         freed = 0
         try:
             if upload.get("storage_backend") == "openlist_native" and self.openlist_native is not None:
-                self.openlist_native.cleanup(
-                    upload["source_id"], upload_id, upload.get("external_staged_path")
-                )
+                self.openlist_native.cleanup(upload["source_id"], upload_id, upload.get("external_staged_path"))
             temp_path = str(upload.get("temp_path") or "")
             freed += self._unlink_recovery(temp_path)
             local_copy = str(upload.get("external_local_path") or "")
@@ -1061,11 +1109,13 @@ class UploadService:
         message = "数据已发送，等待目标库确认" if waiting_for_commit else f"传输到目标库 {value:.0%}"
         self.jobs.checkpoint(job_id, persist=False)
 
-        metrics = self._rates.sample(upload_id, 'transferring', sent, total)
+        metrics = self._rates.sample(upload_id, "transferring", sent, total)
+
         def persist_progress(conn):
             now_text = utcnow()
             conn.execute(
-                "UPDATE uploads SET progress=?,transferred_bytes=?,message=?,updated_at=?,transfer_metrics_json=? WHERE id=?",
+                "UPDATE uploads SET progress=?,transferred_bytes=?,message=?,updated_at=?,"
+                "transfer_metrics_json=? WHERE id=?",
                 (persisted_value, sent, message, now_text, metrics, upload_id),
             )
             conn.execute(
@@ -1186,7 +1236,7 @@ class UploadService:
                 lambda conn: conn.execute(
                     "UPDATE uploads SET status='failed',phase='failed',failure_stage='external',"
                     "retry_count=?,next_retry_at=NULL,error=?,external_error=?,message=?,updated_at=? WHERE id=?",
-                    (attempts, error, error, f'转存失败：{error}；修复后可重试', utcnow(), upload["id"]),
+                    (attempts, error, error, f"转存失败：{error}；修复后可重试", utcnow(), upload["id"]),
                 )
             )
             raise RuntimeError(error)
@@ -1217,12 +1267,17 @@ class UploadService:
         raise JobRetry(f"OpenList 复制中断，{delay} 秒后自动重试", delay)
 
     def _destination_directory(self, upload: dict, content_sha256: str) -> str:
-        if upload.get('storage_layout') != 'date_hash_v1':
-            return upload['relative_path']
-        directory = upload.get('target_directory') or upload_directory(upload['relative_path'], upload['created_at'], content_sha256)
-        self.db.write_with_retry(lambda conn: conn.execute(
-            "UPDATE uploads SET target_directory=coalesce(target_directory,?) WHERE id=?", (directory, upload['id'])))
-        upload['target_directory'] = directory
+        if upload.get("storage_layout") != "date_hash_v1":
+            return upload["relative_path"]
+        directory = upload.get("target_directory") or upload_directory(
+            upload["relative_path"], upload["created_at"], content_sha256
+        )
+        self.db.write_with_retry(
+            lambda conn: conn.execute(
+                "UPDATE uploads SET target_directory=coalesce(target_directory,?) WHERE id=?", (directory, upload["id"])
+            )
+        )
+        upload["target_directory"] = directory
         return directory
 
     def _transfer_openlist_native(self, job_id: str, upload: dict) -> None:
@@ -1235,10 +1290,14 @@ class UploadService:
             target_key = upload.get("target_key")
             # Older packages persisted an overlong name before encryption failed.
             # Re-resolve only before any external side effect or commit checkpoint.
-            if (target_key and not upload.get("external_source_path")
-                    and not upload.get("external_task_id") and upload.get("failure_stage") != "commit"
-                    and self.sources_mode(upload["source_id"]) == "encrypted"
-                    and crypt_safe_key(str(target_key)) != target_key):
+            if (
+                target_key
+                and not upload.get("external_source_path")
+                and not upload.get("external_task_id")
+                and upload.get("failure_stage") != "commit"
+                and self.sources_mode(upload["source_id"]) == "encrypted"
+                and crypt_safe_key(str(target_key)) != target_key
+            ):
                 target_key = None
             if not target_key:
                 path = Path(upload["temp_path"])
@@ -1374,11 +1433,20 @@ class UploadService:
                 progress_changed = progress > previous_progress + 1e-6
                 phase = "external_verifying" if state == 2 else "external_copying"
                 # Provider only reports percentage; do not manufacture byte rates.
-                metrics = json.dumps(dict(transfer_phase=phase, transfer_done_bytes=None,
-                                          transfer_total_bytes=None, transfer_speed=None,
-                                          transfer_sample_at=time.time()))
-                self.db.write_with_retry(lambda conn: conn.execute(
-                    "UPDATE uploads SET transfer_metrics_json=? WHERE id=?", (metrics, upload_id)))
+                metrics = json.dumps(
+                    dict(
+                        transfer_phase=phase,
+                        transfer_done_bytes=None,
+                        transfer_total_bytes=None,
+                        transfer_speed=None,
+                        transfer_sample_at=time.time(),
+                    )
+                )
+                self.db.write_with_retry(
+                    lambda conn: conn.execute(
+                        "UPDATE uploads SET transfer_metrics_json=? WHERE id=?", (metrics, upload_id)
+                    )
+                )
                 self.db.write_with_retry(
                     lambda conn: conn.execute(
                         "UPDATE uploads SET status='transferring',phase=?,external_state=?,external_progress=?,"
@@ -1494,9 +1562,13 @@ class UploadService:
                 raise
             except Exception as exc:
                 failure_message = str(exc)
-                self.db.write_with_retry(lambda conn: conn.execute(
-                    "UPDATE uploads SET status='failed',phase='failed',error=?,failure_stage='transfer',updated_at=? WHERE id=?",
-                    (failure_message, utcnow(), upload_id)))
+                self.db.write_with_retry(
+                    lambda conn: conn.execute(
+                        "UPDATE uploads SET status='failed',phase='failed',error=?,"
+                        "failure_stage='transfer',updated_at=? WHERE id=?",
+                        (failure_message, utcnow(), upload_id),
+                    )
+                )
                 raise
             upload["content_sha256"] = digest
             upload["content_sha256_verified"] = True
@@ -1504,15 +1576,24 @@ class UploadService:
             digest = upload.get("content_sha256")
         if digest:
             with self.db.transaction() as conn:
-                conn.execute("INSERT INTO upload_content_claims(source_id,size_bytes,sha256,upload_id) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
-                             (upload["source_id"], upload["size_bytes"], digest, upload_id))
-                claim = conn.execute("SELECT c.upload_id,u.status FROM upload_content_claims c JOIN uploads u ON u.id=c.upload_id WHERE c.source_id=? AND c.size_bytes=? AND c.sha256=? FOR UPDATE",
-                                     (upload["source_id"], upload["size_bytes"], digest)).fetchone()
+                conn.execute(
+                    "INSERT INTO upload_content_claims(source_id,size_bytes,sha256,upload_id) "
+                    "VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
+                    (upload["source_id"], upload["size_bytes"], digest, upload_id),
+                )
+                claim = conn.execute(
+                    "SELECT c.upload_id,u.status FROM upload_content_claims c JOIN uploads u ON "
+                    "u.id=c.upload_id WHERE c.source_id=? AND c.size_bytes=? AND c.sha256=? FOR "
+                    "UPDATE",
+                    (upload["source_id"], upload["size_bytes"], digest),
+                ).fetchone()
                 if claim["upload_id"] != upload_id:
                     if claim["status"] in {"receiving", "queued", "transferring", "indexing"}:
                         raise JobRetry("相同内容正在入库，等待核验已有文件", 3)
-                    conn.execute("UPDATE upload_content_claims SET upload_id=? WHERE source_id=? AND size_bytes=? AND sha256=?",
-                                 (upload_id, upload["source_id"], upload["size_bytes"], digest))
+                    conn.execute(
+                        "UPDATE upload_content_claims SET upload_id=? WHERE source_id=? AND size_bytes=? AND sha256=?",
+                        (upload_id, upload["source_id"], upload["size_bytes"], digest),
+                    )
         try:
             if upload.get("storage_backend") == "openlist_native" and upload.get("external_source_path"):
                 self._restore_native_staging(upload)
@@ -1535,7 +1616,7 @@ class UploadService:
         if prefix:
             if not remote.startswith(prefix + "/"):
                 raise ValueError("OpenList 中转路径已变化，请检查来源配置")
-            remote = remote[len(prefix) + 1:]
+            remote = remote[len(prefix) + 1 :]
         relative = safe_relative_path(remote, allow_empty=False)
         if relative.split("/")[0] != upload["id"]:
             raise ValueError("OpenList 恢复副本与上传任务不一致")
@@ -1548,8 +1629,11 @@ class UploadService:
         with source.open("rb") as before, destination.open("rb") as after:
             if hashlib.file_digest(before, "sha256").digest() != hashlib.file_digest(after, "sha256").digest():
                 raise OSError("OpenList 恢复副本校验失败")
-        self.db.write_with_retry(lambda conn: conn.execute("UPDATE uploads SET external_local_path=? WHERE id=?",
-                                 (str(destination), upload["id"])))
+        self.db.write_with_retry(
+            lambda conn: conn.execute(
+                "UPDATE uploads SET external_local_path=? WHERE id=?", (str(destination), upload["id"])
+            )
+        )
         upload["external_local_path"] = str(destination)
 
     def relocate_recovery(self, upload_id: str) -> None:
@@ -1575,14 +1659,24 @@ class UploadService:
                     part = destination.with_name(destination.name + ".recovery-part")
                     shutil.copy2(source, part)
                     with source.open("rb") as before, part.open("rb") as after:
-                        if hashlib.file_digest(before, "sha256").digest() != hashlib.file_digest(after, "sha256").digest():
+                        if (
+                            hashlib.file_digest(before, "sha256").digest()
+                            != hashlib.file_digest(after, "sha256").digest()
+                        ):
                             raise OSError("恢复副本复制不完整")
                     part.replace(destination)
                     relocated[value] = destination
-                self.db.write_with_retry(lambda conn, column=column, destination=destination, value=value: conn.execute(
-                    f"UPDATE uploads SET {column}=? WHERE id=? AND {column}=?", (str(destination), upload_id, value)))
+                self.db.write_with_retry(
+                    lambda conn, column=column, destination=destination, value=value: conn.execute(
+                        f"UPDATE uploads SET {column}=? WHERE id=? AND {column}=?", (str(destination), upload_id, value)
+                    )
+                )
                 with self.db.read() as conn:
-                    shared = conn.execute("SELECT 1 FROM uploads WHERE (temp_path=? OR external_local_path=?) UNION ALL SELECT 1 FROM webdav_staging WHERE temp_path=? LIMIT 1", (value,value,value)).fetchone()
+                    shared = conn.execute(
+                        "SELECT 1 FROM uploads WHERE (temp_path=? OR external_local_path=?) UNION "
+                        "ALL SELECT 1 FROM webdav_staging WHERE temp_path=? LIMIT 1",
+                        (value, value, value),
+                    ).fetchone()
                 if not shared:
                     source.unlink()
 
@@ -1598,7 +1692,8 @@ class UploadService:
         content_verified = bool(upload.get("content_sha256_verified") and upload.get("content_sha256"))
         self.db.write_with_retry(
             lambda conn: conn.execute(
-                "UPDATE uploads SET transfer_metrics_json='{}',status='transferring',phase='transferring',progress=0,error=NULL,job_id=?,"
+                "UPDATE uploads SET transfer_metrics_json='{}',status='transferring',"
+                "phase='transferring',progress=0,error=NULL,job_id=?,"
                 "failure_stage=NULL,next_retry_at=NULL,message=?,updated_at=? WHERE id=?",
                 (
                     job_id,
@@ -1945,7 +2040,11 @@ class UploadService:
         }.get(scope)
         if statuses is None:
             raise ValueError(f"未知的清理范围：{scope}")
-        if older_than_days is not None and (isinstance(older_than_days, bool) or not isinstance(older_than_days, int) or not 0 <= older_than_days <= 3650):
+        if older_than_days is not None and (
+            isinstance(older_than_days, bool)
+            or not isinstance(older_than_days, int)
+            or not 0 <= older_than_days <= 3650
+        ):
             raise ValueError("保留天数必须是 0–3650 之间的整数")
         placeholders = ",".join("?" for _ in statuses)
         clauses = [f"status IN ({placeholders})"]
@@ -1957,10 +2056,12 @@ class UploadService:
             params.append(cutoff)
         with self.db.read() as conn:
             eligible = conn.execute(
-                f"SELECT count(*) AS total FROM uploads WHERE status IN ({placeholders})", statuses,
+                f"SELECT count(*) AS total FROM uploads WHERE status IN ({placeholders})",
+                statuses,
             ).fetchone()["total"]
             rows = conn.execute(
-                "SELECT id,status,temp_path FROM uploads WHERE " + " AND ".join(clauses), params,
+                "SELECT id,status,temp_path FROM uploads WHERE " + " AND ".join(clauses),
+                params,
             ).fetchall()
         will_free = 0
         if include_recovery:
@@ -1978,11 +2079,21 @@ class UploadService:
                 with self._lock(upload_id):
                     # Recheck under a row lock; a concurrent retry must not lose its files.
                     with self.db.transaction() as conn:
-                        current = conn.execute("SELECT status,job_id FROM uploads WHERE id=? FOR UPDATE", (upload_id,)).fetchone()
+                        current = conn.execute(
+                            "SELECT status,job_id FROM uploads WHERE id=? FOR UPDATE", (upload_id,)
+                        ).fetchone()
                         if not current:
                             continue
-                        active_job = conn.execute("SELECT status FROM jobs WHERE id=?", (current["job_id"],)).fetchone() if current["job_id"] else None
-                        if current["status"] not in statuses or (current["status"] != "completed" and active_job and active_job["status"] in {"queued", "running"}):
+                        active_job = (
+                            conn.execute("SELECT status FROM jobs WHERE id=?", (current["job_id"],)).fetchone()
+                            if current["job_id"]
+                            else None
+                        )
+                        if current["status"] not in statuses or (
+                            current["status"] != "completed"
+                            and active_job
+                            and active_job["status"] in {"queued", "running"}
+                        ):
                             skipped_active += 1
                             continue
                         deleted = conn.execute(
@@ -2058,7 +2169,9 @@ class UploadService:
 
         if self.settings.upload_recovery_dir.resolve() != self.settings.upload_staging_dir.resolve():
             with self.db.read() as conn:
-                retained = conn.execute("SELECT id FROM uploads WHERE status IN ('failed','cancelled') AND cleanup_state<>'pending'").fetchall()
+                retained = conn.execute(
+                    "SELECT id FROM uploads WHERE status IN ('failed','cancelled') AND cleanup_state<>'pending'"
+                ).fetchall()
             for row in retained:
                 with contextlib.suppress(OSError, DatabaseTransientError):
                     self.relocate_recovery(row["id"])
@@ -2086,8 +2199,18 @@ class UploadService:
             ids = [row["id"] for row in rows]
             doomed = set(ids)
             with self.db.read() as conn:
-                retained_paths = {str(Path(row[column]).resolve()) for row in conn.execute("SELECT id,temp_path,external_local_path FROM uploads").fetchall() if row["id"] not in doomed for column in ("temp_path", "external_local_path") if row[column]}
-                retained_paths.update(str(Path(row["temp_path"]).resolve()) for row in conn.execute("SELECT temp_path FROM webdav_staging").fetchall() if row["temp_path"])
+                retained_paths = {
+                    str(Path(row[column]).resolve())
+                    for row in conn.execute("SELECT id,temp_path,external_local_path FROM uploads").fetchall()
+                    if row["id"] not in doomed
+                    for column in ("temp_path", "external_local_path")
+                    if row[column]
+                }
+                retained_paths.update(
+                    str(Path(row["temp_path"]).resolve())
+                    for row in conn.execute("SELECT temp_path FROM webdav_staging").fetchall()
+                    if row["temp_path"]
+                )
             for row in rows:
                 for column in ("temp_path", "external_local_path"):
                     if row[column] and str(Path(row[column]).resolve()) not in retained_paths:

@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 32
+SCHEMA_VERSION = 33
 DEFAULT_TAG_GROUP_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -162,10 +162,7 @@ class _ConnectionPool:
                     raise RuntimeError("PostgreSQL 连接池已经关闭")
                 while self._idle:
                     candidate, released_at = self._idle.pop()
-                    expired = (
-                        self._total > self.min_size
-                        and time.monotonic() - released_at >= self.idle_timeout
-                    )
+                    expired = self._total > self.min_size and time.monotonic() - released_at >= self.idle_timeout
                     if expired or not self._usable(candidate):
                         try:
                             candidate.close()
@@ -638,17 +635,21 @@ class Database:
     def status(self) -> dict[str, int | float | bool | str]:
         with self._pool_guard:
             pool = self._pool
-        pool_status = pool.status() if pool is not None else {
-            "pool_min": self._pool_min,
-            "pool_max": self._pool_max,
-            "pool_size": 0,
-            "pool_in_use": 0,
-            "pool_idle": 0,
-            "pool_waiters": 0,
-            "pool_wait_count": 0,
-            "pool_last_wait_ms": 0.0,
-            "pool_max_wait_ms": 0.0,
-        }
+        pool_status = (
+            pool.status()
+            if pool is not None
+            else {
+                "pool_min": self._pool_min,
+                "pool_max": self._pool_max,
+                "pool_size": 0,
+                "pool_in_use": 0,
+                "pool_idle": 0,
+                "pool_waiters": 0,
+                "pool_wait_count": 0,
+                "pool_last_wait_ms": 0.0,
+                "pool_max_wait_ms": 0.0,
+            }
+        )
         metrics = self._metrics.status()
         return {
             "engine": "postgresql",
@@ -710,21 +711,32 @@ class Database:
             conn.execute("ALTER TABLE video_state ADD COLUMN IF NOT EXISTS favorited_at TEXT")
             # Historic favorite order is unknown; updated_at is only an approximation.
             conn.execute("UPDATE video_state SET favorited_at=updated_at WHERE favorited=1 AND favorited_at IS NULL")
-            conn.execute("CREATE INDEX IF NOT EXISTS video_state_favorited_time ON video_state(favorited_at DESC,video_id) WHERE favorited=1")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS video_state_favorited_time ON "
+                "video_state(favorited_at DESC,video_id) WHERE favorited=1"
+            )
             conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS video_bitrate_bps BIGINT")
             conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS container_bitrate_bps BIGINT")
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_layout TEXT NOT NULL DEFAULT 'legacy'")
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS target_directory TEXT")
-            conn.execute("ALTER TABLE tags ADD COLUMN IF NOT EXISTS example_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75")
+            conn.execute(
+                "ALTER TABLE tags ADD COLUMN IF NOT EXISTS example_threshold DOUBLE PRECISION NOT NULL DEFAULT 0.75"
+            )
             conn.execute("ALTER TABLE tags DROP CONSTRAINT IF EXISTS tags_ai_method_check")
-            conn.execute("ALTER TABLE tags ADD CONSTRAINT tags_ai_method_check CHECK(ai_method IN ('visual','text','examples'))")
+            conn.execute(
+                "ALTER TABLE tags ADD CONSTRAINT tags_ai_method_check CHECK(ai_method IN ('visual','text','examples'))"
+            )
             # Existing rows retain the legacy rule; only subsequently added videos opt in.
             conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS auto_cover_policy TEXT NOT NULL DEFAULT 'legacy'")
             conn.execute("ALTER TABLE videos ALTER COLUMN auto_cover_policy SET DEFAULT 'people_v1'")
             conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS auto_cover_frame_id TEXT")
             conn.execute("ALTER TABLE downloads ADD COLUMN IF NOT EXISTS history_hidden BOOLEAN NOT NULL DEFAULT FALSE")
-            conn.execute("ALTER TABLE downloads ADD COLUMN IF NOT EXISTS transfer_metrics_json TEXT NOT NULL DEFAULT '{}'")
-            conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS transfer_metrics_json TEXT NOT NULL DEFAULT '{}'")
+            conn.execute(
+                "ALTER TABLE downloads ADD COLUMN IF NOT EXISTS transfer_metrics_json TEXT NOT NULL DEFAULT '{}'"
+            )
+            conn.execute(
+                "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS transfer_metrics_json TEXT NOT NULL DEFAULT '{}'"
+            )
             conn.execute(
                 "ALTER TABLE api_tokens ADD COLUMN IF NOT EXISTS scopes_json TEXT NOT NULL DEFAULT '[\"admin\"]'"
             )
@@ -738,13 +750,9 @@ class Database:
                 "WHEN 'index_video' THEN 10 "
                 "WHEN 'suggest_tags' THEN 40 ELSE 50 END WHERE priority=50"
             )
+            conn.execute("UPDATE jobs SET priority=10 WHERE kind='index_video' AND status='queued' AND priority>=20")
             conn.execute(
-                "UPDATE jobs SET priority=10 "
-                "WHERE kind='index_video' AND status='queued' AND priority>=20"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_jobs_queue_priority "
-                "ON jobs(status,run_after,priority,created_at)"
+                "CREATE INDEX IF NOT EXISTS idx_jobs_queue_priority ON jobs(status,run_after,priority,created_at)"
             )
             conn.execute(
                 "ALTER TABLE text_entries ADD COLUMN IF NOT EXISTS search_vector tsvector "
@@ -753,9 +761,7 @@ class Database:
             # 0.5.46 removes speech transcription. Purge the retained transcripts
             # and their derived columns, then narrow the recognition-kind
             # constraint so the retired kind can no longer be stored.
-            conn.execute(
-                "DELETE FROM text_fts WHERE entry_id IN (SELECT id FROM text_entries WHERE kind='audio')"
-            )
+            conn.execute("DELETE FROM text_fts WHERE entry_id IN (SELECT id FROM text_entries WHERE kind='audio')")
             conn.execute("DELETE FROM text_entries WHERE kind='audio'")
             conn.execute("DELETE FROM jobs WHERE kind IN ('transcribe_audio','speech_diagnostic')")
             conn.execute("ALTER TABLE videos DROP COLUMN IF EXISTS audio_model_version")
@@ -792,11 +798,25 @@ class Database:
             conn.execute("ALTER TABLE trash ADD COLUMN IF NOT EXISTS physical_size_bytes BIGINT")
             conn.execute("ALTER TABLE collection_videos DROP CONSTRAINT IF EXISTS collection_videos_video_id_key")
             conn.execute("ALTER TABLE collection_items DROP CONSTRAINT IF EXISTS collection_items_video_id_key")
-            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_items_membership ON collection_items(collection_id,video_id) WHERE video_id IS NOT NULL")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_collection_items_membership ON "
+                "collection_items(collection_id,video_id) WHERE video_id IS NOT NULL"
+            )
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS client_task_id TEXT")
-            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_uploads_client_task ON uploads(client_task_id) WHERE client_task_id IS NOT NULL")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_content ON videos(source_id,size_bytes,content_sha256) WHERE content_sha256 IS NOT NULL")
-            conn.execute("CREATE TABLE IF NOT EXISTS upload_content_claims (source_id TEXT NOT NULL,size_bytes BIGINT NOT NULL,sha256 TEXT NOT NULL,upload_id TEXT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,PRIMARY KEY(source_id,size_bytes,sha256))")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_uploads_client_task ON "
+                "uploads(client_task_id) WHERE client_task_id IS NOT NULL"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_videos_content ON videos(source_id,"
+                "size_bytes,content_sha256) WHERE content_sha256 IS NOT NULL"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS upload_content_claims (source_id TEXT NOT NULL,"
+                "size_bytes BIGINT NOT NULL,sha256 TEXT NOT NULL,upload_id TEXT NOT NULL "
+                "REFERENCES uploads(id) ON DELETE CASCADE,PRIMARY KEY(source_id,size_bytes,"
+                "sha256))"
+            )
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS phase TEXT NOT NULL DEFAULT 'receiving'")
             conn.execute(
                 "ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_backend TEXT NOT NULL DEFAULT 'legacy_webdav'"
@@ -869,8 +889,7 @@ class Database:
                 "PRIMARY KEY(job_id,resource_type,resource_id))"
             )
             conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_job_resources_lookup "
-                "ON job_resources(resource_type,resource_id,job_id)"
+                "CREATE INDEX IF NOT EXISTS idx_job_resources_lookup ON job_resources(resource_type,resource_id,job_id)"
             )
             conn.execute(
                 "INSERT INTO job_resources(job_id,resource_type,resource_id) "
@@ -932,9 +951,7 @@ class Database:
                 collection_id = str(collection["id"])
                 canonical_name = str(collection["name"])
             else:
-                collection_id = str(
-                    uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:legacy-series:{normalized}")
-                )
+                collection_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:legacy-series:{normalized}"))
                 created_at = min(str(row["created_at"]) for row in videos)
                 updated_at = max(str(row["updated_at"]) for row in videos)
                 conn.execute(
@@ -963,8 +980,7 @@ class Database:
                 ).fetchone()
                 if not membership:
                     conn.execute(
-                        "INSERT INTO collection_videos(collection_id,video_id,position,added_at) "
-                        "VALUES(?,?,?,?)",
+                        "INSERT INTO collection_videos(collection_id,video_id,position,added_at) VALUES(?,?,?,?)",
                         (collection_id, row["video_id"], next_position, row["created_at"]),
                     )
                     next_position += 1
@@ -984,9 +1000,7 @@ class Database:
             "WHERE ci.id IS NULL ORDER BY cv.collection_id,cv.position,cv.added_at,cv.video_id"
         ).fetchall()
         for row in rows:
-            item_id = str(
-                uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:collection-item:{row['video_id']}")
-            )
+            item_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:collection-item:{row['video_id']}"))
             conn.execute(
                 "INSERT INTO collection_items(id,collection_id,parent_id,kind,name,video_id,position,"
                 "created_at,updated_at) VALUES(?,?,NULL,'video',NULL,?,?,?,?) ON CONFLICT DO NOTHING",
@@ -1525,5 +1539,30 @@ CREATE TABLE IF NOT EXISTS webdav_upload_receipts (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     PRIMARY KEY(source_id,virtual_path,content_sha256)
+);
+CREATE TABLE IF NOT EXISTS duplicate_runs (
+    job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    stats_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS duplicate_suggestions (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES duplicate_runs(job_id) ON DELETE CASCADE,
+    left_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    right_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    left_fingerprint TEXT NOT NULL,
+    right_fingerprint TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('exact','full','overlap')),
+    evidence_json TEXT NOT NULL,
+    algorithm TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','ignored')),
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_duplicate_suggestions_page ON duplicate_suggestions(job_id,status,id);
+CREATE TABLE IF NOT EXISTS playback_event_receipts (
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(video_id,event_id)
 );
 """

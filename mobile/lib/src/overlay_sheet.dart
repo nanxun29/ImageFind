@@ -7,11 +7,12 @@ Future<T?> showAppBottomSheet<T>({
   required WidgetBuilder builder,
   bool useSafeArea = true,
   bool isScrollControlled = true,
-  bool showDragHandle = true,
+  bool showDragHandle = false,
   bool scrollBody = false,
   bool showCloseButton = true,
 }) => showModalBottomSheet<T>(
   context: context,
+  useRootNavigator: true,
   useSafeArea: useSafeArea,
   isScrollControlled: isScrollControlled,
   showDragHandle: false,
@@ -20,6 +21,8 @@ Future<T?> showAppBottomSheet<T>({
     padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
     child: SafeArea(
       top: false,
+      maintainBottomViewPadding: true,
+      minimum: const EdgeInsets.only(bottom: 12),
       child: MediaQuery.removeViewInsets(
         context: context,
         removeBottom: true,

@@ -87,8 +87,7 @@ class VideoDeletionService:
     def recover_stale_deleting(self) -> int:
         with self.db.transaction() as conn:
             rows = conn.execute(
-                "SELECT id,source_id,source_key,display_name FROM videos "
-                "WHERE available=1 AND status='deleting'"
+                "SELECT id,source_id,source_key,display_name FROM videos WHERE available=1 AND status='deleting'"
             ).fetchall()
             for row in rows:
                 conn.execute(
@@ -111,28 +110,33 @@ class VideoDeletionService:
         video_id: str,
         *,
         delete_source: bool = True,
+        expected_fingerprint: str | None = None,
         allow_deleting: bool = False,
         exclude_job_ids: set[str] | None = None,
     ) -> dict:
         with self._lock:
             with self.db.read() as conn:
                 row = conn.execute(
-                    "SELECT id,source_id,source_key,status,display_name,available FROM videos WHERE id=?",
+                    "SELECT id,source_id,source_key,status,display_name,available,fingerprint FROM videos WHERE id=?",
                     (video_id,),
                 ).fetchone()
             if row is None or (not row["available"] and not (allow_deleting and row["status"] == "deleting")):
                 raise KeyError(video_id)
 
             item = dict(row)
+            if expected_fingerprint is not None and item["fingerprint"] != expected_fingerprint:
+                raise RuntimeError("视频内容已变化，请重新检查后再决定是否删除")
             if delete_source:
                 self.storage.require_writable(item["source_id"])
             previous_status = str(item["status"] or "indexed")
             with self.db.transaction() as conn:
                 changed = conn.execute(
                     "UPDATE videos SET available=0,status='deleting',error=NULL,updated_at=? "
-                    "WHERE id=? AND (available=1 OR status='deleting')",
-                    (utcnow(), video_id),
+                    "WHERE id=? AND (available=1 OR status='deleting') AND fingerprint=coalesce(?,fingerprint)",
+                    (utcnow(), video_id, expected_fingerprint),
                 ).rowcount
+                if not changed:
+                    raise RuntimeError("视频状态已变化，请刷新后重试")
                 conn.execute(
                     "INSERT INTO video_tombstones("
                     "source_id,source_key,video_id,display_name,source_deleted,deleted_at) "
@@ -168,7 +172,8 @@ class VideoDeletionService:
                         for record in conn.execute(
                             "SELECT thumbnail_path FROM frames WHERE video_id=? AND thumbnail_path IS NOT NULL "
                             "UNION SELECT thumbnail_path FROM faces WHERE video_id=? AND thumbnail_path IS NOT NULL "
-                            "UNION SELECT path AS thumbnail_path FROM video_covers WHERE video_id=? AND path IS NOT NULL",
+                            "UNION SELECT path AS thumbnail_path FROM video_covers WHERE video_id=? AND "
+                            "path IS NOT NULL",
                             (video_id, video_id, video_id),
                         ).fetchall()
                         if (path := record["thumbnail_path"])
@@ -184,9 +189,7 @@ class VideoDeletionService:
                         remaining_faces = conn.execute(
                             "SELECT vector_blob FROM faces WHERE person_id=? AND video_id<>?", (person_id, video_id)
                         ).fetchall()
-                        person = conn.execute(
-                            "SELECT is_named FROM people WHERE id=?", (person_id,)
-                        ).fetchone()
+                        person = conn.execute("SELECT is_named FROM people WHERE id=?", (person_id,)).fetchone()
                         blobs = [record["vector_blob"] for record in remaining_faces if record["vector_blob"]]
                         people_updates.append(
                             (
@@ -201,8 +204,7 @@ class VideoDeletionService:
                 indexes_removed = True
                 with self.db.transaction() as conn:
                     conn.execute(
-                        "UPDATE video_tombstones SET source_deleted=?,deleted_at=? "
-                        "WHERE source_id=? AND source_key=?",
+                        "UPDATE video_tombstones SET source_deleted=?,deleted_at=? WHERE source_id=? AND source_key=?",
                         (
                             int(delete_source),
                             utcnow(),
@@ -211,15 +213,18 @@ class VideoDeletionService:
                         ),
                     )
                     conn.execute(
-                        "DELETE FROM text_fts WHERE entry_id IN "
-                        "(SELECT id FROM text_entries WHERE video_id=?)",
+                        "DELETE FROM text_fts WHERE entry_id IN (SELECT id FROM text_entries WHERE video_id=?)",
                         (video_id,),
                     )
                     conn.execute("DELETE FROM videos WHERE id=?", (video_id,))
                     for person_id, count, centroid, is_named in people_updates:
                         if not count:
                             if not is_named:
-                                conn.execute("DELETE FROM people WHERE id=? AND NOT EXISTS(SELECT 1 FROM person_reference_samples r WHERE r.person_id=people.id)", (person_id,))
+                                conn.execute(
+                                    "DELETE FROM people WHERE id=? AND NOT EXISTS(SELECT 1 FROM "
+                                    "person_reference_samples r WHERE r.person_id=people.id)",
+                                    (person_id,),
+                                )
                             else:
                                 conn.execute(
                                     "UPDATE people SET centroid_blob=NULL,face_count=0,updated_at=? WHERE id=?",

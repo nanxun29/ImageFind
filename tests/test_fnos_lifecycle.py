@@ -155,7 +155,7 @@ def test_fnos_wizard_contracts():
     assert ".fnos-wheel-cache/python312" in build_script
     assert "vendor/qdrant" not in build_script
     assert "vendor/ffmpeg" not in build_script
-    assert 'imagefind-${PACKAGE_VERSION}-x86_64.fpk' in build_script
+    assert "imagefind-${PACKAGE_VERSION}-x86_64.fpk" in build_script
 
 
 def test_generated_fnos_icons_fill_the_opaque_canvas(tmp_path: Path):
@@ -380,9 +380,7 @@ def test_config_callback_writes_validated_direct_access_atomically(tmp_path: Pat
     }
     configured = _run("config_callback", env)
     assert configured.returncode == 0, configured.stderr
-    assert json.loads((data_root / "access.json").read_text()) == {
-        "direct_access": {"enabled": True, "port": 9876}
-    }
+    assert json.loads((data_root / "access.json").read_text()) == {"direct_access": {"enabled": True, "port": 9876}}
     assert (data_root / "access.json").stat().st_mode & 0o777 == 0o600
     assert not list(data_root.glob("access.json.tmp.*"))
 
@@ -449,83 +447,105 @@ def test_uninstall_refuses_data_directory_without_safety_marker(tmp_path: Path):
 @pytest.mark.parametrize("script", ["runtime_bootstrap", "upgrade_callback"])
 @pytest.mark.parametrize("blocked_name", ["core-0.5.60-protected", "core-0.5.60-old.invalid.123"])
 def test_runtime_cleanup_permissions_do_not_fail_a_valid_upgrade(tmp_path: Path, script: str, blocked_name: str):
-    app_root,args_file,password_file=_mock_app(tmp_path)
-    env=_environment(tmp_path,app_root,args_file,password_file)
-    env['LC_ALL']='C'
-    runtime_root=tmp_path/'var'/'runtime'
+    app_root, args_file, password_file = _mock_app(tmp_path)
+    env = _environment(tmp_path, app_root, args_file, password_file)
+    env["LC_ALL"] = "C"
+    runtime_root = tmp_path / "var" / "runtime"
     runtime_root.mkdir(parents=True)
-    retained=runtime_root/'core-0.5.61-retained';retained.mkdir()
-    removable=runtime_root/'core-0.5.59-removable';removable.mkdir()
-    blocked=runtime_root/blocked_name
-    protected=blocked/'lib'/'python3.12'/'site-packages'/'imagefind'
+    retained = runtime_root / "core-0.5.61-retained"
+    retained.mkdir()
+    removable = runtime_root / "core-0.5.59-removable"
+    removable.mkdir()
+    blocked = runtime_root / blocked_name
+    protected = blocked / "lib" / "python3.12" / "site-packages" / "imagefind"
     protected.mkdir(parents=True)
-    original=protected/'__init__.py';original.write_text('old installed application')
+    original = protected / "__init__.py"
+    original.write_text("old installed application")
     protected.chmod(0o555)
-    for path,mtime in [(removable,10),(blocked,20),(retained,30)]:os.utime(path,(mtime,mtime))
-    (tmp_path/'var'/'database-preserved').write_text('existing data')
+    for path, mtime in [(removable, 10), (blocked, 20), (retained, 30)]:
+        os.utime(path, (mtime, mtime))
+    (tmp_path / "var" / "database-preserved").write_text("existing data")
     try:
-        first=_run(script,env)
-        log=first.stderr+(tmp_path/'fnos-error.log').read_text() if (tmp_path/'fnos-error.log').exists() else first.stderr
-        assert first.returncode==0,log
-        assert '旧运行环境清理未完成' in log
-        assert log.count('Permission denied')==1
-        assert original.read_text()=='old installed application'
+        first = _run(script, env)
+        log = (
+            first.stderr + (tmp_path / "fnos-error.log").read_text()
+            if (tmp_path / "fnos-error.log").exists()
+            else first.stderr
+        )
+        assert first.returncode == 0, log
+        assert "旧运行环境清理未完成" in log
+        assert log.count("Permission denied") == 1
+        assert original.read_text() == "old installed application"
         assert not removable.exists()
         assert retained.is_dir()
-        target=runtime_root/'core-0.4.3-aaaaaaaaaaaaaaaa'
-        assert (runtime_root/'current').resolve()==target
-        inode=target.stat().st_ino
-        second=_run(script,env)
-        assert second.returncode==0,second.stderr
-        assert (runtime_root/'current').resolve()==target and target.stat().st_ino==inode
-        assert (tmp_path/'var'/'database-preserved').read_text()=='existing data'
-        if script=='upgrade_callback':assert '升级数据检查完成' in (tmp_path/'fnos-error.log').read_text()
+        target = runtime_root / "core-0.4.3-aaaaaaaaaaaaaaaa"
+        assert (runtime_root / "current").resolve() == target
+        inode = target.stat().st_ino
+        second = _run(script, env)
+        assert second.returncode == 0, second.stderr
+        assert (runtime_root / "current").resolve() == target and target.stat().st_ino == inode
+        assert (tmp_path / "var" / "database-preserved").read_text() == "existing data"
+        if script == "upgrade_callback":
+            assert "升级数据检查完成" in (tmp_path / "fnos-error.log").read_text()
     finally:
         protected.chmod(0o755)
 
 
 def test_runtime_pruning_preserves_spaces_and_does_not_follow_symlinks(tmp_path: Path):
-    app_root,args_file,password_file=_mock_app(tmp_path)
-    env=_environment(tmp_path,app_root,args_file,password_file)
-    data_root=tmp_path/'application data with spaces'
-    env['TRIM_PKGVAR']=str(data_root)
-    runtime_root=data_root/'runtime';runtime_root.mkdir(parents=True)
-    outside=tmp_path/'outside-runtime';outside.mkdir()
-    (outside/'sentinel').write_text('untouched')
-    external=runtime_root/'core-external';external.symlink_to(outside,target_is_directory=True)
+    app_root, args_file, password_file = _mock_app(tmp_path)
+    env = _environment(tmp_path, app_root, args_file, password_file)
+    data_root = tmp_path / "application data with spaces"
+    env["TRIM_PKGVAR"] = str(data_root)
+    runtime_root = data_root / "runtime"
+    runtime_root.mkdir(parents=True)
+    outside = tmp_path / "outside-runtime"
+    outside.mkdir()
+    (outside / "sentinel").write_text("untouched")
+    external = runtime_root / "core-external"
+    external.symlink_to(outside, target_is_directory=True)
     for index in range(3):
-        old=runtime_root/f'core-old-{index}';old.mkdir();os.utime(old,(index+10,index+10))
-    result=_run('runtime_bootstrap',env)
-    assert result.returncode==0,result.stderr
-    assert (runtime_root/'current').resolve()==runtime_root/'core-0.4.3-aaaaaaaaaaaaaaaa'
-    assert (runtime_root/'core-old-2').is_dir()
-    assert not (runtime_root/'core-old-0').exists() and not (runtime_root/'core-old-1').exists()
-    assert external.is_symlink() and (outside/'sentinel').read_text()=='untouched'
+        old = runtime_root / f"core-old-{index}"
+        old.mkdir()
+        os.utime(old, (index + 10, index + 10))
+    result = _run("runtime_bootstrap", env)
+    assert result.returncode == 0, result.stderr
+    assert (runtime_root / "current").resolve() == runtime_root / "core-0.4.3-aaaaaaaaaaaaaaaa"
+    assert (runtime_root / "core-old-2").is_dir()
+    assert not (runtime_root / "core-old-0").exists() and not (runtime_root / "core-old-1").exists()
+    assert external.is_symlink() and (outside / "sentinel").read_text() == "untouched"
 
 
-@pytest.mark.parametrize('phase', ['install', 'validate', 'switch'])
+@pytest.mark.parametrize("phase", ["install", "validate", "switch"])
 def test_required_runtime_failures_still_fail_and_preserve_previous_current(tmp_path: Path, phase: str):
-    app_root,args_file,password_file=_mock_app(tmp_path)
-    env=_environment(tmp_path,app_root,args_file,password_file)
-    runtime_root=tmp_path/'var'/'runtime';runtime_root.mkdir(parents=True)
-    previous=runtime_root/'core-previous';previous.mkdir()
-    (previous/'sentinel').write_text('previous runtime')
-    (runtime_root/'current').symlink_to(previous)
-    python=app_root/'fake-python312'
-    if phase=='install':
-        python.write_text(python.read_text().replace('if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n    exit 0','if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n    exit 1'))
-    elif phase=='validate':
-        original=python.read_text()
+    app_root, args_file, password_file = _mock_app(tmp_path)
+    env = _environment(tmp_path, app_root, args_file, password_file)
+    runtime_root = tmp_path / "var" / "runtime"
+    runtime_root.mkdir(parents=True)
+    previous = runtime_root / "core-previous"
+    previous.mkdir()
+    (previous / "sentinel").write_text("previous runtime")
+    (runtime_root / "current").symlink_to(previous)
+    python = app_root / "fake-python312"
+    if phase == "install":
+        python.write_text(
+            python.read_text().replace(
+                'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n    exit 0',
+                'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n    exit 1',
+            )
+        )
+    elif phase == "validate":
+        original = python.read_text()
         assert "'0.4.3'; exit 0" in original
         python.write_text(original.replace("'0.4.3'; exit 0", "'0.4.2'; exit 0"))
     else:
-        failed_switch=tmp_path/'failed-switch'
-        failed_switch.write_text('#!/bin/bash\nexit 1\n');failed_switch.chmod(0o755)
-        env['MOCK_REAL_PYTHON']=str(failed_switch)
-    result=_run('runtime_bootstrap',env)
-    assert result.returncode!=0
-    assert (runtime_root/'current').resolve()==previous
-    assert (previous/'sentinel').read_text()=='previous runtime'
-    assert not list(runtime_root.glob('.current.*'))
-    expected={'install':'离线安装失败','validate':'校验失败','switch':'无法原子更新 current'}
+        failed_switch = tmp_path / "failed-switch"
+        failed_switch.write_text("#!/bin/bash\nexit 1\n")
+        failed_switch.chmod(0o755)
+        env["MOCK_REAL_PYTHON"] = str(failed_switch)
+    result = _run("runtime_bootstrap", env)
+    assert result.returncode != 0
+    assert (runtime_root / "current").resolve() == previous
+    assert (previous / "sentinel").read_text() == "previous runtime"
+    assert not list(runtime_root.glob(".current.*"))
+    expected = {"install": "离线安装失败", "validate": "校验失败", "switch": "无法原子更新 current"}
     assert expected[phase] in result.stderr

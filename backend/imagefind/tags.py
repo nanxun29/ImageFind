@@ -7,8 +7,8 @@ from collections import defaultdict
 
 from .ai import EmbeddingService, ModelUnavailable
 from .database import Database, utcnow
-from .text import normalize_text
 from .tag_examples import example_evidence
+from .text import normalize_text
 
 
 class TagSuggestionService:
@@ -32,7 +32,11 @@ class TagSuggestionService:
         ids = list(dict.fromkeys(video_ids))
         if not ids:
             raise ValueError("至少选择一部影片")
-        key = "tag-suggestions:" + ",".join(sorted(ids)) + ("|tags:" + ",".join(sorted(set(tag_ids))) if tag_ids is not None else "")
+        key = (
+            "tag-suggestions:"
+            + ",".join(sorted(ids))
+            + ("|tags:" + ",".join(sorted(set(tag_ids))) if tag_ids is not None else "")
+        )
         return self.jobs.enqueue(
             "suggest_tags",
             {"video_ids": ids, "force": force, "tag_ids": tag_ids},
@@ -175,6 +179,7 @@ class TagSuggestionService:
 
     def analyze(self, job_id: str, video_ids: list[str], force: bool = False, tag_ids: list[str] | None = None) -> None:
         from .recognition import recognition_config
+
         enabled = recognition_config(self.db)
         tags = self._enabled_tags()
         if tag_ids is not None:
@@ -200,7 +205,7 @@ class TagSuggestionService:
                         tag["match_terms"] or [tag["name"]],
                     )
                 elif tag["ai_method"] == "examples":
-                    score, evidence = example_evidence(self.db, video_id, tag['id'], self.model_version())
+                    score, evidence = example_evidence(self.db, video_id, tag["id"], self.model_version())
                 else:
                     prompt = "。".join(
                         value for value in (tag["group_name"], tag["name"], tag["ai_description"].strip()) if value

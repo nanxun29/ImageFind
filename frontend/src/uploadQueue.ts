@@ -51,6 +51,7 @@ export type QueueEntry = {
   fingerprint: string;
   contentHash?: string;
   sourcePath?: string;
+  preserveStructure?: boolean;
   stage?: "hashing" | "creating" | "sending" | "completing";
   hashProgress?: number;
   retryCount?: number;
@@ -371,6 +372,7 @@ export class UploadQueue {
         serverId: null,
         name: file.name,
         sourcePath: file.webkitRelativePath || file.name,
+        preserveStructure: Boolean(file.webkitRelativePath),
         size: file.size,
         lastModified: file.lastModified,
         fingerprint,
@@ -384,7 +386,7 @@ export class UploadQueue {
         createdAt: now(),
         updatedAt: now(),
         sourceId: options.sourceId,
-        relativePath: options.relativePath,
+        relativePath: [options.relativePath, ...file.webkitRelativePath.split("/").slice(0,-1)].filter(Boolean).join("/"),
         title: options.title?.(file)?.trim() || "",
         collectionId: options.collectionId || "",
         collectionParentId: options.collectionParentId || "",
@@ -597,6 +599,7 @@ export class UploadQueue {
           body: JSON.stringify({
             source_id: entry.sourceId,
             relative_path: entry.relativePath,
+            preserve_structure: entry.preserveStructure === true,
             filename: entry.name,
             title: entry.title || null,
             collection_id: entry.collectionId || null,

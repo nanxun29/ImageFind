@@ -242,20 +242,22 @@ def test_alist_raw_access_strips_long_lived_credentials():
 
 def test_direct_access_api_is_authenticated_and_not_cacheable():
     token = "direct-test-token"
-    direct_access = SimpleNamespace(resolve=lambda video_id, purpose: {
-        "transport": "direct",
-        "purpose": purpose,
-        "encoding": "identity",
-        "url": "https://provider.example/signed",
-        "headers": {},
-        "file_name": "movie.mp4",
-        "content_type": "video/mp4",
-        "plaintext_size": 4,
-        "ciphertext_size": 4,
-        "sha256": None,
-        "refreshable": True,
-        "crypt": None,
-    })
+    direct_access = SimpleNamespace(
+        resolve=lambda video_id, purpose: {
+            "transport": "direct",
+            "purpose": purpose,
+            "encoding": "identity",
+            "url": "https://provider.example/signed",
+            "headers": {},
+            "file_name": "movie.mp4",
+            "content_type": "video/mp4",
+            "plaintext_size": 4,
+            "ciphertext_size": 4,
+            "sha256": None,
+            "refreshable": True,
+            "crypt": None,
+        }
+    )
     auth = SimpleNamespace(
         verify_api_token=lambda value, scope: value == token and scope == "admin",
         session=lambda _value: None,
@@ -348,7 +350,15 @@ def test_video_detail_matches_list_record_and_requires_authentication():
 
     class Connection:
         def execute(self, query, args=()):
-            if query.startswith(("SELECT vt.video_id", "SELECT * FROM video_metadata", "SELECT c.id,c.name,ci.parent_id FROM collection_videos")):
+            if query.startswith("WITH page AS MATERIALIZED"):
+                row["page_sort_0"] = row["updated_at"]
+            if query.startswith(
+                (
+                    "SELECT vt.video_id",
+                    "SELECT * FROM video_metadata",
+                    "SELECT c.id,c.name,ci.parent_id FROM collection_videos",
+                )
+            ):
                 return Result([])
             requested_id = args[0] if args and isinstance(args[0], str) else None
             return Result([row] if requested_id in {None, "video"} else [])
@@ -360,9 +370,7 @@ def test_video_detail_matches_list_record_and_requires_authentication():
     services = SimpleNamespace(
         auth=auth,
         db=SimpleNamespace(read=lambda: nullcontext(Connection())),
-        models=SimpleNamespace(
-            component_versions=lambda: {"visual": None, "ocr": None, "faces": None}
-        ),
+        models=SimpleNamespace(component_versions=lambda: {"visual": None, "ocr": None, "faces": None}),
     )
     app = FastAPI()
     app.state.services = services

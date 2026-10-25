@@ -14,6 +14,27 @@ import 'package:imagefind_mobile/src/scroll_to_top.dart';
 
 void main() {
   testWidgets(
+    'selecting Home from another tab does not request scroll to top',
+    (tester) async {
+      var requests = 0;
+      void count() => requests++;
+      appScrollToTop.addListener(count);
+      addTearDown(() => appScrollToTop.removeListener(count));
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: AppShell.preview(index: 1, child: SizedBox()),
+          ),
+        ),
+      );
+      await tester.tap(find.text('首页').last);
+      await tester.pump();
+      expect(requests, 0);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'reselecting current bottom tab scrolls up without replacing content',
     (tester) async {
       final controller = ScrollController();

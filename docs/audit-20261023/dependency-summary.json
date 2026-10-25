@@ -1,0 +1,82 @@
+[
+  {
+    "package": "anyio",
+    "version": "4.8.0",
+    "raw_advisory_count": 2,
+    "distinct_ids": 2,
+    "fix_versions": [
+      "4.14.2"
+    ]
+  },
+  {
+    "package": "certifi",
+    "version": "2026.7.22",
+    "raw_advisory_count": 1,
+    "distinct_ids": 1,
+    "fix_versions": [
+      "2026.10.19"
+    ]
+  },
+  {
+    "package": "cryptography",
+    "version": "44.0.3",
+    "raw_advisory_count": 10,
+    "distinct_ids": 6,
+    "fix_versions": [
+      "46.0.5",
+      "46.0.6",
+      "48.0.1",
+      "49.0.0",
+      "50.0.0"
+    ]
+  },
+  {
+    "package": "pillow",
+    "version": "12.3.0",
+    "raw_advisory_count": 35,
+    "distinct_ids": 35,
+    "fix_versions": [
+      "13.0.0"
+    ]
+  },
+  {
+    "package": "pip",
+    "version": "25.1.1",
+    "raw_advisory_count": 12,
+    "distinct_ids": 6,
+    "fix_versions": [
+      "25.3",
+      "26.0",
+      "26.1",
+      "26.1.2",
+      "26.2",
+      "26.2.0"
+    ]
+  },
+  {
+    "package": "pyjwt",
+    "version": "2.10.1",
+    "raw_advisory_count": 22,
+    "distinct_ids": 17,
+    "fix_versions": [
+      "2.12.0",
+      "2.12.1",
+      "2.13.0",
+      "2.14.0",
+      "2.15.0"
+    ]
+  },
+  {
+    "package": "starlette",
+    "version": "0.48.0",
+    "raw_advisory_count": 12,
+    "distinct_ids": 6,
+    "fix_versions": [
+      "0.49.1",
+      "1.0.1",
+      "1.1.0",
+      "1.3.0",
+      "1.3.1"
+    ]
+  }
+]

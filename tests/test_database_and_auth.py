@@ -297,13 +297,10 @@ def test_postgres_schema_is_current_idempotent_and_readers_are_read_only(tmp_pat
         priorities = {
             row["id"]: row["priority"]
             for row in reader.execute(
-                "SELECT id,priority FROM jobs WHERE id IN ("
-                "'legacy-index-queued','legacy-index-complete')"
+                "SELECT id,priority FROM jobs WHERE id IN ('legacy-index-queued','legacy-index-complete')"
             ).fetchall()
         }
-        assert reader.execute(
-            "SELECT 1 FROM pg_indexes WHERE indexname='idx_text_entries_raw_text_trgm'"
-        ).fetchone()
+        assert reader.execute("SELECT 1 FROM pg_indexes WHERE indexname='idx_text_entries_raw_text_trgm'").fetchone()
     assert priorities == {
         "legacy-index-queued": 10,
         "legacy-index-complete": 20,
@@ -313,9 +310,7 @@ def test_postgres_schema_is_current_idempotent_and_readers_are_read_only(tmp_pat
         reader_pid = reader.execute("SELECT pg_backend_pid()").fetchone()[0]
         observer = db.connect()
         try:
-            state = observer.execute(
-                "SELECT state FROM pg_stat_activity WHERE pid=?", (reader_pid,)
-            ).fetchone()[0]
+            state = observer.execute("SELECT state FROM pg_stat_activity WHERE pid=?", (reader_pid,)).fetchone()[0]
         finally:
             observer.rollback()
             observer.close()

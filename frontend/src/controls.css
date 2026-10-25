@@ -448,7 +448,7 @@ html :is(.app-shell,.ui-sheet,.dialog) .preference-switch > i {
 .player-options-body{min-height:0;overflow:auto;overscroll-behavior:contain}
 .player-options-body>button{display:block;width:100%;text-align:left;padding:8px 12px}
 .player-options-body>small{display:block;padding:8px 12px;color:#d0d9e7;line-height:1.5}
-@media(min-width:721px){.player-options-body>.player-settings-back{display:none}}
+.player-options-body>.player-settings-back{display:flex;align-items:center;gap:8px}
 .app-shell .player-stage.custom-player{width:100%;margin-inline:auto}
 .app-shell .player-stage.custom-player:fullscreen{width:100%;margin:0;min-height:0}
 /* A desktop portrait player is as narrow as a phone: adapt to the player. */
@@ -604,3 +604,63 @@ textarea:focus-visible{border-color:var(--muted)!important}
 .player-locked .player-controls{visibility:hidden;pointer-events:none}
 .app-shell .search-box:focus-within{outline:none;box-shadow:none}
 .player-lock-shield{-webkit-user-select:none;user-select:none}
+
+/* Loading is centered on the video, independently of unequal control rows. */
+.custom-player .player-center-controls:has(> .player-center-status){position:absolute;inset:0;grid-area:auto;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.custom-player .player-center-status{pointer-events:auto}
+.custom-player .player-center-status:not(.error){background:transparent!important;box-shadow:none;backdrop-filter:none}
+@container video-player (max-width:360px){
+ .custom-player .player-center-status:not(.error){flex-direction:row;gap:6px;padding:0 6px!important;line-height:16px}
+ .custom-player .player-center-status:not(.error) small{display:none}
+}
+
+/* Screenshot feedback, 2026-10-24: shared controls remain usable in sheets. */
+.custom-player .player-controls > .player-lock-toggle { position:absolute; left:12px; top:50%; transform:translateY(-50%); width:44px; height:44px; padding:10px; border:0; border-radius:8px; color:white; background:#0009; pointer-events:auto; }
+.upload-folder-action { position:relative; display:flex; align-items:center; gap:10px; margin:12px 0; flex-wrap:wrap; cursor:pointer; }
+.upload-folder-action input { position:absolute; inset:0; opacity:0; width:100%; cursor:pointer; }
+.upload-folder-action small { color:var(--muted); }
+.profile-selection-bar { display:flex; align-items:center; gap:10px; flex-wrap:nowrap; }
+.profile-selection-bar > span { flex:1; }
+.profile-selection-bar > button { flex:none; white-space:nowrap; }
+.profile-manage-toolbar[hidden] { display:none!important; }
+.error.banner { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.error.banner > span { flex:1; min-width:0; }
+.error.banner > button { flex:none; }
+.collection-video-row { grid-template-columns:32px 120px minmax(0,1fr); }
+.collection-video-row .collection-row-actions { grid-column:2/-1; justify-content:flex-end; flex-wrap:wrap; }
+.collection-video-row > div:nth-child(3) > strong { white-space:normal; overflow-wrap:anywhere; }
+.collection-video-row > div:nth-child(3) > b { white-space:nowrap; }
+.task-management-sheet .panel-controls { display:grid; gap:16px; }
+.task-management-sheet .task-search-bar { display:grid; gap:12px; }
+.task-management-sheet .task-search { display:flex; align-items:center; gap:8px; min-width:0; }
+.task-management-sheet .task-search input { width:100%; min-width:0; }
+.task-management-sheet .task-sort { display:grid; gap:8px; }
+.task-management-sheet .ui-select { width:100%; }
+@media(max-width:720px) {
+ .app-shell .search-page .search-toolbar { display:flex; align-items:center; gap:8px; }
+ .app-shell .search-page .recognition-filter { display:flex; flex-direction:row; flex:1; min-width:0; gap:4px; }
+ .app-shell .search-page .recognition-filter button { flex:1; min-width:0; width:auto; min-height:44px; padding:0 7px; white-space:nowrap; }
+ .app-shell .search-page .search-filter-toggle { flex:none; min-width:44px; padding:0 8px; }
+ .profile-selection-bar { gap:6px; padding:10px; font-size:12px; }
+ .profile-selection-bar > button { padding:0 8px; }
+ .collection-video-row { grid-template-columns:24px 96px minmax(0,1fr); }
+}
+.account-settings { display:grid; gap:28px; }
+.account-settings > form { display:grid; gap:14px; max-width:640px; }
+.account-settings label { display:grid; gap:8px; }
+.account-settings h3 { margin:0; }
+.account-settings button { justify-self:start; }
+.task-management-sheet .task-search-bar .task-search { position:relative; display:grid; grid-template-columns:18px minmax(0,1fr) auto; width:100%; }
+.task-management-sheet .task-search-bar .task-search > svg { position:static; transform:none; }
+.task-management-sheet .task-search-bar .task-search > button { position:static; transform:none; min-height:44px; }
+.task-management-sheet .task-search-total { white-space:normal; overflow-wrap:anywhere; }
+.task-management-sheet :is(.secondary,.ui-select-trigger) { min-height:44px; }
+@media(max-width:720px) {
+ .app-shell .search-page .recognition-filter { flex-wrap:nowrap; }
+}
+.account-settings input:not([type=checkbox]):not([type=radio]) { box-sizing:border-box; width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--line-strong); border-radius:8px; color:var(--text); background:var(--surface); font:inherit; }
+.account-settings input:focus { outline:2px solid var(--brand-soft); border-color:var(--brand); }
+.account-settings > form + form { padding-top:24px; border-top:1px solid var(--line); }
+.account-settings h3 { font-size:16px; font-weight:600; }
+.account-settings .oidc-settings { max-width:640px; }
+.account-settings .remember-device { display:flex; align-items:center; gap:10px; }

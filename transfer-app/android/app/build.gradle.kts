@@ -1,8 +1,33 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+
+val releaseKeys = Properties().apply {
+    val propertiesFile = rootProject.file("key.properties")
+    if (propertiesFile.isFile) propertiesFile.inputStream().use { load(it) }
+}
+fun releaseKey(property: String, environment: String): String? =
+    System.getenv(environment)?.takeIf { it.isNotBlank() }
+        ?: releaseKeys.getProperty(property)?.takeIf { it.isNotBlank() }
+val releaseStore = releaseKey("storeFile", "IMAGEFIND_ANDROID_STORE_FILE")
+val releaseStorePassword = releaseKey("storePassword", "IMAGEFIND_ANDROID_STORE_PASSWORD")
+val releaseAlias = releaseKey("keyAlias", "IMAGEFIND_ANDROID_KEY_ALIAS")
+val releasePassword = releaseKey("keyPassword", "IMAGEFIND_ANDROID_KEY_PASSWORD")
+
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.project == project && it.name.endsWith("Release") &&
+            listOf("assemble", "bundle", "package", "validateSigning").any(it.name::startsWith) }) {
+        check(listOf(releaseStore, releaseStorePassword, releaseAlias, releasePassword).all { it != null }) {
+            "Release signing is required. Configure android/key.properties or IMAGEFIND_ANDROID_* signing variables."
+        }
+        check(rootProject.file(releaseStore!!).isFile) { "Release keystore file does not exist." }
+    }
 }
 
 android {
@@ -44,11 +69,18 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = releaseStore?.let { rootProject.file(it) }
+            storePassword = releaseStorePassword
+            keyAlias = releaseAlias
+            keyPassword = releasePassword
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

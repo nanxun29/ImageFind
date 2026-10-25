@@ -144,9 +144,7 @@ def test_gpu_sysfs_metrics_need_two_samples_and_do_not_invent_shared_vram(
     monkeypatch.setattr(
         Path,
         "read_text",
-        lambda path, **kwargs: str(next(values))
-        if path == busy_path
-        else original_read_text(path, **kwargs),
+        lambda path, **kwargs: str(next(values)) if path == busy_path else original_read_text(path, **kwargs),
     )
     clock = iter((10.0, 11.0))
     monkeypatch.setattr(accelerator_module.time, "monotonic", lambda: next(clock))
@@ -202,12 +200,10 @@ def test_gpu_metrics_fall_back_to_imagefind_process_fdinfo(monkeypatch, tmp_path
         Path,
         "read_text",
         lambda path, **kwargs: (
-            "drm-driver:\ti915\n"
-            f"drm-engine-render:\t{next(values)} ns\n"
-            "drm-active-system0:\t1024 KiB\n"
-        )
-        if path == descriptor
-        else original_read_text(path, **kwargs),
+            (f"drm-driver:\ti915\ndrm-engine-render:\t{next(values)} ns\ndrm-active-system0:\t1024 KiB\n")
+            if path == descriptor
+            else original_read_text(path, **kwargs)
+        ),
     )
     clock = iter((10.0, 11.0))
     monkeypatch.setattr(accelerator_module.time, "monotonic", lambda: next(clock))
@@ -309,9 +305,7 @@ def test_visual_models_refuse_runtime_export_and_require_persisted_ir(tmp_path: 
 
 
 @pytest.mark.parametrize("text_module", ["", "0_Transformer"])
-def test_visual_models_reuse_existing_openvino_exports(
-    tmp_path: Path, monkeypatch, text_module: str
-):
+def test_visual_models_reuse_existing_openvino_exports(tmp_path: Path, monkeypatch, text_module: str):
     settings = Settings(data_dir=tmp_path)
     for name in ("image", "text"):
         root = settings.models_dir / "visual" / name
@@ -320,11 +314,7 @@ def test_visual_models_reuse_existing_openvino_exports(
         export.mkdir(parents=True)
         module_type = "Transformer" if name == "text" else "CLIPModel"
         module_path = text_module if name == "text" else ""
-        (root / "modules.json").write_text(
-            f'['
-            f'{{"idx":0,"path":"{module_path}","type":"{module_type}"}}'
-            f']'
-        )
+        (root / "modules.json").write_text(f'[{{"idx":0,"path":"{module_path}","type":"{module_type}"}}]')
         (module / "config.json").write_text("{}")
         (export / "openvino_model.xml").write_text("<xml/>")
         (export / "openvino_model.bin").write_bytes(b"model")
@@ -392,9 +382,7 @@ def test_clip_image_encoder_uses_image_aware_openvino_model(monkeypatch, tmp_pat
             self.rows = rows
 
         def __truediv__(self, denominators):
-            return Matrix(
-                [[value / denominators[index][0] for value in row] for index, row in enumerate(self.rows)]
-            )
+            return Matrix([[value / denominators[index][0] for value in row] for index, row in enumerate(self.rows)])
 
         def tolist(self):
             return self.rows
@@ -405,25 +393,35 @@ def test_clip_image_encoder_uses_image_aware_openvino_model(monkeypatch, tmp_pat
     numpy.maximum = lambda values, _minimum: values
     numpy.finfo = lambda _dtype: types.SimpleNamespace(eps=1e-7)
     numpy.linalg = types.SimpleNamespace(
-        norm=lambda values, axis, keepdims: [
-            [sum(item * item for item in row) ** 0.5] for row in values.rows
-        ]
+        norm=lambda values, axis, keepdims: [[sum(item * item for item in row) ** 0.5] for row in values.rows]
     )
 
     class Port:
-        def __init__(self, name): self.name = name
-        def get_names(self): return {self.name}
-        def get_node(self): return self
+        def __init__(self, name):
+            self.name = name
+
+        def get_names(self):
+            return {self.name}
+
+        def get_node(self):
+            return self
+
     class Core:
         def read_model(self, path):
             calls["path"] = path
-            return types.SimpleNamespace(inputs=[Port("pixel_values"), Port("input_ids")], outputs=[Port("image_embeds"), Port("text_embeds")])
+            return types.SimpleNamespace(
+                inputs=[Port("pixel_values"), Port("input_ids")], outputs=[Port("image_embeds"), Port("text_embeds")]
+            )
+
         def compile_model(self, graph, device, config):
             calls["compiled"] = (graph, device, config)
+
             def run(inputs):
                 calls["inputs"] = inputs
-                return [[[3., 4.]]]
+                return [[[3.0, 4.0]]]
+
             return run
+
     def model(outputs, parameters, name):
         calls["subgraph"] = ([p.name for p in outputs], [p.name for p in parameters])
         return object()
@@ -451,24 +449,20 @@ def test_clip_image_encoder_uses_image_aware_openvino_model(monkeypatch, tmp_pat
     assert calls["path"] == str(export / "openvino_model.xml")
     assert calls["subgraph"] == (["image_embeds"], ["pixel_values"])
     assert calls["compiled"][1:] == ("GPU.0", {"NUM_STREAMS": "1"})
-    assert calls["processor"] == (str(processor_root.resolve()), {"local_files_only": True})
+    assert calls["processor"] == (str(processor_root.resolve()), {"local_files_only": True, "trust_remote_code": False})
     assert "text" not in calls["processor_inputs"]
     assert set(calls["inputs"]) == {"pixel_values"}
     assert [round(value, 6) for value in vectors.tolist()[0]] == [0.6, 0.8]
 
 
-def test_visual_text_encoder_bypasses_optimum_hub_inference(
-    tmp_path: Path, monkeypatch
-):
+def test_visual_text_encoder_bypasses_optimum_hub_inference(tmp_path: Path, monkeypatch):
     settings = Settings(data_dir=tmp_path)
     for name in ("image", "text"):
         root = settings.models_dir / "visual" / name
         export = root / "openvino"
         export.mkdir(parents=True)
         module_type = "CLIPModel" if name == "image" else "Transformer"
-        (root / "modules.json").write_text(
-            f'[' f'{{"idx":0,"path":"","type":"{module_type}"}}' f']'
-        )
+        (root / "modules.json").write_text(f'[{{"idx":0,"path":"","type":"{module_type}"}}]')
         (root / "config.json").write_text("{}")
         (export / "openvino_model.xml").write_text("<xml/>")
         (export / "openvino_model.bin").write_bytes(b"model")
@@ -528,9 +522,7 @@ def test_visual_text_encoder_bypasses_optimum_hub_inference(
             pass
 
     monkeypatch.setattr(ai_module, "_OpenVINOClipImageEncoder", lambda *_args: object())
-    EmbeddingService(settings, Accelerator())._build_models(
-        SentenceTransformerModel, "openvino", "GPU"
-    )
+    EmbeddingService(settings, Accelerator())._build_models(SentenceTransformerModel, "openvino", "GPU")
 
     assert calls["local"] == {
         "model_id": str((settings.models_dir / "visual" / "text").resolve()),
@@ -776,16 +768,18 @@ def test_gateway_only_serve_creates_private_random_tcp_listener(monkeypatch, tmp
 
 def test_visual_encoder_loads_only_requested_tower(tmp_path):
     calls = []
+
     class Model:
         def __init__(self, path, **kwargs):
             calls.append(path)
+
     settings = Settings(data_dir=tmp_path)
     image_service = EmbeddingService(settings)
-    image_service._build_models(Model, 'torch', 'CPU', 'image')
-    assert len(calls) == 1 and calls[0].endswith('/image')
+    image_service._build_models(Model, "torch", "CPU", "image")
+    assert len(calls) == 1 and calls[0].endswith("/image")
     assert image_service._text_model is None
     calls.clear()
     text_service = EmbeddingService(settings)
-    text_service._build_models(Model, 'torch', 'CPU', 'text')
-    assert len(calls) == 1 and calls[0].endswith('/text')
+    text_service._build_models(Model, "torch", "CPU", "text")
+    assert len(calls) == 1 and calls[0].endswith("/text")
     assert text_service._image_model is None

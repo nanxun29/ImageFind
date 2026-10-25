@@ -19,7 +19,7 @@ async function copyAddress(text:string){
 
 export function PlaybackInformation({read,onClose}:{read:()=>Record<string,string>;onClose:()=>void}) {
   const dialog=useRef<HTMLElement>(null), reader=useRef(read);
-  reader.current=read;
+  useEffect(()=>{reader.current=read},[read]);
   const [info,setInfo]=useState(read),[message,setMessage]=useState('');
   useEffect(()=>{
     const previous=document.activeElement as HTMLElement|null;

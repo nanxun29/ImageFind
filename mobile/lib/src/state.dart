@@ -8,6 +8,7 @@ import 'api.dart';
 import 'catalog_memory.dart';
 import 'models.dart';
 import 'offline_database.dart';
+import 'offline_catalog.dart';
 import 'transfer_host.dart';
 
 final secureStorageProvider = Provider<FlutterSecureStorage>(
@@ -15,7 +16,11 @@ final secureStorageProvider = Provider<FlutterSecureStorage>(
 );
 
 final apiProvider = Provider<ImageFindApi>(
-  (ref) => ImageFindApi(ref.watch(secureStorageProvider)),
+  (ref) => ImageFindApi(
+    ref.watch(secureStorageProvider),
+    offlineCatalogFactory: () =>
+        OfflineCatalog(ref.read(offlineDatabaseProvider)),
+  ),
 );
 final offlineDatabaseProvider = Provider<OfflineDatabase>((ref) {
   final database = OfflineDatabase();
@@ -85,7 +90,11 @@ class SessionController extends StateNotifier<SessionState> {
         }
         return;
       }
-      Object? failure;
+      // Restore the normal navigation immediately; verification runs in the
+      // background. Network failure must not turn a saved session into login.
+      api.preferCachedSession();
+      state = const SessionState(stage: SessionStage.authenticated);
+
       for (var attempt = 0; attempt < verificationAttempts; attempt++) {
         if (attempt > 0)
           await Future<void>.delayed(Duration(seconds: attempt * 2));
@@ -94,6 +103,8 @@ class SessionController extends StateNotifier<SessionState> {
           final verified = await api.verifySession().timeout(bootstrapTimeout);
           if (!mounted || operation != _operation) return;
           if (verified) {
+            api.markNetworkAvailable();
+            api.catalogMemory.clear();
             state = const SessionState(stage: SessionStage.authenticated);
           } else {
             await api.clearSession();
@@ -104,17 +115,12 @@ class SessionController extends StateNotifier<SessionState> {
               );
           }
           return;
-        } on Object catch (error) {
-          failure = error;
+        } on Object {
+          api.markNetworkUnavailable();
         }
       }
       if (mounted && operation == _operation)
-        state = SessionState(
-          stage: SessionStage.disconnected,
-          error:
-              '暂时无法连接服务器，已保留地址和登录状态。请检查网络后重试。'
-              '${failure is ApiException ? '\n${failure.message}' : ''}',
-        );
+        state = const SessionState(stage: SessionStage.authenticated);
     } catch (error) {
       if (!mounted || operation != _operation) return;
       state = SessionState(
@@ -223,6 +229,13 @@ final catalogChangesProvider = StreamProvider.family<String, String>((
             api.catalogMemory.peek<Object>(key) != null),
   );
 });
+final profileProvider = FutureProvider<Map<String, dynamic>>((ref) {
+  final session = ref.watch(sessionProvider);
+  ref.watch(catalogChangesProvider('profile'));
+  if (session.stage != SessionStage.authenticated) return {};
+  return ref.watch(apiProvider).getMap('profile');
+});
+
 final homeProvider = FutureProvider<HomeFeed>((ref) {
   ref.watch(catalogChangesProvider('home'));
   return ref.watch(apiProvider).home();
@@ -314,3 +327,13 @@ class ThemeModeController extends StateNotifier<ThemeMode> {
 final themeModeProvider = StateNotifierProvider<ThemeModeController, ThemeMode>(
   (ref) => ThemeModeController(),
 );
+
+final offlineProgressSyncProvider = Provider<void>((ref) {
+  if (ref.watch(sessionProvider).stage != SessionStage.authenticated) return;
+  final api = ref.watch(apiProvider);
+  void sync() =>
+      unawaited(api.flushOfflineProgress().catchError((Object _) {}));
+  sync();
+  final timer = Timer.periodic(const Duration(seconds: 30), (_) => sync());
+  ref.onDispose(timer.cancel);
+});

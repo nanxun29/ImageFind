@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib, io, json, tarfile, zipfile, sys, tomllib, subprocess
+import hashlib, io, json, tarfile, zipfile, sys, tomllib, subprocess, re
 
 root = Path(__file__).resolve().parents[1]
 package = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / 'dist/imagefind-0.5.6000000-x86_64.fpk'
@@ -36,7 +36,11 @@ with tarfile.open(package, 'r:gz') as outer:
             version = app.extractfile('runtime/VERSION').read().decode().splitlines()
             assert version == [package_version,app_version,digest.hexdigest()]
         wheels = [n for n in names if n.startswith('runtime/wheels/') and n.endswith('.whl')]
-        assert len(wheels) == 40
+        normalize = lambda name: re.sub(r"[-_.]+", "-", name).lower()
+        pins = {normalize(match[1]): match[2] for line in (root/'requirements/runtime-core.txt').read_text().splitlines() if (match := re.fullmatch(r"([A-Za-z0-9_.-]+)(?:\[[^]]+\])?==([^\s]+)", line))}
+        actual_pins = {normalize(Path(name).name.split('-')[0]): Path(name).name.split('-')[1] for name in wheels}
+        assert actual_pins == pins
+        assert len(wheels) == len(pins)
         assert all('win_' not in n and 'macosx' not in n for n in wheels)
         assert app.extractfile('bin/libOpenCL.so.1').read() == (root/'vendor/libOpenCL.so.1').read_bytes()
 checksum = hashlib.sha256(package.read_bytes()).hexdigest()

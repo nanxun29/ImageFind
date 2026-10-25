@@ -66,6 +66,33 @@ class EmptyFeed extends TestFeed {
 }
 
 void main() {
+  testWidgets('download row separates playback, quick action and more', (
+    tester,
+  ) async {
+    var played = 0, more = 0, paused = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TransferTile(
+            title: 'movie',
+            subtitle: '下载中',
+            cover: const SizedBox(width: 88),
+            onTap: () => played++,
+            onSelect: () {},
+            onMore: () => more++,
+            action: () => paused++,
+            actionIcon: Icons.pause,
+            actionLabel: '暂停下载',
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('movie'));
+    await tester.tap(find.byTooltip('更多'));
+    await tester.tap(find.byTooltip('暂停下载'));
+    expect([played, more, paused], [1, 1, 1]);
+  });
+
   testWidgets(
     'progress updates one row without rebuilding list or other rows',
     (tester) async {

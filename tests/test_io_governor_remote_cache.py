@@ -432,6 +432,8 @@ def test_storage_usage_exposes_nested_cache_and_staging_details(tmp_path: Path):
                 return type("Result", (), {"fetchone": lambda self: (1000,)})()
             if "pg_total_relation_size" in sql:
                 return type("Result", (), {"fetchone": lambda self: (200,)})()
+            if "FROM uploads" in sql:
+                return type("Result", (), {"fetchall": lambda self: []})()
             if "FROM sources" in sql:
                 rows = [
                     {

@@ -14,9 +14,12 @@ for(const width of [390,1440])test(`category menus dismiss and restore focus ${w
 });
 for(const size of [{width:844,height:390},{width:640,height:320}])test(`portrait controls remain usable on short screen ${size.width}`,async({page})=>{
  await page.setViewportSize(size);await fixtures(page);await page.addInitScript(()=>{Object.defineProperties(HTMLVideoElement.prototype,{videoWidth:{get:()=>1080},videoHeight:{get:()=>1920}});history.replaceState({imagefindNavigation:{kind:'page',page:'player',videoId:'v0'}},'')});
- await page.goto('/');const stage=page.locator('.player-stage');await expect(stage).toHaveCSS('aspect-ratio','0.5625 / 1');await stage.locator('video').evaluate(v=>v.pause());
- for(const name of ['全屏','更多播放设置']){const button=page.getByRole('button',{name,exact:true});const b=await button.boundingBox(),s=await stage.boundingBox();expect(b!.x).toBeGreaterThanOrEqual(s!.x);expect(b!.x+b!.width).toBeLessThanOrEqual(s!.x+s!.width+1);expect(b!.y+b!.height).toBeLessThanOrEqual(s!.y+s!.height+1);}
- await page.getByRole('button',{name:'更多播放设置',exact:true}).click();await page.getByRole('button',{name:'画面设置',exact:true}).click();await expect(page.getByRole('dialog',{name:'画面设置',exact:true})).toBeVisible();
+ await page.goto('/');const stage=page.locator('.player-stage');// Approved player frame remains 16:9; portrait content is contained inside it.
+ await expect(stage).toHaveCSS('aspect-ratio','16 / 9');await stage.locator('video').evaluate(v=>v.pause());
+ const compact=await page.getByRole('button',{name:'更多播放设置',exact:true}).isVisible();
+ for(const name of ['全屏',compact?'更多播放设置':'画面设置']){const button=page.getByRole('button',{name,exact:true});const b=await button.boundingBox(),s=await stage.boundingBox();expect(b!.x).toBeGreaterThanOrEqual(s!.x);expect(b!.x+b!.width).toBeLessThanOrEqual(s!.x+s!.width+1);expect(b!.y+b!.height).toBeLessThanOrEqual(s!.y+s!.height+1);}
+ if(compact)await page.getByRole('button',{name:'更多播放设置',exact:true}).click();
+ await page.getByRole('button',{name:'画面设置',exact:true}).click();await expect(page.getByRole('dialog',{name:'画面设置',exact:true})).toBeVisible();
  if(process.env.CAPTURE_UI)await page.screenshot({path:`../dist/ui-hardening/short-player-${size.width}.png`});
 });
 test('people rows measure enlarged text while remaining virtualized',async({page})=>{

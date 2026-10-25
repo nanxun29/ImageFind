@@ -4,6 +4,7 @@ import AVFoundation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
+  private var originalBrightness: CGFloat?
   private var exportResult: FlutterResult?
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -24,6 +25,27 @@ import AVFoundation
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ImageFindThumbnails")!
+    let display = FlutterMethodChannel(name: "imagefind/display", binaryMessenger: registrar.messenger())
+    display.setMethodCallHandler { [weak self] call, result in
+      guard let self = self else { result(FlutterMethodNotImplemented); return }
+      let screen = self.window?.windowScene?.screen ?? UIScreen.main
+      switch call.method {
+      case "brightness":
+        result(Double(screen.brightness))
+      case "setBrightness":
+        guard let value = call.arguments as? Double, value.isFinite else {
+          result(FlutterError(code: "invalid-brightness", message: "亮度值无效", details: nil)); return
+        }
+        if self.originalBrightness == nil { self.originalBrightness = screen.brightness }
+        screen.brightness = CGFloat(min(1, max(0.01, value)))
+        result(nil)
+      case "restoreBrightness":
+        if let value = self.originalBrightness { screen.brightness = value }
+        self.originalBrightness = nil
+        result(nil)
+      default: result(FlutterMethodNotImplemented)
+      }
+    }
     let channel = FlutterMethodChannel(name: "imagefind/thumbnails", binaryMessenger: registrar.messenger())
     let exports = FlutterMethodChannel(name: "imagefind/saf", binaryMessenger: registrar.messenger())
     exports.setMethodCallHandler { [weak self] call, result in

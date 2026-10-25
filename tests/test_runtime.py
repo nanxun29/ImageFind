@@ -35,9 +35,7 @@ def test_ai_dependency_failure_preserves_previous_layer_and_redacts_proxy_passwo
     current = settings.ai_site_path
     current.mkdir()
     (current / "sentinel").write_text("previous")
-    (current / ".imagefind-runtime.json").write_text(
-        json.dumps({"lock_version": "old", "components": ["visual"]})
-    )
+    (current / ".imagefind-runtime.json").write_text(json.dumps({"lock_version": "old", "components": ["visual"]}))
     manager = AIDependencyManager(
         settings,
         lambda **_: {
@@ -120,9 +118,7 @@ def test_ai_runtime_injects_enabled_proxy_without_logging_password(tmp_path: Pat
     monkeypatch.setattr(manager, "_validate", lambda *_args: None)
     manager.ensure("visual")
 
-    assert environments[0]["HTTPS_PROXY"] == (
-        "http://runtime-user:runtime%2Fpassword@proxy.example:8080"
-    )
+    assert environments[0]["HTTPS_PROXY"] == ("http://runtime-user:runtime%2Fpassword@proxy.example:8080")
 
 
 def test_ai_runtime_stamp_binds_python_abi_and_lock_digests(tmp_path: Path, monkeypatch):
@@ -154,21 +150,30 @@ def test_ai_runtime_stamp_binds_python_abi_and_lock_digests(tmp_path: Path, monk
     assert manager.status()["visual"]["state"] == "missing"
 
 
-def test_schema_two_component_stamps_from_0319_all_remain_ready(tmp_path: Path, monkeypatch):
+@pytest.mark.parametrize("security_update", [False, True])
+def test_schema_two_stamps_preserve_comments_but_require_security_updates(tmp_path: Path, monkeypatch, security_update):
     requirements = tmp_path / "requirements"
     settings = _settings(tmp_path, requirements)
     project_requirements = Path(__file__).resolve().parents[1] / "requirements" / "runtime-ai"
     current_constraints = (project_requirements / "constraints-cp312.txt").read_text()
-    _, remainder = current_constraints.split("\n", 1)
+    legacy_constraints = current_constraints.replace("pillow==13.0.0", "pillow==12.3.0").replace(
+        "urllib3==2.8.0", "urllib3==2.7.0"
+    )
+    _, remainder = legacy_constraints.split("\n", 1)
     (requirements / "constraints-cp312.txt").write_text(
         "# ImageFind 0.3.19 AI runtime lock for fnOS Python 3.12.\n" + remainder
     )
     for component in runtime_module.AI_IMPORTS:
-        (requirements / f"{component}.txt").write_text(
-            (project_requirements / f"{component}.txt").read_text()
-        )
+        (requirements / f"{component}.txt").write_text((project_requirements / f"{component}.txt").read_text())
     manager = AIDependencyManager(settings)
     constraints_digest = runtime_module._sha256(requirements / "constraints-cp312.txt")
+    # Schema 2 retained raw hashes. Register this synthetic known baseline;
+    # a real dependency change below must still fall outside that allowlist.
+    monkeypatch.setitem(
+        runtime_module.LEGACY_CONSTRAINT_DIGESTS,
+        runtime_module._requirements_sha256(requirements / "constraints-cp312.txt"),
+        {constraints_digest},
+    )
     records = {}
     for component in runtime_module.AI_IMPORTS:
         requirement_digest = runtime_module._sha256(requirements / f"{component}.txt")
@@ -201,11 +206,14 @@ def test_schema_two_component_stamps_from_0319_all_remain_ready(tmp_path: Path, 
         lambda *_args, **_kwargs: pytest.fail("compatible runtime must not invoke pip"),
     )
 
+    if security_update:
+        (requirements / "constraints-cp312.txt").write_text(current_constraints)
     assert {name: value["state"] for name, value in manager.status().items()} == {
-        component: "ready" for component in runtime_module.AI_IMPORTS
+        component: "missing" if security_update else "ready" for component in runtime_module.AI_IMPORTS
     }
-    for component in runtime_module.AI_IMPORTS:
-        manager.ensure(component)
+    if not security_update:
+        for component in runtime_module.AI_IMPORTS:
+            manager.ensure(component)
 
 
 def test_runtime_tools_prefer_system_binary(tmp_path: Path, monkeypatch):
@@ -270,16 +278,12 @@ def test_ocr_runtime_uses_headless_opencv_without_desktop_dependency(tmp_path: P
     assert commands[1][-1] == "rapidocr-onnxruntime==1.4.4"
 
 
-def test_installing_one_missing_component_preserves_and_reuses_compatible_runtime(
-    tmp_path: Path, monkeypatch
-):
+def test_installing_one_missing_component_preserves_and_reuses_compatible_runtime(tmp_path: Path, monkeypatch):
     requirements = tmp_path / "requirements"
     settings = _settings(tmp_path, requirements)
     project_requirements = Path(__file__).resolve().parents[1] / "requirements" / "runtime-ai"
     for component in runtime_module.AI_IMPORTS:
-        (requirements / f"{component}.txt").write_text(
-            (project_requirements / f"{component}.txt").read_text()
-        )
+        (requirements / f"{component}.txt").write_text((project_requirements / f"{component}.txt").read_text())
     manager = AIDependencyManager(settings)
     commands: list[list[str]] = []
 
@@ -414,9 +418,7 @@ def test_unavailable_accelerator_makes_installed_component_repairable(tmp_path: 
     assert manager.operational_components(versions, runtime, health)["visual"] is False
 
 
-def test_visual_image_export_uses_clip_openvino_task_instead_of_generic_text_backend(
-    tmp_path: Path, monkeypatch
-):
+def test_visual_image_export_uses_clip_openvino_task_instead_of_generic_text_backend(tmp_path: Path, monkeypatch):
     from imagefind.models import ModelManager
 
     settings = _settings(tmp_path)
@@ -479,6 +481,7 @@ def test_visual_image_export_uses_clip_openvino_task_instead_of_generic_text_bac
         "task": "zero-shot-image-classification",
         "library_name": "transformers",
         "local_files_only": True,
+        "trust_remote_code": False,
         "ov_config": calls["export"]["ov_config"],
     }
     assert isinstance(calls["export"]["ov_config"], ExportConfig)
@@ -487,9 +490,7 @@ def test_visual_image_export_uses_clip_openvino_task_instead_of_generic_text_bac
     assert (destination / "openvino" / "openvino_model.xml").is_file()
 
 
-def test_visual_text_export_uses_transformer_module_and_explicit_library(
-    tmp_path: Path, monkeypatch
-):
+def test_visual_text_export_uses_transformer_module_and_explicit_library(tmp_path: Path, monkeypatch):
     from imagefind.models import ModelManager
 
     settings = _settings(tmp_path)
@@ -532,9 +533,7 @@ def test_visual_text_export_uses_transformer_module_and_explicit_library(
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
 
-    embeddings = types.SimpleNamespace(
-        accelerator=types.SimpleNamespace(refresh=lambda: None)
-    )
+    embeddings = types.SimpleNamespace(accelerator=types.SimpleNamespace(refresh=lambda: None))
     manager = ModelManager(settings, embeddings, types.SimpleNamespace(), types.SimpleNamespace())
     manager._export_visual_text_openvino(source, destination)
 
@@ -544,6 +543,7 @@ def test_visual_text_export_uses_transformer_module_and_explicit_library(
         "task": "feature-extraction",
         "library_name": "transformers",
         "local_files_only": True,
+        "trust_remote_code": False,
         "ov_config": calls["export"]["ov_config"],
     }
     assert isinstance(calls["export"]["ov_config"], ExportConfig)
@@ -569,9 +569,7 @@ def test_ai_and_model_sizes_are_cached_for_status_polling(tmp_path: Path, monkey
     assert runtime._current_size() == 123
     assert runtime_calls == [runtime.current]
 
-    embeddings = types.SimpleNamespace(
-        accelerator=types.SimpleNamespace(refresh=lambda: None)
-    )
+    embeddings = types.SimpleNamespace(accelerator=types.SimpleNamespace(refresh=lambda: None))
     manager = ModelManager(settings, embeddings, types.SimpleNamespace(), types.SimpleNamespace())
     model_calls = []
     monkeypatch.setattr(
@@ -597,18 +595,14 @@ def test_preserved_model_files_queue_runtime_repair_after_upgrade(tmp_path: Path
     settings = _settings(tmp_path, requirements)
     (settings.models_dir / "visual" / "image").mkdir(parents=True)
     (settings.models_dir / "visual" / "text").mkdir(parents=True)
-    (settings.models_dir / "manifest.json").write_text(
-        json.dumps({"components": {"visual": {"version": "visual-v1"}}})
-    )
+    (settings.models_dir / "manifest.json").write_text(json.dumps({"components": {"visual": {"version": "visual-v1"}}}))
     services = create_app(settings).state.services
 
     assert services.models.missing_runtime_components() == ["visual"]
     job_id = services.queue_missing_ai_runtime()
 
     with services.db.read() as connection:
-        job = connection.execute(
-            "SELECT kind,payload_json,dedupe_key FROM jobs WHERE id=?", (job_id,)
-        ).fetchone()
+        job = connection.execute("SELECT kind,payload_json,dedupe_key FROM jobs WHERE id=?", (job_id,)).fetchone()
     assert job["kind"] == "prepare_ai_runtime"
     assert json.loads(job["payload_json"]) == {"components": ["visual"]}
     assert job["dedupe_key"] == "prepare-ai-runtime:visual"

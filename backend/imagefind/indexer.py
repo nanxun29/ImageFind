@@ -14,8 +14,8 @@ from .ai import EmbeddingService, FaceService, OcrService, difference_hash
 from .database import Database, utcnow
 from .jobs import JobCancelled, JobQueue
 from .media import MediaService
-from .recognition import recognition_config
 from .person_corrections import assign_identity
+from .recognition import recognition_config
 from .text import search_tokens
 from .vectors import normalize, pack_vector, unpack_vector
 
@@ -95,11 +95,15 @@ class Indexer:
 
     def index(self, job_id: str, video_id: str) -> None:
         enabled = recognition_config(self.db)
-        versions = self.models.runnable_component_versions() if self.models is not None else {
-            "visual": "hash-v1" if self.embeddings.status()["visual_ready"] else None,
-            "ocr": "installed" if self.ocr.ready() else None,
-            "faces": "installed" if self.faces.ready() else None,
-        }
+        versions = (
+            self.models.runnable_component_versions()
+            if self.models is not None
+            else {
+                "visual": "hash-v1" if self.embeddings.status()["visual_ready"] else None,
+                "ocr": "installed" if self.ocr.ready() else None,
+                "faces": "installed" if self.faces.ready() else None,
+            }
+        )
         video = self._video(video_id)
         if not video["available"]:
             return
@@ -109,6 +113,7 @@ class Indexer:
         media_lease = None
         partial_messages: list[str] = []
         try:
+
             def cache_progress(received: int, total: int) -> None:
                 value = received / total if total else 0
                 self.jobs.update(job_id, 0.01 + value * 0.02, f"缓存远程媒体 {value:.0%}")
@@ -177,12 +182,10 @@ class Indexer:
                 try:
                     profile = self.embeddings.accelerator.gpu_profile()
                     batch_size = (
-                        int(profile["batch_size"])
-                        if self.embeddings.accelerator.device_for("visual") != "CPU"
-                        else 1
+                        int(profile["batch_size"]) if self.embeddings.accelerator.device_for("visual") != "CPU" else 1
                     )
                     for offset in range(0, len(staged_frames), max(1, batch_size)):
-                        batch = staged_frames[offset:offset + max(1, batch_size)]
+                        batch = staged_frames[offset : offset + max(1, batch_size)]
                         self.jobs.checkpoint(job_id, f"画面语义 {offset + 1}/{len(staged_frames)}")
                         vectors = self.embeddings.encode_images([frame["source_path"] for frame in batch])
                         for frame, vector in zip(batch, vectors, strict=True):
@@ -206,7 +209,7 @@ class Indexer:
                     profile = self.ocr.accelerator.gpu_profile()
                     batch_size = int(profile["batch_size"]) if self.ocr.accelerator.device_for("ocr") != "CPU" else 1
                     for offset in range(0, len(staged_frames), max(1, batch_size)):
-                        batch = staged_frames[offset:offset + max(1, batch_size)]
+                        batch = staged_frames[offset : offset + max(1, batch_size)]
                         self.jobs.checkpoint(job_id, f"OCR 文字 {offset + 1}/{len(staged_frames)}")
                         results = self.ocr.recognize_batch([frame["source_path"] for frame in batch])
                         for frame, ocr_lines in zip(batch, results, strict=True):
@@ -240,12 +243,10 @@ class Indexer:
                 try:
                     profile = self.faces.accelerator.gpu_profile()
                     batch_size = (
-                        int(profile["batch_size"])
-                        if self.faces.accelerator.device_for("faces") != "CPU"
-                        else 1
+                        int(profile["batch_size"]) if self.faces.accelerator.device_for("faces") != "CPU" else 1
                     )
                     for offset in range(0, len(staged_frames), max(1, batch_size)):
-                        batch = staged_frames[offset:offset + max(1, batch_size)]
+                        batch = staged_frames[offset : offset + max(1, batch_size)]
                         self.jobs.checkpoint(job_id, f"人物识别 {offset + 1}/{len(staged_frames)}")
                         results = self.faces.detect_and_embed_batch([frame["source_path"] for frame in batch])
                         for frame, faces in zip(batch, results, strict=True):
@@ -280,18 +281,35 @@ class Indexer:
                 ).fetchall()
                 for row in old_entries:
                     conn.execute("DELETE FROM text_fts WHERE entry_id=?", (row["id"],))
-                conn.execute(f"DELETE FROM text_entries WHERE video_id=? AND kind IN ({marks})", (video_id, *replace_kinds))
+                conn.execute(
+                    f"DELETE FROM text_entries WHERE video_id=? AND kind IN ({marks})", (video_id, *replace_kinds)
+                )
                 if visual_ready:
                     conn.execute("UPDATE frames SET embedding=NULL,vector_blob=NULL WHERE video_id=?", (video_id,))
                 if faces_ready:
-                    affected = conn.execute("SELECT p.id FROM people p WHERE EXISTS(SELECT 1 FROM faces f WHERE f.person_id=p.id AND f.video_id=?) ORDER BY p.id FOR UPDATE", (video_id,)).fetchall()
+                    affected = conn.execute(
+                        "SELECT p.id FROM people p WHERE EXISTS(SELECT 1 FROM faces f WHERE "
+                        "f.person_id=p.id AND f.video_id=?) ORDER BY p.id FOR UPDATE",
+                        (video_id,),
+                    ).fetchall()
                     conn.execute("DELETE FROM faces WHERE video_id=?", (video_id,))
                     for person in affected:
-                        conn.execute("UPDATE people SET face_count=(SELECT count(*) FROM faces WHERE person_id=people.id) WHERE id=?", (person['id'],))
-                        conn.execute("DELETE FROM people WHERE id=? AND face_count=0 AND is_named=0 AND NOT EXISTS(SELECT 1 FROM person_reference_samples r WHERE r.person_id=people.id)", (person['id'],))
-                conn.execute("DELETE FROM frames WHERE video_id=? AND embedding IS NULL AND vector_blob IS NULL "
-                             "AND NOT EXISTS(SELECT 1 FROM faces WHERE frame_id=frames.id) "
-                             "AND NOT EXISTS(SELECT 1 FROM text_entries WHERE frame_id=frames.id)", (video_id,))
+                        conn.execute(
+                            "UPDATE people SET face_count=(SELECT count(*) FROM faces WHERE "
+                            "person_id=people.id) WHERE id=?",
+                            (person["id"],),
+                        )
+                        conn.execute(
+                            "DELETE FROM people WHERE id=? AND face_count=0 AND is_named=0 AND NOT "
+                            "EXISTS(SELECT 1 FROM person_reference_samples r WHERE r.person_id=people.id)",
+                            (person["id"],),
+                        )
+                conn.execute(
+                    "DELETE FROM frames WHERE video_id=? AND embedding IS NULL AND vector_blob IS NULL "
+                    "AND NOT EXISTS(SELECT 1 FROM faces WHERE frame_id=frames.id) "
+                    "AND NOT EXISTS(SELECT 1 FROM text_entries WHERE frame_id=frames.id)",
+                    (video_id,),
+                )
                 for frame in staged_frames:
                     conn.execute(
                         "INSERT INTO frames(id,video_id,timestamp_ms,segment_start_ms,segment_end_ms,"
@@ -330,7 +348,8 @@ class Indexer:
                             "INSERT INTO text_fts(entry_id,tokens) VALUES(?,?)", (entry["id"], entry["tokens"])
                         )
                 conn.execute(
-                    "UPDATE videos SET duration_ms=?,width=?,height=?,codec=?,container=?,video_bitrate_bps=?,container_bitrate_bps=?,"
+                    "UPDATE videos SET duration_ms=?,width=?,height=?,codec=?,container=?,"
+                    "video_bitrate_bps=?,container_bitrate_bps=?,"
                     "status=?,indexed_fingerprint=fingerprint,basic_fingerprint=fingerprint,"
                     "visual_model_version=?,ocr_model_version=?,faces_model_version=?,"
                     "error=?,updated_at=? WHERE id=?",
@@ -362,7 +381,7 @@ class Indexer:
                         frame["vector"],
                         {"video_id": video_id, "source_id": video["source_id"], "timestamp_ms": frame["timestamp_ms"]},
                     )
-                for detected in (frame["faces"] if faces_ready else []):
+                for detected in frame["faces"] if faces_ready else []:
                     vector = detected["vector"]
                     self.vectors.ensure("faces", len(vector))
                     face_id = str(uuid.uuid4())
@@ -395,9 +414,7 @@ class Indexer:
             if getattr(self, "covers", None) is not None:
                 self.covers.select_automatic(video_id)
             capabilities = [
-                name
-                for name, ready in (("画面", visual_ready), ("OCR", ocr_ready), ("人物", faces_ready))
-                if ready
+                name for name, ready in (("画面", visual_ready), ("OCR", ocr_ready), ("人物", faces_ready)) if ready
             ]
             suffix = f"，已完成 {'、'.join(capabilities)}分析" if capabilities else "，未启用可用的 AI 识别项目"
             self.jobs.update(job_id, 0.98, f"已解析 {len(staged_frames)} 个关键帧{suffix}")

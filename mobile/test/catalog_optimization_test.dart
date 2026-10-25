@@ -67,6 +67,8 @@ class OptimizationApi extends ImageFindApi {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+    if (path == 'videos/page')
+      throw const ApiException('legacy fixture', statusCode: 404);
     if (path == 'people/page') return {'items': [], 'next_cursor': null};
     if (path.startsWith('people/'))
       return {

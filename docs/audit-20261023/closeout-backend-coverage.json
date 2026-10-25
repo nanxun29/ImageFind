@@ -1,0 +1,25 @@
+{
+  "case_count": 471,
+  "status": "all_cases_have_passing_evidence",
+  "full_run": {
+    "passed": 469,
+    "failed": 1,
+    "skipped": 1,
+    "evidence": "closeout-backend-full.log"
+  },
+  "resolved_failures": [
+    {
+      "case": "tests/test_playback_quality.py::test_real_transcoding_dimensions_and_hls_window",
+      "evidence": "closeout-backend-retry.log",
+      "status": "passed"
+    }
+  ],
+  "resolved_skips": [
+    {
+      "case": "tests/test_upload_collections_markers_webdav.py::test_webdav_propfind_does_not_block_other_requests",
+      "evidence": "closeout-python312-tests.log",
+      "status": "passed",
+      "environment": "Python 3.12, non-root, temporary PostgreSQL"
+    }
+  ]
+}

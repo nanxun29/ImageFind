@@ -1201,3 +1201,24 @@ body { font-family: var(--font-sans); }
 .player-quality-feedback button,.player-quality-feedback summary { min-height:44px; align-content:center; cursor:pointer; }
 .player-quality-feedback button { color:#fff; background:transparent; border:1px solid #ffffff60; border-radius:6px; padding:0 12px; }
 .player-quality-feedback details { overflow-wrap:anywhere; }
+
+/* Source management owns the visible library surface while open. */
+.library-page.managing-sources>.media-browser{display:none}
+@media(min-width:721px){
+  .app-shell .topbar .icon-button,.app-shell .topbar .avatar{min-width:44px;min-height:44px}
+  .app-shell .home-rail-paging button{min-width:44px;min-height:44px}
+}
+
+.duplicate-suggestions{margin-block:24px;padding-block:16px;border-block:1px solid var(--border,#d8dee8)}
+.duplicate-results{list-style:none;padding:0;margin:20px 0}
+.duplicate-results>li{padding-block:20px;border-bottom:1px solid var(--border,#d8dee8)}
+.duplicate-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-block:12px}
+.duplicate-comparison>div{min-width:0}.duplicate-comparison strong{display:block;overflow-wrap:anywhere;margin-top:8px}
+.duplicate-comparison .thumb-media{position:relative;inset:auto;display:block;aspect-ratio:16/9;width:100%;height:auto;max-width:320px;overflow:hidden;isolation:isolate}
+.duplicate-comparison .thumb-placeholder{pointer-events:none}
+.duplicate-comparison .thumb-image{object-fit:contain}
+.duplicate-comparison p{overflow-wrap:anywhere}
+@media(max-width:720px){.duplicate-comparison{grid-template-columns:1fr}}
+
+/* The hero title remains readable when its cover has not been set. */
+.app-shell .continue-layout .feature .thumb-placeholder.missing > :is(svg,small){visibility:hidden}

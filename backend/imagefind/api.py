@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import mimetypes
 import os
 import secrets
@@ -216,7 +217,7 @@ class SetupBody(BaseModel):
 
 
 class LoginBody(BaseModel):
-    password: str
+    password: str = Field(max_length=256)
     remember_device: bool = True
 
 
@@ -280,6 +281,7 @@ class SourceCapacityOverrideBody(BaseModel):
 
 
 class UploadCreateBody(BaseModel):
+    preserve_structure: bool = False
     client_task_id: str | None = Field(default=None, min_length=1, max_length=128)
     source_id: str
     relative_path: str = Field(default="", max_length=4096)
@@ -326,10 +328,10 @@ class JobsBulkActionBody(BaseModel):
 
 
 class DownloadProxyBody(BaseModel):
-    mode: Literal['inherit', 'direct', 'custom'] = 'inherit'
+    mode: Literal["inherit", "direct", "custom"] = "inherit"
     enabled: bool = False
-    url: str = Field(default='', max_length=2048)
-    username: str = Field(default='', max_length=500)
+    url: str = Field(default="", max_length=2048)
+    username: str = Field(default="", max_length=500)
     password: str | None = Field(default=None, max_length=2000)
     clear_password: bool = False
 
@@ -587,6 +589,8 @@ class SuggestionDecisionBody(BaseModel):
 
 
 class VideoStateBody(BaseModel):
+    progress_event_id: str | None = Field(default=None, min_length=1, max_length=64)
+    base_last_played_at: str | None = Field(default=None, max_length=64)
     liked: bool | None = None
     favorited: bool | None = None
     progress_ms: int | None = Field(default=None, ge=0)
@@ -671,6 +675,7 @@ def _set_session(
     remember_device: bool = True,
     *,
     client_key: str = "local",
+    secure: bool | None = None,
 ) -> dict:
     token, csrf, expires = app.auth.login(password, remember_device=remember_device, client_key=client_key)
     return _set_cookie(
@@ -682,6 +687,7 @@ def _set_session(
         csrf=csrf,
         expires=expires,
         remember_device=remember_device,
+        secure=secure,
     )
 
 
@@ -840,7 +846,13 @@ def setup(
         raise HTTPException(404, "接口不存在")
     try:
         app.auth.setup(body.password)
-        return _set_session(response, app, body.password, body.remember_device)
+        return _set_session(
+            response,
+            app,
+            body.password,
+            body.remember_device,
+            secure=app.settings.cookie_secure or request.url.scheme == "https",
+        )
     except ModelUnavailable as exc:
         raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
@@ -864,6 +876,7 @@ def login(
             body.password,
             body.remember_device,
             client_key=client_key,
+            secure=app.settings.cookie_secure or request.url.scheme == "https",
         )
     except LoginRateLimitError as exc:
         raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
@@ -949,7 +962,12 @@ def logout(
         )
     else:
         app.auth.logout(imagefind_session)
-        response.delete_cookie("imagefind_session", path="/", secure=app.settings.cookie_secure, samesite="lax")
+        response.delete_cookie(
+            "imagefind_session",
+            path="/",
+            secure=app.settings.cookie_secure or request.url.scheme == "https",
+            samesite="lax",
+        )
     return {"ok": True}
 
 
@@ -1035,7 +1053,12 @@ def change_profile_password(
             samesite="lax",
         )
     else:
-        response.delete_cookie("imagefind_session", path="/", secure=app.settings.cookie_secure, samesite="lax")
+        response.delete_cookie(
+            "imagefind_session",
+            path="/",
+            secure=app.settings.cookie_secure or request.url.scheme == "https",
+            samesite="lax",
+        )
     return {"ok": True, "reauthenticate": True}
 
 
@@ -1208,6 +1231,35 @@ def videos(
     video_ids: str | None = None,
     person_id: str | None = None,
 ):
+    return _videos(**locals())
+
+
+def _videos(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    source_id: str | None = None,
+    tag_ids: str | None = None,
+    min_width: int | None = None,
+    min_duration_ms: int | None = None,
+    has_people: bool | None = None,
+    organized: bool | None = None,
+    unassigned_only: bool = False,
+    q: str | None = None,
+    favorite: bool | None = None,
+    liked: bool | None = None,
+    continue_only: bool = False,
+    played_only: bool = False,
+    series: str | None = None,
+    collection_id: str | None = None,
+    source_mode: Literal["local", "encrypted", "direct", "webdav"] | None = None,
+    sort: Literal["updated", "added", "last_played", "collection", "favorited"] = "updated",
+    limit: int = 100,
+    offset: int = 0,
+    video_id: str | None = None,
+    video_ids: str | None = None,
+    person_id: str | None = None,
+    _page: dict | None = None,
+):
     args: list[object] = []
     filters: list[str] = ["v.available=1"]
     if unassigned_only:
@@ -1285,6 +1337,45 @@ def videos(
         args.append(source_mode)
     elif source_mode == "webdav":
         filters.append("s.kind='webdav' AND coalesce(s.config_json::jsonb ->> 'driver','webdav')='webdav'")
+    page_columns = {
+        "updated": [("v.updated_at", "DESC")],
+        "added": [("v.created_at", "DESC")],
+        "last_played": [("vs.last_played_at", "DESC")],
+        "favorited": [("vs.favorited_at", "DESC")],
+        "collection": [("cv.position", "ASC"), ("cv.added_at", "ASC")],
+    }[sort]
+    if _page is not None:
+        filters.extend(["v.created_at<=?", "v.updated_at<=?"])
+        args.extend([_page["snapshot"], _page["snapshot"]])
+        last = _page.get("last")
+        if last is not None:
+            if not isinstance(last, list) or len(last) != len(page_columns) + 1:
+                raise HTTPException(422, "分页游标无效，请刷新")
+            parts, prefix, prefix_args = [], [], []
+            for (column, direction), value in zip([*page_columns, ("v.id", "ASC")], last, strict=True):
+                if value is not None:
+                    numeric = column == "cv.position"
+                    if (
+                        numeric
+                        and (type(value) not in (int, float) or abs(value) > 2**63 - 1 or not math.isfinite(value))
+                    ) or (not numeric and not isinstance(value, str)):
+                        raise HTTPException(422, "分页游标无效，请刷新")
+                elif column == "v.id":
+                    raise HTTPException(422, "分页游标无效，请刷新")
+                if value is None:
+                    step, step_args = "false", []
+                    equal, equal_args = f"{column} IS NULL", []
+                else:
+                    step = f"{column}{'<' if direction == 'DESC' else '>'}?"
+                    if direction == "DESC":
+                        step = f"({step} OR {column} IS NULL)"
+                    step_args = [value]
+                    equal, equal_args = f"{column}=?", [value]
+                parts.append("(" + " AND ".join([*prefix, step]) + ")")
+                args.extend([*prefix_args, *step_args])
+                prefix.append(equal)
+                prefix_args.extend(equal_args)
+            filters.append("(" + " OR ".join(parts) + ")")
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
     ordering = {
         "updated": "v.updated_at DESC,v.id",
@@ -1302,33 +1393,52 @@ def videos(
     elif series and series.strip():
         collection_filter = " AND lower(c0.name)=lower(?)"
         args.insert(0, series.strip())
-    collection_join = ("LEFT JOIN LATERAL (SELECT cv0.* FROM collection_videos cv0 "
+    collection_join = (
+        "LEFT JOIN LATERAL (SELECT cv0.* FROM collection_videos cv0 "
         "JOIN collections c0 ON c0.id=cv0.collection_id WHERE cv0.video_id=v.id"
-        + collection_filter + " ORDER BY cv0.added_at,cv0.collection_id LIMIT 1) cv ON true "
-        "LEFT JOIN collections c ON c.id=cv.collection_id ")
+        + collection_filter
+        + " ORDER BY cv0.added_at,cv0.collection_id LIMIT 1) cv ON true "
+        "LEFT JOIN collections c ON c.id=cv.collection_id "
+    )
     args.extend([min(max(limit, 1), 500), max(offset, 0)])
     tag_items_by_video: dict[str, list[dict]] = {}
     with app.db.read() as conn:
+        # Materialize the page before evaluating cover/frame/actor projections.
+        # Keep filtering and rendering in one database snapshot.
+        page_sql = (
+            "SELECT v.id,"
+            + ",".join(f"{column} AS page_sort_{i}" for i, (column, _) in enumerate(page_columns))
+            + " FROM videos v JOIN sources s ON s.id=v.source_id "
+            "LEFT JOIN video_metadata vm ON vm.video_id=v.id "
+            f"{collection_join if collection_id is not None or series is not None else ''}"
+            "LEFT JOIN video_state vs ON vs.video_id=v.id "
+            f"{where} ORDER BY {ordering} LIMIT ? OFFSET ?"
+        )
+        detail_args = [args[0]] if collection_filter else []
         rows = conn.execute(
-            "SELECT v.id,v.source_id,v.display_name,v.source_key,v.size_bytes,v.modified_at,v.duration_ms,"
+            f"WITH page AS MATERIALIZED ({page_sql}) "
+            "SELECT " + ",".join(f"page.page_sort_{i}" for i in range(len(page_columns))) + ","
+            "v.id,v.source_id,v.display_name,v.source_key,v.size_bytes,v.modified_at,v.duration_ms,"
             "v.width,v.height,v.codec,v.container,v.video_bitrate_bps,v.container_bitrate_bps,v.status,v.available,v.error,v.created_at,v.updated_at,"
             "v.fingerprint,v.basic_fingerprint,v.visual_model_version,v.ocr_model_version,v.faces_model_version,"
             "(SELECT version FROM video_covers WHERE video_id=v.id) AS cover_version,s.name AS source_name,"
             "s.kind AS source_kind,s.config_json,vm.title,vm.catalog_code,vm.studio,"
             "coalesce(c.name,vm.series) AS series,c.id AS collection_id,c.name AS collection_name,"
             "cv.position AS collection_position,vm.release_date,"
-            "vm.description,(SELECT f.id FROM frames f WHERE f.video_id=v.id ORDER BY (f.id=v.auto_cover_frame_id) DESC NULLS LAST,f.timestamp_ms LIMIT 1) "
+            "vm.description,(SELECT f.id FROM frames f WHERE f.video_id=v.id ORDER BY "
+            "(f.id=v.auto_cover_frame_id) DESC NULLS LAST,f.timestamp_ms LIMIT 1) "
             "AS frame_id,(SELECT string_agg(a.name,'||' ORDER BY a.name) FROM video_actors va "
             "JOIN actors a ON a.id=va.actor_id WHERE va.video_id=v.id) AS actor_names,"
             "(SELECT string_agg(t.name,'||' ORDER BY t.name) FROM video_tags vt "
             "JOIN tags t ON t.id=vt.tag_id WHERE vt.video_id=v.id) AS tag_names,"
             "coalesce(vs.liked,0) AS liked,coalesce(vs.favorited,0) AS favorited,vs.favorited_at,"
             "coalesce(vs.progress_ms,0) AS progress_ms,coalesce(vs.completed,0) AS completed,vs.last_played_at "
-            "FROM videos v JOIN sources s ON s.id=v.source_id LEFT JOIN video_metadata vm ON vm.video_id=v.id "
+            "FROM page JOIN videos v ON v.id=page.id "
+            "JOIN sources s ON s.id=v.source_id LEFT JOIN video_metadata vm ON vm.video_id=v.id "
             f"{collection_join}"
             "LEFT JOIN video_state vs ON vs.video_id=v.id "
-            f"{where} ORDER BY {ordering} LIMIT ? OFFSET ?",
-            args,
+            f"ORDER BY {ordering}",
+            [*args, *detail_args],
         ).fetchall()
         video_ids = [row["id"] for row in rows]
         if video_ids:
@@ -1348,6 +1458,9 @@ def videos(
     model_versions = app.models.component_versions()
     for row in rows:
         item = dict(row)
+        page_values = [item.pop(f"page_sort_{i}") for i in range(len(page_columns))]
+        if _page is not None:
+            _page.setdefault("keys", []).append([*page_values, item["id"]])
         config = json.loads(item.pop("config_json"))
         item["title"] = item["title"] or item["display_name"]
         actor_names = item.pop("actor_names")
@@ -1356,7 +1469,13 @@ def videos(
         item["tags"] = tag_names.split("||") if tag_names else []
         item["tag_items"] = tag_items_by_video.get(item["id"], [])
         frame_id = item.pop("frame_id")
-        item["thumbnail_url"] = (f"/api/v1/videos/{item['id']}/cover?v={item['cover_version']}" if item["cover_version"] else f"/api/v1/frames/{frame_id}/thumbnail" if frame_id else None)
+        item["thumbnail_url"] = (
+            f"/api/v1/videos/{item['id']}/cover?v={item['cover_version']}"
+            if item["cover_version"]
+            else f"/api/v1/frames/{frame_id}/thumbnail"
+            if frame_id
+            else None
+        )
         item["playback_url"] = f"/api/v1/videos/{item['id']}/stream"
         item["download_url"] = f"/api/v1/videos/{item['id']}/download"
         item["source_driver"] = config.get("driver", item["source_kind"])
@@ -1438,6 +1557,54 @@ def mobile_home_feed(
     return {"items": [by_id[row["id"]] for row in page if row["id"] in by_id], "next_cursor": next_cursor}
 
 
+@router.get("/v1/videos/page")
+def videos_page(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    source_id: str | None = None,
+    tag_ids: str | None = None,
+    min_width: int | None = None,
+    min_duration_ms: int | None = None,
+    has_people: bool | None = None,
+    organized: bool | None = None,
+    unassigned_only: bool = False,
+    q: str | None = None,
+    favorite: bool | None = None,
+    liked: bool | None = None,
+    continue_only: bool = False,
+    played_only: bool = False,
+    series: str | None = None,
+    collection_id: str | None = None,
+    source_mode: Literal["local", "encrypted", "direct", "webdav"] | None = None,
+    sort: Literal["updated", "added", "last_played", "collection", "favorited"] = "updated",
+    limit: int = 100,
+    cursor: str | None = None,
+    video_id: str | None = None,
+    video_ids: str | None = None,
+    person_id: str | None = None,
+):
+    options = locals().copy()
+    options.pop("cursor")
+    scope = {key: value for key, value in options.items() if key not in {"app", "_", "limit"}}
+    kind = "videos:" + hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()[:24]
+    try:
+        snapshot, last = decode_cursor(cursor, kind, 2) if cursor else [utcnow(), None]
+        if not isinstance(snapshot, str):
+            raise ValueError
+        datetime.fromisoformat(snapshot)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(422, "分页游标无效，请刷新") from exc
+    limit = min(max(limit, 1), 499)
+    state = {"snapshot": snapshot, "last": last}
+    options["limit"] = limit + 1
+    items = _videos(**options, _page=state)
+    more = len(items) > limit
+    return {
+        "items": items[:limit],
+        "next_cursor": encode_cursor(kind, [snapshot, state["keys"][limit - 1]]) if more else None,
+    }
+
+
 @router.get("/v1/videos/{video_id}")
 def video_detail(
     video_id: str,
@@ -1464,11 +1631,17 @@ def video_detail(
 
 COLLECTION_SELECT = (
     "SELECT c.id,c.name,c.description,c.cover_video_id,c.created_at,c.updated_at,"
-    "(SELECT '/api/v1/videos/' || vc.video_id || '/cover?v=' || vc.version FROM video_covers vc WHERE vc.video_id=coalesce(c.cover_video_id,(SELECT ordered.video_id FROM collection_videos ordered WHERE ordered.collection_id=c.id ORDER BY ordered.position,ordered.added_at LIMIT 1))) AS custom_cover_url,"
+    "(SELECT '/api/v1/videos/' || vc.video_id || '/cover?v=' || vc.version FROM "
+    "video_covers vc WHERE vc.video_id=coalesce(c.cover_video_id,(SELECT "
+    "ordered.video_id FROM collection_videos ordered WHERE "
+    "ordered.collection_id=c.id ORDER BY ordered.position,ordered.added_at LIMIT "
+    "1))) AS custom_cover_url,"
     "count(cv.video_id) AS video_count,coalesce(sum(CASE WHEN v.available=1 THEN v.duration_ms ELSE 0 END),0) "
     "AS duration_ms,(SELECT f.id FROM frames f WHERE f.video_id=coalesce(c.cover_video_id,"
     "(SELECT ordered.video_id FROM collection_videos ordered WHERE ordered.collection_id=c.id "
-    "ORDER BY ordered.position,ordered.added_at LIMIT 1)) ORDER BY (f.id=(SELECT av.auto_cover_frame_id FROM videos av WHERE av.id=f.video_id)) DESC NULLS LAST,f.timestamp_ms LIMIT 1) AS frame_id "
+    "ORDER BY ordered.position,ordered.added_at LIMIT 1)) ORDER BY (f.id=(SELECT "
+    "av.auto_cover_frame_id FROM videos av WHERE av.id=f.video_id)) DESC NULLS "
+    "LAST,f.timestamp_ms LIMIT 1) AS frame_id "
     "FROM collections c LEFT JOIN collection_videos cv ON cv.collection_id=c.id "
     "LEFT JOIN videos v ON v.id=cv.video_id "
 )
@@ -1482,7 +1655,8 @@ def _collection_payload(row: sqlite3.Row) -> dict:
         "cover_video_id": row["cover_video_id"],
         "video_count": int(row["video_count"] or 0),
         "duration_ms": int(row["duration_ms"] or 0),
-        "thumbnail_url": row["custom_cover_url"] or (f"/api/v1/frames/{row['frame_id']}/thumbnail" if row["frame_id"] else None),
+        "thumbnail_url": row["custom_cover_url"]
+        or (f"/api/v1/frames/{row['frame_id']}/thumbnail" if row["frame_id"] else None),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -1717,13 +1891,21 @@ def add_collection_videos(
         with app.db.transaction() as conn:
             if body.unassigned_only:
                 ids = sorted(set(body.video_ids))
-                placeholders = ','.join('?' for _ in ids)
-                conn.execute(f"SELECT id FROM videos WHERE id IN ({placeholders}) ORDER BY id FOR UPDATE", ids).fetchall()
+                placeholders = ",".join("?" for _ in ids)
+                conn.execute(
+                    f"SELECT id FROM videos WHERE id IN ({placeholders}) ORDER BY id FOR UPDATE", ids
+                ).fetchall()
                 conflicts = conn.execute(
-                    f"SELECT v.id FROM videos v LEFT JOIN video_metadata vm ON vm.video_id=v.id WHERE v.id IN ({placeholders}) "
-                    "AND (EXISTS(SELECT 1 FROM collection_videos cv WHERE cv.video_id=v.id) OR coalesce(trim(vm.series),'')<>'')", ids).fetchall()
+                    "SELECT v.id FROM videos v LEFT JOIN video_metadata vm ON vm.video_id=v.id "
+                    f"WHERE v.id IN ({placeholders}) "
+                    "AND (EXISTS(SELECT 1 FROM collection_videos cv WHERE cv.video_id=v.id) OR "
+                    "coalesce(trim(vm.series),'')<>'')",
+                    ids,
+                ).fetchall()
                 if conflicts:
-                    raise HTTPException(409, {"message": "部分视频已加入合集，请刷新选择", "video_ids": [r['id'] for r in conflicts]})
+                    raise HTTPException(
+                        409, {"message": "部分视频已加入合集，请刷新选择", "video_ids": [r["id"] for r in conflicts]}
+                    )
             updated = assign_videos(
                 conn,
                 collection_id,
@@ -2162,6 +2344,32 @@ def cancel_job(
     return {"job_id": job_id, "cancel_requested": True}
 
 
+def _validate_query_image(path: Path, content_type: str) -> None:
+    from PIL import Image
+
+    try:
+        formats = {
+            "JPEG": "image/jpeg",
+            "PNG": "image/png",
+            "WEBP": "image/webp",
+            "GIF": "image/gif",
+            "BMP": "image/bmp",
+        }
+        with Image.open(path) as image:
+            if formats.get(image.format) != content_type:
+                raise HTTPException(415, "图片实际格式与声明不符，或不支持此格式")
+            if Image.MAX_IMAGE_PIXELS and image.width * image.height > Image.MAX_IMAGE_PIXELS:
+                raise HTTPException(413, "图片像素过多")
+            image.verify()
+        # Verify decoding of the first frame, including truncated compressed data.
+        # Search uses one still image even when the input is animated.
+        with Image.open(path) as image:
+            image.seek(0)
+            image.load()
+    except Image.DecompressionBombError as exc:
+        raise HTTPException(413, "图片像素过多") from exc
+
+
 @router.post("/v1/query-images", status_code=201)
 async def upload_query_image(
     app: Annotated[Services, Depends(services)],
@@ -2180,27 +2388,31 @@ async def upload_query_image(
     }[file.content_type]
     path = app.settings.uploads_dir / f"{image_id}{extension}"
     total = 0
-    with path.open("wb") as output:
-        while chunk := await file.read(1024 * 1024):
-            total += len(chunk)
-            if total > app.settings.max_upload_mb * 1024 * 1024:
-                path.unlink(missing_ok=True)
-                raise HTTPException(413, "图片过大")
-            output.write(chunk)
     try:
-        from PIL import Image
-
-        with Image.open(path) as image:
-            image.verify()
-    except Exception as exc:
+        with path.open("wb") as output:
+            while chunk := await file.read(1024 * 1024):
+                total += len(chunk)
+                if total > app.settings.max_upload_mb * 1024 * 1024:
+                    raise HTTPException(413, "图片过大")
+                output.write(chunk)
+        await _background_api(_validate_query_image, path, file.content_type)
+    except BaseException as exc:
         path.unlink(missing_ok=True)
-        raise HTTPException(400, "图片文件无效") from exc
+        if isinstance(exc, (HTTPException, asyncio.CancelledError)):
+            raise
+        if isinstance(exc, Exception):
+            raise HTTPException(400, "图片文件无效") from exc
+        raise
     expires = datetime.now(UTC) + timedelta(hours=1)
-    with app.db.transaction() as conn:
-        conn.execute(
-            "INSERT INTO query_images(id,path,content_type,expires_at,created_at) VALUES(?,?,?,?,?)",
-            (image_id, str(path), file.content_type, expires.isoformat(), utcnow()),
-        )
+    try:
+        with app.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO query_images(id,path,content_type,expires_at,created_at) VALUES(?,?,?,?,?)",
+                (image_id, str(path), file.content_type, expires.isoformat(), utcnow()),
+            )
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
     return {"id": image_id, "expires_at": expires.isoformat()}
 
 
@@ -2228,7 +2440,10 @@ async def events(
 
 @router.post("/v1/search")
 async def search(
-    body: SearchBody, request: Request, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+    body: SearchBody,
+    request: Request,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
 ):
     request_started = time.perf_counter()
     image_path = None
@@ -2242,16 +2457,19 @@ async def search(
         if not row:
             raise HTTPException(400, "查询图片不存在或已过期")
         image_path = Path(row["path"])
-    from .search_timing import cancellation
     from .inference import InferenceBusy, InferenceCancelled
+    from .search_timing import cancellation
+
     cancelled = threading.Event()
     token = cancellation.set(cancelled)
+
     async def watch_disconnect():
         while not cancelled.is_set():
             if await request.is_disconnected():
                 cancelled.set()
                 return
-            await asyncio.sleep(.2)
+            await asyncio.sleep(0.2)
+
     watcher = asyncio.create_task(watch_disconnect())
     try:
         kwargs = {
@@ -2301,7 +2519,13 @@ async def search(
 
 
 @router.get("/v1/videos/{video_id}/cover/candidates")
-def cover_candidates(video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)], after_ms: int = -1, limit: int = Query(default=24, ge=1, le=48)):
+def cover_candidates(
+    video_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    after_ms: int = -1,
+    limit: int = Query(default=24, ge=1, le=48),
+):
     try:
         return app.covers.candidates(video_id, after_ms, limit)
     except KeyError as exc:
@@ -2309,21 +2533,35 @@ def cover_candidates(video_id: str, app: Annotated[Services, Depends(services)],
 
 
 @router.get("/v1/videos/{video_id}/cover/pending")
-def pending_cover(video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+def pending_cover(
+    video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         app.covers.video(video_id)
     except KeyError as exc:
         raise HTTPException(404, "视频不存在") from exc
     with app.db.read() as conn:
-        row = conn.execute("SELECT j.id AS job_id,j.status,j.message,j.pause_reason FROM jobs j JOIN video_covers c ON c.pending_version=j.payload_json::jsonb->>'version' WHERE c.video_id=? AND j.kind='set_video_cover' AND j.status IN ('queued','running') ORDER BY j.created_at DESC LIMIT 1", (video_id,)).fetchone()
+        row = conn.execute(
+            "SELECT j.id AS job_id,j.status,j.message,j.pause_reason FROM jobs j JOIN "
+            "video_covers c ON c.pending_version=j.payload_json::jsonb->>'version' WHERE "
+            "c.video_id=? AND j.kind='set_video_cover' AND j.status IN ('queued',"
+            "'running') ORDER BY j.created_at DESC LIMIT 1",
+            (video_id,),
+        ).fetchone()
     return dict(row) if row else {}
 
 
 @router.post("/v1/videos/{video_id}/cover", status_code=202)
-async def set_video_cover(video_id: str, app: Annotated[Services, Depends(services)],
-                          _: Annotated[dict, Depends(require_auth)],
-                          file: UploadFile | None = File(default=None), timestamp_ms: int | None = Form(default=None), frame_id: str | None = Form(default=None)):
+async def set_video_cover(
+    video_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    file: Annotated[UploadFile | None, File()] = None,
+    timestamp_ms: Annotated[int | None, Form()] = None,
+    frame_id: Annotated[str | None, Form()] = None,
+):
     from .covers import MAX_COVER_BYTES
+
     try:
         data = await file.read(MAX_COVER_BYTES + 1) if file else None
         return await asyncio.to_thread(app.covers.submit, video_id, data, timestamp_ms, frame_id)
@@ -2334,7 +2572,12 @@ async def set_video_cover(video_id: str, app: Annotated[Services, Depends(servic
 
 
 @router.post("/v1/videos/{video_id}/cover/preview")
-async def preview_video_cover(video_id: str, timestamp_ms: Annotated[int, Form()], app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+async def preview_video_cover(
+    video_id: str,
+    timestamp_ms: Annotated[int, Form()],
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
     try:
         data = await asyncio.to_thread(app.covers.preview, video_id, timestamp_ms)
         return Response(content=data, media_type="image/webp", headers={"Cache-Control": "no-store"})
@@ -2347,7 +2590,9 @@ async def preview_video_cover(video_id: str, timestamp_ms: Annotated[int, Form()
 
 
 @router.delete("/v1/videos/{video_id}/cover", status_code=204)
-def restore_video_cover(video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+def restore_video_cover(
+    video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         app.covers.restore(video_id)
     except KeyError as exc:
@@ -2355,11 +2600,17 @@ def restore_video_cover(video_id: str, app: Annotated[Services, Depends(services
 
 
 @router.get("/v1/videos/{video_id}/cover")
-def video_cover(video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_media_auth)]):
+def video_cover(
+    video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_media_auth)]
+):
     path = app.covers.read(video_id)
     if path is None or not path.is_file():
         raise HTTPException(404, "自定义封面不存在")
-    return Response(content=path.read_bytes(), media_type="image/webp", headers={"Cache-Control": "private, max-age=0, must-revalidate"})
+    return Response(
+        content=path.read_bytes(),
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=0, must-revalidate"},
+    )
 
 
 @router.get("/v1/frames/{frame_id}/thumbnail")
@@ -2533,6 +2784,7 @@ async def internal_remote(
     return await _remote_response(request, app, video_id)
 
 
+@router.head("/v1/videos/{video_id}/stream", include_in_schema=False)
 @router.get("/v1/videos/{video_id}/stream")
 async def stream_video(
     video_id: str,
@@ -2571,6 +2823,16 @@ async def stream_video(
         raise HTTPException(404, "视频文件不存在")
     size = path.stat().st_size
     range_header = request.headers.get("range")
+    if size == 0:
+        if range_header:
+            raise HTTPException(416, "空文件不支持 Range", headers={"Content-Range": "bytes */0"})
+        return Response(
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Length": "0",
+                "Content-Type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            }
+        )
     start, end, status_code = 0, max(0, size - 1), 200
     if range_header and range_header.startswith("bytes="):
         try:
@@ -2585,7 +2847,9 @@ async def stream_video(
                 raise ValueError
             status_code = 206
         except ValueError as exc:
-            raise HTTPException(416, "无效的 Range") from exc
+            raise HTTPException(
+                416, "无效的 Range", headers={"Content-Range": f"bytes */{size}", "Accept-Ranges": "bytes"}
+            ) from exc
 
     async def local_stream():
         with path.open("rb") as handle:
@@ -2657,6 +2921,7 @@ async def post_direct_video_access(
     return await _direct_video_access(video_id, body.purpose, response, app)
 
 
+@router.head("/v1/videos/{video_id}/download", include_in_schema=False)
 @router.get("/v1/videos/{video_id}/download")
 async def download_video(
     video_id: str,
@@ -2710,8 +2975,9 @@ async def download_video(
 
 
 @router.get("/v1/videos/{video_id}/qualities")
-def playback_qualities(video_id: str, app: Annotated[Services, Depends(services)],
-                       _: Annotated[dict, Depends(require_auth)]):
+def playback_qualities(
+    video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         return app.playback_quality.options(video_id)
     except KeyError as exc:
@@ -2719,9 +2985,12 @@ def playback_qualities(video_id: str, app: Annotated[Services, Depends(services)
 
 
 @router.post("/v1/videos/{video_id}/playback-sessions")
-def create_playback_session(video_id: str, body: PlaybackQualityBody,
-                            app: Annotated[Services, Depends(services)],
-                            _: Annotated[dict, Depends(require_auth)]):
+def create_playback_session(
+    video_id: str,
+    body: PlaybackQualityBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
     try:
         return app.playback_quality.create(video_id, body.quality, body.start_ms)
     except KeyError as exc:
@@ -2731,8 +3000,9 @@ def create_playback_session(video_id: str, body: PlaybackQualityBody,
 
 
 @router.get("/v1/playback-sessions/{session_id}")
-def playback_session_status(session_id: str, app: Annotated[Services, Depends(services)],
-                            _: Annotated[dict, Depends(require_auth)]):
+def playback_session_status(
+    session_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         return app.playback_quality.status(session_id)
     except KeyError as exc:
@@ -2740,8 +3010,9 @@ def playback_session_status(session_id: str, app: Annotated[Services, Depends(se
 
 
 @router.delete("/v1/playback-sessions/{session_id}")
-def release_playback_session(session_id: str, app: Annotated[Services, Depends(services)],
-                             _: Annotated[dict, Depends(require_auth)]):
+def release_playback_session(
+    session_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     app.playback_quality.release(session_id)
     return {"ok": True}
 
@@ -2863,6 +3134,7 @@ def create_upload(
             body.tag_ids,
             content_sha256=body.sha256,
             client_task_id=body.client_task_id,
+            preserve_structure=body.preserve_structure,
         )
     except KeyError as exc:
         raise HTTPException(404, "数据源不存在") from exc
@@ -3019,25 +3291,32 @@ def purge_uploads(
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.get('/v1/downloads/proxy')
+@router.get("/v1/downloads/proxy")
 def download_proxy(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
     return app.downloads.proxy.read()
 
 
-@router.patch('/v1/downloads/proxy')
-def save_download_proxy(body: DownloadProxyBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+@router.patch("/v1/downloads/proxy")
+def save_download_proxy(
+    body: DownloadProxyBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         return app.downloads.proxy.save(body.model_dump(exclude_unset=True))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
-@router.patch('/v1/downloads/{download_id}/proxy')
-def save_task_download_proxy(download_id: str, body: DownloadProxyBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+@router.patch("/v1/downloads/{download_id}/proxy")
+def save_task_download_proxy(
+    download_id: str,
+    body: DownloadProxyBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
     try:
         return app.downloads.set_proxy(download_id, body.model_dump(exclude_unset=True))
     except KeyError as exc:
-        raise HTTPException(404, '任务不存在') from exc
+        raise HTTPException(404, "任务不存在") from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -3067,7 +3346,9 @@ def create_download(
     try:
         if not app.downloads.runtime()["available"]:
             raise Aria2Unavailable("未找到系统 aria2c，请先在飞牛中安装 aria2")
-        return app.downloads.create(body.url, body.source_id, body.relative_path, body.proxy.model_dump() if body.proxy else None)
+        return app.downloads.create(
+            body.url, body.source_id, body.relative_path, body.proxy.model_dump() if body.proxy else None
+        )
     except KeyError as exc:
         raise HTTPException(404, "目标数据源不存在") from exc
     except PermissionError as exc:
@@ -3454,8 +3735,13 @@ def delete_video(
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
     delete_source: bool = True,
+    expected_fingerprint: Annotated[str | None, Query(max_length=1024)] = None,
 ):
     try:
+        if expected_fingerprint is not None:
+            return app.deletions.delete(
+                video_id, delete_source=delete_source, expected_fingerprint=expected_fingerprint
+            )
         return app.deletions.delete(video_id, delete_source=delete_source)
     except KeyError as exc:
         raise HTTPException(404, "视频不存在或已经删除") from exc
@@ -3599,7 +3885,10 @@ def actors_page(
         item["thumbnail_url"] = f"/api/v1/faces/{face}/thumbnail" if face else None
         items.append(item)
     last = items[-1] if items else None
-    return {"items": items, "next_cursor": encode_cursor("actors", [last["name"], last["id"]]) if len(rows) > limit else None}
+    return {
+        "items": items,
+        "next_cursor": encode_cursor("actors", [last["name"], last["id"]]) if len(rows) > limit else None,
+    }
 
 
 @router.get("/v1/actors")
@@ -4104,8 +4393,10 @@ def decide_tag_suggestions(
     placeholders = ",".join("?" for _ in ids)
     with app.db.transaction() as conn:
         rows = conn.execute(
-            f"SELECT s.id,s.video_id,s.tag_id,s.video_fingerprint,s.tag_revision,s.evidence_json,t.group_id,t.ai_method,t.updated_at AS current_revision,g.selection_mode,v.fingerprint AS current_fingerprint FROM tag_suggestions s "
-            f"JOIN tags t ON t.id=s.tag_id JOIN tag_groups g ON g.id=t.group_id JOIN videos v ON v.id=s.video_id "
+            "SELECT s.id,s.video_id,s.tag_id,s.video_fingerprint,s.tag_revision,s.evidence_json,t.group_id,"
+            "t.ai_method,t.updated_at AS current_revision,g.selection_mode,v.fingerprint AS current_fingerprint "
+            "FROM tag_suggestions s JOIN tags t ON t.id=s.tag_id "
+            "JOIN tag_groups g ON g.id=t.group_id JOIN videos v ON v.id=s.video_id "
             f"WHERE s.id IN ({placeholders})",
             ids,
         ).fetchall()
@@ -4118,19 +4409,25 @@ def decide_tag_suggestions(
             )
         else:
             for row in rows:
-                if row['ai_method'] == 'examples' and (row['video_fingerprint'] != row['current_fingerprint'] or row['tag_revision'] != row['current_revision']):
-                    raise HTTPException(409, '建议已过期，请重新分析')
-                if row['ai_method'] == 'examples':
-                    evidence = json.loads(row['evidence_json'] or '[]')
-                    reference_id = evidence[0].get('reference_frame_id') if evidence else None
+                if row["ai_method"] == "examples" and (
+                    row["video_fingerprint"] != row["current_fingerprint"]
+                    or row["tag_revision"] != row["current_revision"]
+                ):
+                    raise HTTPException(409, "建议已过期，请重新分析")
+                if row["ai_method"] == "examples":
+                    evidence = json.loads(row["evidence_json"] or "[]")
+                    reference_id = evidence[0].get("reference_frame_id") if evidence else None
                     valid = conn.execute(
-                        "SELECT 1 FROM tag_reference_frames r JOIN frames f ON f.id=r.frame_id AND f.video_id=r.video_id "
+                        "SELECT 1 FROM tag_reference_frames r JOIN frames f ON f.id=r.frame_id AND "
+                        "f.video_id=r.video_id "
                         "JOIN videos v ON v.id=r.video_id WHERE r.tag_id=? AND r.frame_id=? "
-                        "AND v.available=1 AND v.fingerprint=r.video_fingerprint AND v.indexed_fingerprint=v.fingerprint "
+                        "AND v.available=1 AND v.fingerprint=r.video_fingerprint AND "
+                        "v.indexed_fingerprint=v.fingerprint "
                         "AND v.visual_model_version=r.model_version AND r.model_version=? AND f.embedding IS NOT NULL",
-                        (row['tag_id'], reference_id, app.models.component_versions().get('visual') or '')).fetchone()
+                        (row["tag_id"], reference_id, app.models.component_versions().get("visual") or ""),
+                    ).fetchone()
                     if not valid:
-                        raise HTTPException(409, '示例画面或模型已变化，请更新示例并重新分析')
+                        raise HTTPException(409, "示例画面或模型已变化，请更新示例并重新分析")
                 if row["selection_mode"] == "single":
                     conflict = conn.execute(
                         "SELECT vt.tag_id FROM video_tags vt JOIN tags t ON t.id=vt.tag_id "
@@ -4164,11 +4461,24 @@ def update_video_state(
     _: Annotated[dict, Depends(require_auth)],
 ):
     values = body.model_dump(exclude_unset=True)
+    event_id = values.pop("progress_event_id", None)
+    compare_base = "base_last_played_at" in values
+    baseline = values.pop("base_last_played_at", None)
+    if event_id and ("progress_ms" not in values or not compare_base or "favorited" in values or "liked" in values):
+        raise HTTPException(422, "进度同步需要进度和基准时间，不得混合收藏操作")
     with app.db.transaction() as conn:
         video = conn.execute("SELECT duration_ms FROM videos WHERE id=? FOR UPDATE", (video_id,)).fetchone()
         if not video:
             raise HTTPException(404, "视频不存在")
         current = conn.execute("SELECT * FROM video_state WHERE video_id=?", (video_id,)).fetchone()
+        if event_id:
+            receipt = conn.execute(
+                "SELECT result_json FROM playback_event_receipts WHERE video_id=? AND event_id=?", (video_id, event_id)
+            ).fetchone()
+            if receipt:
+                return json.loads(receipt["result_json"])
+        if compare_base and (current["last_played_at"] if current else None) != baseline:
+            raise HTTPException(409, "服务器已有更新的观看记录，未覆盖现有进度")
         state = {
             "liked": bool(current["liked"]) if current else False,
             "favorited": bool(current["favorited"]) if current else False,
@@ -4192,7 +4502,8 @@ def update_video_state(
                 state["completed"] = state["progress_ms"] >= duration * 0.9
         now = utcnow()
         conn.execute(
-            "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,last_played_at,updated_at,favorited_at) "
+            "INSERT INTO video_state(video_id,liked,favorited,progress_ms,completed,"
+            "last_played_at,updated_at,favorited_at) "
             "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(video_id) DO UPDATE SET liked=excluded.liked,"
             "favorited=excluded.favorited,favorited_at=excluded.favorited_at,progress_ms=excluded.progress_ms,completed=excluded.completed,"
             "last_played_at=excluded.last_played_at,updated_at=excluded.updated_at",
@@ -4207,7 +4518,18 @@ def update_video_state(
                 state["favorited_at"],
             ),
         )
-    return {**state, "video_id": video_id}
+        result = {**state, "video_id": video_id}
+        if event_id:
+            conn.execute(
+                "INSERT INTO playback_event_receipts(video_id,event_id,result_json,created_at) VALUES(?,?,?,?)",
+                (video_id, event_id, json.dumps(result), now),
+            )
+            conn.execute(
+                "DELETE FROM playback_event_receipts WHERE video_id=? AND event_id NOT IN "
+                "(SELECT event_id FROM playback_event_receipts WHERE video_id=? ORDER BY created_at DESC LIMIT 32)",
+                (video_id, video_id),
+            )
+    return result
 
 
 @router.patch("/v1/videos/state/bulk")
@@ -4397,8 +4719,8 @@ def people_page(
         )
         args = [named, named, count, named, count, person_id]
     if q and q.strip():
-        where += (' AND ' if where else 'WHERE ') + 'p.name ILIKE ?'
-        args.append('%' + q.strip() + '%')
+        where += (" AND " if where else "WHERE ") + "p.name ILIKE ?"
+        args.append("%" + q.strip() + "%")
     with app.db.read() as conn:
         rows = conn.execute(
             "SELECT page.*,(SELECT a.id FROM actors a WHERE a.person_id=page.id ORDER BY a.id LIMIT 1) AS actor_id,"
@@ -4443,18 +4765,27 @@ def person_videos_page(
         if not conn.execute("SELECT 1 FROM people WHERE id=?", (person_id,)).fetchone():
             raise HTTPException(404, "人物不存在")
     rows = videos(app, user, person_id=person_id, limit=limit + 1, offset=offset)
-    return {"items": rows[:limit], "next_cursor": encode_cursor("person-videos", [person_id, offset + limit]) if len(rows) > limit else None}
+    return {
+        "items": rows[:limit],
+        "next_cursor": encode_cursor("person-videos", [person_id, offset + limit]) if len(rows) > limit else None,
+    }
 
 
 @router.get("/v1/people/{person_id}")
-def person_detail(person_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+def person_detail(
+    person_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     with app.db.read() as conn:
-        row = conn.execute('SELECT p.*,(SELECT count(*) FROM person_reference_samples r WHERE r.person_id=p.id) AS reference_count,'
-                           '(SELECT f.id FROM faces f WHERE f.person_id=p.id ORDER BY f.id LIMIT 1) AS face_id FROM people p WHERE p.id=?', (person_id,)).fetchone()
+        row = conn.execute(
+            "SELECT p.*,(SELECT count(*) FROM person_reference_samples r WHERE r.person_id=p.id) AS reference_count,"
+            "(SELECT f.id FROM faces f WHERE f.person_id=p.id ORDER BY f.id LIMIT 1) AS "
+            "face_id FROM people p WHERE p.id=?",
+            (person_id,),
+        ).fetchone()
     if not row:
-        raise HTTPException(404, '人物已合并或不存在，请返回人物列表刷新')
-    result = {k: v for k, v in dict(row).items() if k != 'centroid_blob'}
-    result['thumbnail_url'] = f"/api/v1/faces/{row['face_id']}/thumbnail" if row['face_id'] else None
+        raise HTTPException(404, "人物已合并或不存在，请返回人物列表刷新")
+    result = {k: v for k, v in dict(row).items() if k != "centroid_blob"}
+    result["thumbnail_url"] = f"/api/v1/faces/{row['face_id']}/thumbnail" if row["face_id"] else None
     return result
 
 
@@ -4519,6 +4850,7 @@ def merge_people(
     _: Annotated[dict, Depends(require_auth)],
 ):
     from .person_corrections import merge_identities
+
     try:
         with app.db.transaction() as conn:
             count = merge_identities(conn, target_id, body.source_ids)
@@ -4530,11 +4862,13 @@ def merge_people(
 
 
 @router.delete("/v1/people/{person_id}/reference-samples")
-def clear_person_reference_samples(person_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+def clear_person_reference_samples(
+    person_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     with app.db.transaction() as conn:
-        if not conn.execute('SELECT id FROM people WHERE id=? FOR UPDATE', (person_id,)).fetchone():
-            raise HTTPException(404, '人物不存在')
-        conn.execute('DELETE FROM person_reference_samples WHERE person_id=?', (person_id,))
+        if not conn.execute("SELECT id FROM people WHERE id=? FOR UPDATE", (person_id,)).fetchone():
+            raise HTTPException(404, "人物不存在")
+        conn.execute("DELETE FROM person_reference_samples WHERE person_id=?", (person_id,))
     return {"ok": True}
 
 
@@ -4551,8 +4885,8 @@ def split_person(
     name = body.name.strip() or f"未命名人物 {new_id[:6]}"
     placeholders = ",".join("?" for _ in body.face_ids)
     with app.db.transaction() as conn:
-        if not conn.execute('SELECT id FROM people WHERE id=? FOR UPDATE', (person_id,)).fetchone():
-            raise HTTPException(404, '人物不存在')
+        if not conn.execute("SELECT id FROM people WHERE id=? FOR UPDATE", (person_id,)).fetchone():
+            raise HTTPException(404, "人物不存在")
         rows = conn.execute(
             f"SELECT id FROM faces WHERE person_id=? AND id IN ({placeholders})", [person_id, *body.face_ids]
         ).fetchall()
@@ -4565,7 +4899,8 @@ def split_person(
         )
         ids = [row["id"] for row in rows]
         conn.execute(f"UPDATE faces SET person_id=? WHERE id IN ({','.join('?' for _ in ids)})", [new_id, *ids])
-        from .person_corrections import remember_faces, recalculate_person
+        from .person_corrections import recalculate_person, remember_faces
+
         # Reconstruct the same stable origin keys, moving old samples as well.
         remember_faces(conn, [new_id], new_id)
         for pid in (person_id, new_id):
@@ -4623,7 +4958,9 @@ def storage_locations(app: Annotated[Services, Depends(services)], _: Annotated[
 
 
 @router.post("/v1/storage/locations/migrate", status_code=202)
-def migrate_storage(body: StorageMigrationBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+def migrate_storage(
+    body: StorageMigrationBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         return app.storage_locations.start(body.target, list(dict.fromkeys(body.categories)), retry=body.retry)
     except (ValueError, OSError) as exc:
@@ -4644,7 +4981,11 @@ def content_hash_status(app: Annotated[Services, Depends(services)], _: Annotate
 
 
 @router.post("/v1/storage/content-hashes/{action}")
-def content_hash_action(action: Literal["start", "pause", "resume"], app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+def content_hash_action(
+    action: Literal["start", "pause", "resume"],
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
     return app.content_hashes.action(action)
 
 
@@ -4736,7 +5077,9 @@ def configure_system_resources(
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
 ):
-    values = body.model_dump(exclude={"manual_pause", "manual_transfer_pause", "profile", "ai_gpu_mode"}, exclude_none=True)
+    values = body.model_dump(
+        exclude={"manual_pause", "manual_transfer_pause", "profile", "ai_gpu_mode"}, exclude_none=True
+    )
     try:
         if values:
             app.resources.configure(values)
@@ -4826,7 +5169,10 @@ def model_status(
     summary: bool = True,
 ):
     # 30 秒 TTL：/v1/models 需要探测运行时组件，逐次探活会把 P95 拉到秒级。
-    return {**_ttl_status(app, f"models:{summary}", 30.0, lambda: app.models.status(summary=summary)), "recognition_enabled": recognition_config(app.db)}
+    return {
+        **_ttl_status(app, f"models:{summary}", 30.0, lambda: app.models.status(summary=summary)),
+        "recognition_enabled": recognition_config(app.db),
+    }
 
 
 @router.get("/v1/models/offline-helper")
@@ -5105,119 +5451,149 @@ class DeviceRevokeBody(BaseModel):
 
 
 class OidcStartBody(BaseModel):
-    client: Literal['web', 'app'] = 'web'
+    client: Literal["web", "app"] = "web"
     code_challenge: str | None = Field(default=None, max_length=128)
 
 
 class OidcExchangeBody(BaseModel):
     code: str = Field(min_length=32, max_length=128)
-    code_verifier: str = Field(min_length=43, max_length=128, pattern=r'^[A-Za-z0-9._~-]+$')
+    code_verifier: str = Field(min_length=43, max_length=128, pattern=r"^[A-Za-z0-9._~-]+$")
 
 
 class OidcConfigBody(BaseModel):
     enabled: bool = False
-    name: str = Field(default='统一登录', max_length=80)
-    issuer: str = Field(default='', max_length=2048)
-    external_url: str = Field(default='', max_length=2048)
-    client_id: str = Field(default='', max_length=256)
+    name: str = Field(default="统一登录", max_length=80)
+    issuer: str = Field(default="", max_length=2048)
+    external_url: str = Field(default="", max_length=2048)
+    client_id: str = Field(default="", max_length=256)
     client_secret: str | None = Field(default=None, max_length=4096)
     allowed_subjects: list[str] = Field(default_factory=list, max_length=256)
     allowed_groups: list[str] = Field(default_factory=list, max_length=256)
-    groups_claim: str = Field(default='groups', max_length=256)
-    scopes: str = Field(default='openid profile email offline_access', max_length=1024)
+    groups_claim: str = Field(default="groups", max_length=256)
+    scopes: str = Field(default="openid profile email offline_access", max_length=1024)
 
 
 def _device_cookie(response: Response, app: Services, value: dict):
-    expires = datetime.fromisoformat(value['expires_at'])
-    _set_cookie(response, app, name='imagefind_session', path='/', token=value['session_token'],
-                csrf=value['csrf_token'], expires=expires, remember_device=False)
+    expires = datetime.fromisoformat(value["expires_at"])
+    _set_cookie(
+        response,
+        app,
+        name="imagefind_session",
+        path="/",
+        token=value["session_token"],
+        csrf=value["csrf_token"],
+        expires=expires,
+        remember_device=False,
+    )
     return value
 
 
-@router.post('/v1/auth/device/login')
+@router.post("/v1/auth/device/login")
 def device_login(body: LoginBody, request: Request, response: Response, app: Annotated[Services, Depends(services)]):
     if is_gateway_scope(request.scope):
-        raise HTTPException(404, '接口不存在')
+        raise HTTPException(404, "接口不存在")
     try:
-        return _device_cookie(response, app, app.identity.create_device(password=body.password,
-            remember=body.remember_device, client_key=request.client.host if request.client else 'unknown'))
+        return _device_cookie(
+            response,
+            app,
+            app.identity.create_device(
+                password=body.password,
+                remember=body.remember_device,
+                client_key=request.client.host if request.client else "unknown",
+            ),
+        )
     except LoginRateLimitError as exc:
-        raise HTTPException(429, str(exc), headers={'Retry-After': str(exc.retry_after)}) from exc
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
     except ValueError as exc:
         raise HTTPException(401, str(exc)) from exc
 
 
-@router.post('/v1/auth/device/refresh')
+@router.post("/v1/auth/device/refresh")
 def device_refresh(body: DeviceRefreshBody, response: Response, app: Annotated[Services, Depends(services)]):
     try:
         return _device_cookie(response, app, app.identity.renew(body.refresh_token, body.request_id))
     except ValueError as exc:
         raise HTTPException(401, str(exc)) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(503, '暂时无法连接统一认证服务，请稍后重试') from exc
+        raise HTTPException(503, "暂时无法连接统一认证服务，请稍后重试") from exc
 
 
-@router.post('/v1/auth/device/revoke')
+@router.post("/v1/auth/device/revoke")
 def device_revoke(body: DeviceRevokeBody, app: Annotated[Services, Depends(services)]):
     app.identity.revoke(body.refresh_token)
-    return {'ok': True}
+    return {"ok": True}
 
 
-@router.get('/v1/auth/methods')
+@router.get("/v1/auth/methods")
 def auth_methods(request: Request, app: Annotated[Services, Depends(services)]):
     config = app.identity.config()
-    enabled = bool(config.get('enabled')) and not is_gateway_scope(request.scope)
-    return {'password': True, 'oidc': {'enabled': enabled, 'name': config.get('name') or '统一登录'}}
+    enabled = bool(config.get("enabled")) and not is_gateway_scope(request.scope)
+    return {"password": True, "oidc": {"enabled": enabled, "name": config.get("name") or "统一登录"}}
 
 
-@router.get('/v1/auth/oidc/config')
+@router.get("/v1/auth/oidc/config")
 def oidc_config(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
     value = app.identity.config()
-    value['callback_url'] = (value.get('external_url') or '').rstrip('/') + '/api/v1/auth/oidc/callback'
+    value["callback_url"] = (value.get("external_url") or "").rstrip("/") + "/api/v1/auth/oidc/callback"
     return value
 
 
-@router.put('/v1/auth/oidc/config')
-def oidc_config_save(body: OidcConfigBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+@router.put("/v1/auth/oidc/config")
+def oidc_config_save(
+    body: OidcConfigBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     try:
         return app.identity.configure(body.model_dump())
     except (ValueError, httpx.HTTPError) as exc:
-        raise HTTPException(400, '无法保存统一登录配置，请检查地址、发现文档及允许名单' if isinstance(exc, httpx.HTTPError) else str(exc)) from exc
+        raise HTTPException(
+            400,
+            "无法保存统一登录配置，请检查地址、发现文档及允许名单" if isinstance(exc, httpx.HTTPError) else str(exc),
+        ) from exc
 
 
-@router.post('/v1/auth/oidc/start')
+@router.post("/v1/auth/oidc/start")
 def oidc_start(body: OidcStartBody, request: Request, response: Response, app: Annotated[Services, Depends(services)]):
     if is_gateway_scope(request.scope):
-        raise HTTPException(404, '请使用直接访问地址进行统一登录')
+        raise HTTPException(404, "请使用直接访问地址进行统一登录")
     try:
         value = app.identity.start(body.client, body.code_challenge)
     except (ValueError, httpx.HTTPError) as exc:
-        raise HTTPException(400, '暂时无法连接统一认证服务' if isinstance(exc, httpx.HTTPError) else str(exc)) from exc
-    if body.client == 'web':
-        response.set_cookie('imagefind_oidc_state', value['state'], max_age=300, httponly=True,
-                            secure=request.url.scheme == 'https', samesite='lax', path='/api/v1/auth/oidc/callback')
-    return {'authorization_url': value['authorization_url']}
+        raise HTTPException(400, "暂时无法连接统一认证服务" if isinstance(exc, httpx.HTTPError) else str(exc)) from exc
+    if body.client == "web":
+        response.set_cookie(
+            "imagefind_oidc_state",
+            value["state"],
+            max_age=300,
+            httponly=True,
+            secure=request.url.scheme == "https",
+            samesite="lax",
+            path="/api/v1/auth/oidc/callback",
+        )
+    return {"authorization_url": value["authorization_url"]}
 
 
-@router.get('/v1/auth/oidc/callback')
-def oidc_callback(request: Request, app: Annotated[Services, Depends(services)], state: str = '', code: str = '', error: str = ''):
+@router.get("/v1/auth/oidc/callback")
+def oidc_callback(
+    request: Request, app: Annotated[Services, Depends(services)], state: str = "", code: str = "", error: str = ""
+):
     if error or not state or not code:
-        raise HTTPException(400, '统一登录已取消或授权失败，请返回登录页重试')
+        raise HTTPException(400, "统一登录已取消或授权失败，请返回登录页重试")
     try:
-        client, value = app.identity.callback(state, code, request.cookies.get('imagefind_oidc_state'))
+        client, value = app.identity.callback(state, code, request.cookies.get("imagefind_oidc_state"))
     except (ValueError, httpx.HTTPError) as exc:
-        raise HTTPException(400, '统一登录服务暂时不可用' if isinstance(exc, httpx.HTTPError) else str(exc)) from exc
-    if client == 'app':
-        return RedirectResponse('com.imagefind.mobile:/oauth2redirect?code=' + quote(value, safe=''), status_code=302)
-    response = RedirectResponse(app.identity.config()['external_url'] + '/', status_code=302)
+        raise HTTPException(400, "统一登录服务暂时不可用" if isinstance(exc, httpx.HTTPError) else str(exc)) from exc
+    if client == "app":
+        return RedirectResponse("com.imagefind.mobile:/oauth2redirect?code=" + quote(value, safe=""), status_code=302)
+    response = RedirectResponse(app.identity.config()["external_url"] + "/", status_code=302)
     token, csrf, expires = value
-    _set_cookie(response, app, name='imagefind_session', path='/', token=token, csrf=csrf,
-                expires=expires, remember_device=True)
-    response.delete_cookie('imagefind_oidc_state', path='/api/v1/auth/oidc/callback')
+    _set_cookie(
+        response, app, name="imagefind_session", path="/", token=token, csrf=csrf, expires=expires, remember_device=True
+    )
+    response.delete_cookie("imagefind_oidc_state", path="/api/v1/auth/oidc/callback")
     return response
 
 
-@router.post('/v1/auth/oidc/exchange')
+@router.post("/v1/auth/oidc/exchange")
 def oidc_exchange(body: OidcExchangeBody, response: Response, app: Annotated[Services, Depends(services)]):
     try:
         return _device_cookie(response, app, app.identity.exchange(body.code, body.code_verifier))
@@ -5234,75 +5610,152 @@ class TagExamplePreviewBody(BaseModel):
 
 
 @router.get("/v1/videos/{video_id}/reference-frames")
-def video_reference_frames(video_id: str, app: Annotated[Services, Depends(services)],
-                           _: Annotated[dict, Depends(require_auth)], limit: int = 60, offset: int = 0):
+def video_reference_frames(
+    video_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    limit: int = 60,
+    offset: int = 0,
+):
     with app.db.read() as conn:
         rows = conn.execute(
             "SELECT f.id,f.video_id,f.timestamp_ms FROM frames f JOIN videos v ON v.id=f.video_id "
             "WHERE f.video_id=? AND f.embedding IS NOT NULL AND v.available=1 "
-            "AND v.indexed_fingerprint=v.fingerprint AND v.visual_model_version=? ORDER BY f.timestamp_ms,f.id LIMIT ? OFFSET ?", (video_id, app.models.component_versions().get("visual") or "", min(max(limit,1),120), max(offset,0))).fetchall()
-    return [{**dict(r), 'thumbnail_url': f"/api/v1/frames/{r['id']}/thumbnail"} for r in rows]
+            "AND v.indexed_fingerprint=v.fingerprint AND v.visual_model_version=? ORDER "
+            "BY f.timestamp_ms,f.id LIMIT ? OFFSET ?",
+            (video_id, app.models.component_versions().get("visual") or "", min(max(limit, 1), 120), max(offset, 0)),
+        ).fetchall()
+    return [{**dict(r), "thumbnail_url": f"/api/v1/frames/{r['id']}/thumbnail"} for r in rows]
 
 
 @router.get("/v1/tags/{tag_id}/examples")
-def get_tag_examples(tag_id: str, app: Annotated[Services, Depends(services)],
-                     _: Annotated[dict, Depends(require_auth)]):
+def get_tag_examples(
+    tag_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     from .tag_examples import reference_frames
+
     with app.db.read() as conn:
-        if not conn.execute('SELECT id FROM tags WHERE id=?', (tag_id,)).fetchone():
-            raise HTTPException(404, '分类不存在')
+        if not conn.execute("SELECT id FROM tags WHERE id=?", (tag_id,)).fetchone():
+            raise HTTPException(404, "分类不存在")
     return reference_frames(app.db, tag_id, app.models.component_versions().get("visual") or "")
 
 
 @router.put("/v1/tags/{tag_id}/examples")
-def put_tag_examples(tag_id: str, body: TagExamplesBody, app: Annotated[Services, Depends(services)],
-                     _: Annotated[dict, Depends(require_auth)]):
+def put_tag_examples(
+    tag_id: str,
+    body: TagExamplesBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
     from .tag_examples import save_references
+
     try:
         save_references(app.db, tag_id, body.frame_ids)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {'ok': True}
+    return {"ok": True}
 
 
 @router.post("/v1/tags/{tag_id}/examples/preview")
-def preview_tag_examples(tag_id: str, body: TagExamplePreviewBody, app: Annotated[Services, Depends(services)],
-                         _: Annotated[dict, Depends(require_auth)]):
+def preview_tag_examples(
+    tag_id: str,
+    body: TagExamplePreviewBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
     from .tag_examples import example_evidence, reference_frames
+
     with app.db.read() as conn:
-        tag = conn.execute('SELECT example_threshold FROM tags WHERE id=?', (tag_id,)).fetchone()
+        tag = conn.execute("SELECT example_threshold FROM tags WHERE id=?", (tag_id,)).fetchone()
         if not tag:
-            raise HTTPException(404, '分类不存在')
+            raise HTTPException(404, "分类不存在")
     with app.db.read() as conn:
         identifiers = list(dict.fromkeys(body.video_ids))
-        rows = conn.execute(f"SELECT v.id,coalesce(vm.title,v.display_name) AS title FROM videos v LEFT JOIN video_metadata vm ON vm.video_id=v.id WHERE v.id IN ({','.join('?' for _ in identifiers)}) AND v.available=1", identifiers).fetchall()
-        titles = {r['id']: r['title'] for r in rows}
+        rows = conn.execute(
+            "SELECT v.id,coalesce(vm.title,v.display_name) AS title FROM videos v LEFT "
+            "JOIN video_metadata vm ON vm.video_id=v.id WHERE v.id IN ("
+            f"{','.join('?' for _ in identifiers)}"
+            ") AND v.available=1",
+            identifiers,
+        ).fetchall()
+        titles = {r["id"]: r["title"] for r in rows}
     results = []
     for video_id in identifiers:
-        score, evidence = example_evidence(app.db, video_id, tag_id, app.models.component_versions().get("visual") or "")
+        score, evidence = example_evidence(
+            app.db, video_id, tag_id, app.models.component_versions().get("visual") or ""
+        )
         for item in evidence:
-            item['thumbnail_url'] = f"/api/v1/frames/{item['frame_id']}/thumbnail"
-            item['reference_thumbnail_url'] = f"/api/v1/frames/{item['reference_frame_id']}/thumbnail"
-        results.append({'video_id': video_id, 'video_title': titles.get(video_id, '视频不可用'), 'similarity': score if evidence else None,
-                        'matched': bool(evidence and score >= tag['example_threshold']), 'evidence': evidence})
-    return {'results': results, 'examples': reference_frames(app.db, tag_id, app.models.component_versions().get('visual') or '')}
+            item["thumbnail_url"] = f"/api/v1/frames/{item['frame_id']}/thumbnail"
+            item["reference_thumbnail_url"] = f"/api/v1/frames/{item['reference_frame_id']}/thumbnail"
+        results.append(
+            {
+                "video_id": video_id,
+                "video_title": titles.get(video_id, "视频不可用"),
+                "similarity": score if evidence else None,
+                "matched": bool(evidence and score >= tag["example_threshold"]),
+                "evidence": evidence,
+            }
+        )
+    return {
+        "results": results,
+        "examples": reference_frames(app.db, tag_id, app.models.component_versions().get("visual") or ""),
+    }
 
 
 @router.post("/v1/videos/{video_id}/reference-frames/index", status_code=202)
-def index_reference_video(video_id: str, app: Annotated[Services, Depends(services)],
-                          _: Annotated[dict, Depends(require_auth)]):
+def index_reference_video(
+    video_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
+):
     with app.db.read() as conn:
-        if not conn.execute('SELECT id FROM videos WHERE id=? AND available=1', (video_id,)).fetchone():
-            raise HTTPException(404, '视频不存在')
-    return {'job_id': app.jobs.enqueue('index_video', {'video_id': video_id}, dedupe_key=f'index:{video_id}')}
+        if not conn.execute("SELECT id FROM videos WHERE id=? AND available=1", (video_id,)).fetchone():
+            raise HTTPException(404, "视频不存在")
+    return {"job_id": app.jobs.enqueue("index_video", {"video_id": video_id}, dedupe_key=f"index:{video_id}")}
 
 
 @router.get("/v1/collections/{collection_id}/unassigned-videos")
-def collection_candidates(collection_id: str, app: Annotated[Services, Depends(services)],
-                          user: Annotated[dict, Depends(require_auth)], q: str = '', limit: int = 24, offset: int = 0):
+def collection_candidates(
+    collection_id: str,
+    app: Annotated[Services, Depends(services)],
+    user: Annotated[dict, Depends(require_auth)],
+    q: str = "",
+    limit: int = 24,
+    offset: int = 0,
+):
     with app.db.read() as conn:
-        if not conn.execute('SELECT id FROM collections WHERE id=?', (collection_id,)).fetchone():
-            raise HTTPException(404, '合集不存在')
-    return videos(app, user, unassigned_only=True, q=q, limit=limit, offset=offset, sort='added')
+        if not conn.execute("SELECT id FROM collections WHERE id=?", (collection_id,)).fetchone():
+            raise HTTPException(404, "合集不存在")
+    return videos(app, user, unassigned_only=True, q=q, limit=limit, offset=offset, sort="added")
+
+
+@router.post("/v1/duplicate-suggestions/analyze", status_code=202)
+def analyze_duplicate_suggestions(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    return {"job_id": app.duplicates.enqueue()}
+
+
+@router.get("/v1/duplicate-suggestions")
+def list_duplicate_suggestions(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+    after: str = Query(default="", max_length=64),
+    limit: int = Query(default=24, ge=1, le=100),
+    status: Literal["pending", "ignored"] = "pending",
+):
+    return app.duplicates.page(after=after, limit=limit, status=status)
+
+
+@router.post("/v1/duplicate-suggestions/{suggestion_id}/dismiss")
+def dismiss_duplicate_suggestion(
+    suggestion_id: str,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    try:
+        app.duplicates.dismiss(suggestion_id)
+    except KeyError as exc:
+        raise HTTPException(404, "建议不存在") from exc
+    return {"status": "ignored"}

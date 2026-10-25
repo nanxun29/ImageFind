@@ -82,6 +82,12 @@ void main() {
       entry = (await db.downloadFor(video.id))!;
       expect(api.offsets, [0, 4]);
       expect(entry.status, 'completed');
+      expect(
+        updates,
+        lessThan(20),
+        reason:
+            'Repeated final-progress events must not enqueue thousands of database writes',
+      );
       expect(await File(entry.localPath).readAsBytes(), [
         1,
         2,

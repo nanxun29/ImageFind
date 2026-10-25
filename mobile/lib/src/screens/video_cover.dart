@@ -166,6 +166,7 @@ class _VideoCoverScreenState extends ConsumerState<VideoCoverScreen> {
       final job = await ref.read(apiProvider).getMap('jobs/$jobId');
       if (!mounted) return;
       if (job['status'] == 'completed') {
+        showMessage(context, '封面已保存');
         Navigator.pop(context, true);
         return;
       }
@@ -195,7 +196,10 @@ class _VideoCoverScreenState extends ConsumerState<VideoCoverScreen> {
     setState(() => busy = true);
     try {
       await ref.read(apiProvider).delete('videos/${widget.videoId}/cover');
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        showMessage(context, '已恢复默认封面');
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
@@ -240,6 +244,7 @@ class _VideoCoverScreenState extends ConsumerState<VideoCoverScreen> {
           SizedBox(
             height: 240,
             child: MediaCover(
+              fit: BoxFit.contain,
               api: ref.read(apiProvider),
               url: candidates
                   .firstWhere((c) => c['frame_id'] == frameId)['thumbnail_url']
@@ -314,6 +319,7 @@ class _VideoCoverScreenState extends ConsumerState<VideoCoverScreen> {
                             SizedBox(
                               height: 80,
                               child: MediaCover(
+                                fit: BoxFit.contain,
                                 api: ref.read(apiProvider),
                                 url: candidate['thumbnail_url']?.toString(),
                               ),
@@ -378,7 +384,10 @@ class _DeleteVideoDialogState extends ConsumerState<DeleteVideoDialog> {
       await ref
           .read(apiProvider)
           .delete('videos/${widget.videoId}?delete_source=$deleteSource');
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        showMessage(context, '视频删除操作已完成');
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {

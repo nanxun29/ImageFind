@@ -405,9 +405,7 @@ def test_gateway_media_token_reads_native_media_without_cookie_or_session_header
             playlist = await native.get(f"/app/imagefind/api/v1/previews/media123/index.m3u8?{query}")
             assert playlist.status_code == 200
             assert f"segment-00001.ts?media_token={media_token}" in playlist.text
-            segment = await native.get(
-                f"/app/imagefind/api/v1/previews/media123/segment-00001.ts?{query}"
-            )
+            segment = await native.get(f"/app/imagefind/api/v1/previews/media123/segment-00001.ts?{query}")
             assert segment.status_code == 200
             assert segment.content == b"gateway-segment"
             assert (await native.get(f"/app/imagefind/api/v1/sources?{query}")).status_code == 401
@@ -417,13 +415,9 @@ def test_gateway_media_token_reads_native_media_without_cookie_or_session_header
             base_url="http://test",
             headers={**identity, "X-Trim-Userid": "another-admin"},
         ) as wrong_user:
-            assert (
-                await wrong_user.get(f"/app/imagefind/api/v1/videos/{video_id}/stream?{query}")
-            ).status_code == 401
+            assert (await wrong_user.get(f"/app/imagefind/api/v1/videos/{video_id}/stream?{query}")).status_code == 401
 
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as direct:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as direct:
             assert (await direct.get(f"/api/v1/videos/{video_id}/stream?{query}")).status_code == 401
 
         with service.db.transaction() as conn:
@@ -437,9 +431,7 @@ def test_gateway_media_token_reads_native_media_without_cookie_or_session_header
             headers=identity,
         ) as expired:
             assert (
-                await expired.get(
-                    f"/app/imagefind/api/v1/videos/{video_id}/stream?media_token={refreshed_token}"
-                )
+                await expired.get(f"/app/imagefind/api/v1/videos/{video_id}/stream?media_token={refreshed_token}")
             ).status_code == 401
 
         service.auth.logout(session_token)
@@ -448,9 +440,7 @@ def test_gateway_media_token_reads_native_media_without_cookie_or_session_header
             base_url="http://test",
             headers=identity,
         ) as revoked:
-            assert (
-                await revoked.get(f"/app/imagefind/api/v1/videos/{video_id}/stream?{query}")
-            ).status_code == 401
+            assert (await revoked.get(f"/app/imagefind/api/v1/videos/{video_id}/stream?{query}")).status_code == 401
 
     asyncio.run(scenario())
 
@@ -544,8 +534,7 @@ def test_webdav_range_proxy_forwards_headers_and_hides_credentials(tmp_path: Pat
     secret_blob = service.secrets.encrypt_json({"password": "remote-password"})
     with service.db.transaction() as conn:
         conn.execute(
-            "INSERT INTO sources(id,kind,name,config_json,secret_blob,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO sources(id,kind,name,config_json,secret_blob,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
             (
                 "dav-source",
                 "webdav",
@@ -579,12 +568,8 @@ def test_webdav_range_proxy_forwards_headers_and_hides_credentials(tmp_path: Pat
             ),
         )
     _, token = service.auth.create_api_token("test")
-    service.db.set_setting(
-        "webdav_server", {"enabled": True, "source_id": "dav-source", "relative_path": ""}
-    )
-    webdav_auth = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    service.db.set_setting("webdav_server", {"enabled": True, "source_id": "dav-source", "relative_path": ""})
+    webdav_auth = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     observed: dict[str, object] = {"requests": []}
 
     class UnixSocketScope:

@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     @property
     def model_downloads_dir(self) -> Path:
         return Path(self.storage_paths.get("model_downloads") or self.data_dir / "downloads")
+
     frontend_dir: Path | None = None
     host: str = "127.0.0.1"
     port: int = 8765
@@ -47,6 +48,7 @@ class Settings(BaseSettings):
     gateway_socket_mode: int = 0o600
     public_base_url: str = ""
     cookie_secure: bool = False
+    trusted_proxy_ips: str = "127.0.0.1"
     session_days: int = 90
     postgres_conf: Path | None = None
     postgres_enrollment_token_seed: Path | None = None
@@ -102,9 +104,7 @@ class Settings(BaseSettings):
     model_hf_endpoint: str = "https://hf-mirror.com"
     pip_index_url: str = "https://pypi.tuna.tsinghua.edu.cn/simple"
     pytorch_index_url: str = "https://download.pytorch.org/whl/cpu"
-    model_zoo_url: str = (
-        "https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1"
-    )
+    model_zoo_url: str = "https://storage.openvinotoolkit.org/repositories/open_model_zoo/2022.3/models_bin/1"
     model_upload_gb: float = 10.0
     model_extract_gb: float = 30.0
     runtime_requirements_dir: Path | None = None

@@ -79,9 +79,7 @@ class ResourceGovernor:
         self._sample_generation = 0
         self._lane_sample_generation = {lane: -1 for lane in ("ai", "transfer", "download", "scan")}
         self._high_samples = {lane: 0 for lane in ("ai", "transfer", "download", "scan")}
-        self._pressure_reasons: dict[str, str | None] = {
-            lane: None for lane in ("ai", "transfer", "download", "scan")
-        }
+        self._pressure_reasons: dict[str, str | None] = {lane: None for lane in ("ai", "transfer", "download", "scan")}
         self._io_state = "normal"
         self._io_high_samples = 0
         self._io_emergency_samples = 0
@@ -462,9 +460,7 @@ class ResourceGovernor:
             self._pressure_reasons[lane] = "应用数据盘剩余空间不足"
             return self._pressure_reasons[lane]
         io_state = self._update_io_state(sample)
-        if io_state in {"paused", "emergency"} and (
-            lane in {"ai", "scan", "download"} or io_state == "emergency"
-        ):
+        if io_state in {"paused", "emergency"} and (lane in {"ai", "scan", "download"} or io_state == "emergency"):
             label = "磁盘 I/O 已达到紧急压力" if io_state == "emergency" else "磁盘 I/O 持续繁忙"
             self._pressure_reasons[lane] = f"{label}，后台任务已让出资源"
             return self._pressure_reasons[lane]
@@ -570,8 +566,11 @@ class ResourceGovernor:
         running = sum(value["running"] for value in lanes.values())
         paused = sum(value["paused"] for value in lanes.values())
         pressure_reason = next(
-            (lanes[lane]["pressure_reason"] for lane in ("ai", "scan", "transfer", "download")
-             if lanes[lane]["pressure_reason"]),
+            (
+                lanes[lane]["pressure_reason"]
+                for lane in ("ai", "scan", "transfer", "download")
+                if lanes[lane]["pressure_reason"]
+            ),
             None,
         )
         io_state = self._update_io_state(sample)
@@ -582,9 +581,11 @@ class ResourceGovernor:
             {
                 "state": io_state,
                 "effective_limit_bytes": int(
-                    (1.0 if io_state == "emergency" else profile[
-                        "pressure_limit_mib" if io_state == "paused" else "limit_mib"
-                    ])
+                    (
+                        1.0
+                        if io_state == "emergency"
+                        else profile["pressure_limit_mib" if io_state == "paused" else "limit_mib"]
+                    )
                     * 1024**2
                 ),
             }

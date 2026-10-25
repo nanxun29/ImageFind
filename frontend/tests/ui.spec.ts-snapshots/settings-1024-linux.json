@@ -5,33 +5,34 @@
   },
   "document": {
     "width": 1024,
-    "height": 2294
+    "height": 900
   },
   "topbar": {
-    "x": 0,
+    "x": 190,
     "y": 0,
-    "width": 1024,
-    "height": 64
+    "width": 834,
+    "height": 80
   },
   "sidebar": {
     "x": 0,
-    "y": 64,
-    "width": 224,
-    "height": 836
+    "y": 0,
+    "width": 190,
+    "height": 900
   },
   "content": {
-    "x": 224,
+    "x": 190,
     "y": 0,
-    "width": 800,
-    "height": 2294
+    "width": 834,
+    "height": 900
   },
   "page": {
-    "x": 224,
-    "y": 64,
-    "width": 800,
-    "height": 2230
+    "x": 190,
+    "y": 80,
+    "width": 834,
+    "height": 631
   },
   "videoGrid": null,
   "tagGroups": null,
-  "mobileMore": null
+  "mobileTop": null,
+  "mobileChannels": null
 }

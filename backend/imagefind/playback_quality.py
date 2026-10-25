@@ -282,8 +282,8 @@ class PlaybackQualityService:
                         if enough and task["status"] != "cancelled":
                             task["status"] = "ready"
                         used = self._used(task["key"])
-                        preempt = task["quality"] != "compatible" and enough and any(
-                            self._used(key) for key in self._queue
+                        preempt = (
+                            task["quality"] != "compatible" and enough and any(self._used(key) for key in self._queue)
                         )
                         stopped = self._closed or not used
                     if process.poll() is not None:

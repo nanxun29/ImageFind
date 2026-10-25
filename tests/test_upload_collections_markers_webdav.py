@@ -32,8 +32,8 @@ def _inline_webdav_background_io(monkeypatch):
 
 
 def _uploaded_key(app, upload_id: str) -> str:
-    key = app.state.services.uploads._get(upload_id)['target_key']
-    assert key, 'A committed upload must retain its resolved target key'
+    key = app.state.services.uploads._get(upload_id)["target_key"]
+    assert key, "A committed upload must retain its resolved target key"
     return key
 
 
@@ -99,17 +99,11 @@ def test_collection_default_tags_apply_now_and_on_future_membership(tmp_path: Pa
             (future_id, source_id, "future.mp4", "future.mp4", "", "future", now, now),
         )
         assign_videos(conn, collection_id, [future_id])
-        assert conn.execute(
-            "SELECT tag_id FROM video_tags WHERE video_id=?", (existing_id,)
-        ).fetchone()[0] == movie_tag
-        assert conn.execute(
-            "SELECT tag_id FROM video_tags WHERE video_id=?", (future_id,)
-        ).fetchone()[0] == movie_tag
+        assert conn.execute("SELECT tag_id FROM video_tags WHERE video_id=?", (existing_id,)).fetchone()[0] == movie_tag
+        assert conn.execute("SELECT tag_id FROM video_tags WHERE video_id=?", (future_id,)).fetchone()[0] == movie_tag
         set_collection_tags(conn, collection_id, [])
         assign_videos(conn, None, [future_id])
-        assert conn.execute(
-            "SELECT tag_id FROM video_tags WHERE video_id=?", (future_id,)
-        ).fetchone()[0] == movie_tag
+        assert conn.execute("SELECT tag_id FROM video_tags WHERE video_id=?", (future_id,)).fetchone()[0] == movie_tag
 
 
 def test_upload_metadata_is_applied_when_catalogued(tmp_path: Path):
@@ -124,9 +118,7 @@ def test_upload_metadata_is_applied_when_catalogued(tmp_path: Path):
         collection_id=collection_id,
         tag_ids=[movie_tag],
     )
-    app.state.services.uploads.receive_chunk(
-        upload["id"], 0, payload, hashlib.sha256(payload).hexdigest()
-    )
+    app.state.services.uploads.receive_chunk(upload["id"], 0, payload, hashlib.sha256(payload).hexdigest())
     app.state.services.uploads.complete(upload["id"])
     queued = app.state.services.uploads._get(upload["id"])
     app.state.services.uploads.transfer(queued["job_id"], upload["id"])
@@ -136,12 +128,11 @@ def test_upload_metadata_is_applied_when_catalogued(tmp_path: Path):
         video = conn.execute(
             "SELECT id FROM videos WHERE source_id=? AND source_key=?", (source_id, _uploaded_key(app, upload["id"]))
         ).fetchone()
-        assert conn.execute(
-            "SELECT collection_id FROM collection_videos WHERE video_id=?", (video["id"],)
-        ).fetchone()[0] == collection_id
-        assert conn.execute(
-            "SELECT tag_id FROM video_tags WHERE video_id=?", (video["id"],)
-        ).fetchone()[0] == movie_tag
+        assert (
+            conn.execute("SELECT collection_id FROM collection_videos WHERE video_id=?", (video["id"],)).fetchone()[0]
+            == collection_id
+        )
+        assert conn.execute("SELECT tag_id FROM video_tags WHERE video_id=?", (video["id"],)).fetchone()[0] == movie_tag
 
 
 def test_video_marker_crud_and_duration_validation(tmp_path: Path):
@@ -175,9 +166,7 @@ def test_video_marker_crud_and_duration_validation(tmp_path: Path):
             )
             assert invalid.status_code == 400
             assert (
-                await client.delete(
-                    f"/api/v1/videos/{video_id}/markers/{marker['id']}", headers=headers
-                )
+                await client.delete(f"/api/v1/videos/{video_id}/markers/{marker['id']}", headers=headers)
             ).status_code == 204
 
     asyncio.run(scenario())
@@ -235,10 +224,7 @@ def test_collection_tree_supports_arbitrary_depth_move_and_group_promotion(tmp_p
 def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
     app, media, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic "
-        + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     payload = b"private-webdav-video"
 
     async def scenario():
@@ -263,13 +249,9 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
             assert unauthenticated.status_code == 401
             assert unauthenticated.headers["www-authenticate"].startswith("Basic realm=")
             assert (await client.request("MKCOL", "/webdav/旅行", headers=basic)).status_code == 201
-            uploaded = await client.put(
-                "/webdav/旅行/movie.mp4.part", headers=basic, content=payload
-            )
+            uploaded = await client.put("/webdav/旅行/movie.mp4.part", headers=basic, content=payload)
             assert uploaded.status_code == 201
-            listing = await client.request(
-                "PROPFIND", "/webdav/旅行/", headers={**basic, "Depth": "1"}
-            )
+            listing = await client.request("PROPFIND", "/webdav/旅行/", headers={**basic, "Depth": "1"})
             assert listing.status_code == 207
             assert "movie.mp4.part" in listing.text
             moved = await client.request(
@@ -287,19 +269,13 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
             internal = app.state.services.uploads._get(upload["id"])
             assert internal["webdav_path"] == "旅行/movie.mp4"
             assert internal["content_sha256_verified"] is True
-            pending = await client.request(
-                "HEAD", "/webdav/旅行/movie.mp4", headers=basic
-            )
+            pending = await client.request("HEAD", "/webdav/旅行/movie.mp4", headers=basic)
             assert pending.status_code == 200
             assert pending.headers["x-imagefind-upload-state"] == "accepted"
-            pending_listing = await client.request(
-                "PROPFIND", "/webdav/旅行/", headers={**basic, "Depth": "1"}
-            )
+            pending_listing = await client.request("PROPFIND", "/webdav/旅行/", headers={**basic, "Depth": "1"})
             assert "movie.mp4" in pending_listing.text
             app.state.services.uploads.transfer(internal["job_id"], upload["id"])
-            accepted = await client.request(
-                "HEAD", "/webdav/旅行/movie.mp4", headers=basic
-            )
+            accepted = await client.request("HEAD", "/webdav/旅行/movie.mp4", headers=basic)
             assert accepted.status_code == 200
             assert accepted.headers["retry-after"] == "2"
             unavailable = await client.get("/webdav/旅行/movie.mp4", headers=basic)
@@ -311,14 +287,10 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
                 "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
             assert (media / _uploaded_key(app, upload["id"])).read_bytes() == payload
-            ranged = await client.get(
-                "/webdav/旅行/movie.mp4", headers={**basic, "Range": "bytes=0-6"}
-            )
+            ranged = await client.get("/webdav/旅行/movie.mp4", headers={**basic, "Range": "bytes=0-6"})
             assert ranged.status_code == 206
             assert ranged.content == payload[:7]
-            head = await client.request(
-                "HEAD", "/webdav/旅行/movie.mp4", headers={**basic, "Range": "bytes=0-6"}
-            )
+            head = await client.request("HEAD", "/webdav/旅行/movie.mp4", headers={**basic, "Range": "bytes=0-6"})
             assert head.status_code == 206
             assert head.headers["content-length"] == "7"
             assert head.headers["content-range"] == f"bytes 0-6/{len(payload)}"
@@ -331,14 +303,10 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
                     "SELECT id FROM videos WHERE source_id=? AND source_key=?",
                     (source_id, _uploaded_key(app, upload["id"])),
                 ).fetchone()["id"]
-            deleted = await client.delete(
-                f"/api/v1/videos/{video_id}?delete_source=true", headers=bearer
-            )
+            deleted = await client.delete(f"/api/v1/videos/{video_id}?delete_source=true", headers=bearer)
             assert deleted.status_code == 200
             assert app.state.services.uploads._get(upload["id"])["status"] == "completed"
-            after_delete = await client.request(
-                "PROPFIND", "/webdav/旅行/", headers={**basic, "Depth": "1"}
-            )
+            after_delete = await client.request("PROPFIND", "/webdav/旅行/", headers={**basic, "Depth": "1"})
             assert after_delete.status_code == 207
             assert "movie.mp4" not in after_delete.text
             assert (await client.head("/webdav/旅行/movie.mp4", headers=basic)).status_code == 404
@@ -350,9 +318,7 @@ def test_webdav_upload_move_browse_range_and_delete_guard(tmp_path: Path):
 def test_webdav_maps_nested_directories_to_collection_groups(tmp_path: Path):
     app, media, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
 
     async def scenario():
         transport = httpx.ASGITransport(app=app)
@@ -363,15 +329,9 @@ def test_webdav_maps_nested_directories_to_collection_groups(tmp_path: Path):
                 json={"enabled": True, "source_id": source_id, "relative_path": "dav"},
             )
             assert (await client.request("MKCOL", "/webdav/课程", headers=basic)).status_code == 201
-            assert (
-                await client.request("MKCOL", "/webdav/课程/第一章", headers=basic)
-            ).status_code == 201
-            assert (
-                await client.request("MKCOL", "/webdav/课程/第一章/第一节", headers=basic)
-            ).status_code == 201
-            uploaded = await client.put(
-                "/webdav/课程/第一章/第一节/clip.mp4", headers=basic, content=b"nested-video"
-            )
+            assert (await client.request("MKCOL", "/webdav/课程/第一章", headers=basic)).status_code == 201
+            assert (await client.request("MKCOL", "/webdav/课程/第一章/第一节", headers=basic)).status_code == 201
+            uploaded = await client.put("/webdav/课程/第一章/第一节/clip.mp4", headers=basic, content=b"nested-video")
             assert uploaded.status_code == 201
             upload = app.state.services.uploads.list()[0]
             assert upload["collection_parent_id"]
@@ -381,15 +341,11 @@ def test_webdav_maps_nested_directories_to_collection_groups(tmp_path: Path):
                 "refresh", source_id, _uploaded_key(app, upload["id"]), upload["id"]
             )
             assert (media / _uploaded_key(app, upload["id"])).is_file()
-            listing = await client.request(
-                "PROPFIND", "/webdav/课程/第一章/第一节/", headers={**basic, "Depth": "1"}
-            )
+            listing = await client.request("PROPFIND", "/webdav/课程/第一章/第一节/", headers={**basic, "Depth": "1"})
             assert listing.status_code == 207
             assert "clip.mp4" in listing.text
             collections = (await client.get("/api/v1/collections", headers=bearer)).json()
-            detail = (
-                await client.get(f"/api/v1/collections/{collections[0]['id']}", headers=bearer)
-            ).json()
+            detail = (await client.get(f"/api/v1/collections/{collections[0]['id']}", headers=bearer)).json()
             assert detail["videos"][0]["collection_path"] == ["第一章", "第一节"]
 
     asyncio.run(scenario())
@@ -398,9 +354,7 @@ def test_webdav_maps_nested_directories_to_collection_groups(tmp_path: Path):
 def test_webdav_root_upload_is_not_added_to_a_collection(tmp_path: Path, monkeypatch):
     app, media, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
 
     async def scenario():
         transport = httpx.ASGITransport(app=app)
@@ -410,9 +364,7 @@ def test_webdav_root_upload_is_not_added_to_a_collection(tmp_path: Path, monkeyp
                 headers=bearer,
                 json={"enabled": True, "source_id": source_id, "relative_path": "dav"},
             )
-            response = await client.put(
-                "/webdav/root.mp4", headers=basic, content=b"root-video"
-            )
+            response = await client.put("/webdav/root.mp4", headers=basic, content=b"root-video")
             assert response.status_code == 201
             upload = app.state.services.uploads.list()[0]
             assert upload["collection_id"] is None
@@ -435,9 +387,7 @@ def test_webdav_root_upload_is_not_added_to_a_collection(tmp_path: Path, monkeyp
             videos = (await client.get("/api/v1/videos", headers=bearer)).json()
             assert len(videos) == 1
             assert videos[0]["collection_id"] is None
-            listing = await client.request(
-                "PROPFIND", "/webdav/", headers={**basic, "Depth": "1"}
-            )
+            listing = await client.request("PROPFIND", "/webdav/", headers={**basic, "Depth": "1"})
             assert listing.status_code == 207
             assert "root.mp4" in listing.text
 
@@ -447,9 +397,7 @@ def test_webdav_root_upload_is_not_added_to_a_collection(tmp_path: Path, monkeyp
 def test_webdav_content_range_resumes_and_reports_offset(tmp_path: Path):
     app, media, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
 
     async def scenario():
         transport = httpx.ASGITransport(app=app)
@@ -467,9 +415,7 @@ def test_webdav_content_range_resumes_and_reports_offset(tmp_path: Path):
             assert first.status_code == 204
             assert first.headers["upload-offset"] == "4"
             assert app.state.services.uploads.list() == []
-            head = await client.request(
-                "HEAD", "/webdav/课程/章节/clip.mp4", headers=basic
-            )
+            head = await client.request("HEAD", "/webdav/课程/章节/clip.mp4", headers=basic)
             assert head.status_code == 200
             assert head.headers["upload-offset"] == "4"
             assert head.headers["upload-length"] == "8"
@@ -506,9 +452,7 @@ def test_webdav_content_range_resumes_and_reports_offset(tmp_path: Path):
 def test_webdav_full_retry_without_checksum_reuses_active_upload(tmp_path: Path):
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     payload = b"response-was-lost"
 
     async def scenario():
@@ -535,9 +479,7 @@ def test_webdav_full_retry_without_checksum_reuses_active_upload(tmp_path: Path)
 def test_webdav_same_size_different_content_is_not_deduplicated(tmp_path: Path):
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
 
     async def scenario():
         transport = httpx.ASGITransport(app=app)
@@ -560,9 +502,7 @@ def test_webdav_same_size_different_content_is_not_deduplicated(tmp_path: Path):
 def test_webdav_head_repairs_delayed_offset_and_locked_put_reports_it(tmp_path: Path):
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     virtual = "course/offset.mp4"
 
     async def scenario():
@@ -608,9 +548,7 @@ def test_webdav_head_repairs_delayed_offset_and_locked_put_reports_it(tmp_path: 
 def test_webdav_same_path_sha256_uses_safe_instant_deduplication(tmp_path: Path):
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     payload = b"deduplicated-video"
     digest = hashlib.sha256(payload).hexdigest()
 
@@ -646,9 +584,7 @@ def test_webdav_same_path_sha256_uses_safe_instant_deduplication(tmp_path: Path)
 def test_webdav_buffer_flush_does_not_create_sparse_offset(tmp_path: Path, monkeypatch):
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     chunk_size = 8 * 1024**2
     payload_size = chunk_size + 1024**2
 
@@ -683,9 +619,7 @@ def test_webdav_buffer_flush_does_not_create_sparse_offset(tmp_path: Path, monke
             assert upload["size_bytes"] == payload_size
             internal = app.state.services.uploads._get(upload["id"])
             assert Path(internal["temp_path"]).stat().st_size == payload_size
-            assert Path(internal["temp_path"]).read_bytes() == b"a" * chunk_size + b"b" * (
-                payload_size - chunk_size
-            )
+            assert Path(internal["temp_path"]).read_bytes() == b"a" * chunk_size + b"b" * (payload_size - chunk_size)
 
     asyncio.run(scenario())
 
@@ -707,10 +641,9 @@ def test_webdav_resume_truncates_unconfirmed_tail_and_rejects_short_file(tmp_pat
 def test_webdav_stream_does_not_issue_explicit_burst_disk_flush(tmp_path: Path, monkeypatch):
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
     sync_calls: list[int] = []
+
     def unexpected_fsync(file_descriptor: int) -> None:
         sync_calls.append(webdav_module.os.fstat(file_descriptor).st_size)
         raise AssertionError("WebDAV must not synchronously fsync in the PUT request")
@@ -782,9 +715,7 @@ def test_webdav_propfind_does_not_block_other_requests(tmp_path: Path, monkeypat
         pytest.skip("Python 3.13 sandbox thread selector deadlock; fnOS ships Python 3.12")
     app, _, source_id, token = _app(tmp_path)
     bearer = {"Authorization": f"Bearer {token}"}
-    basic = {
-        "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()
-    }
+    basic = {"Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode()}
 
     async def threaded(_app, function, /, *args, **kwargs):
         return await asyncio.to_thread(function, *args, **kwargs)
@@ -805,9 +736,7 @@ def test_webdav_propfind_does_not_block_other_requests(tmp_path: Path, monkeypat
                 headers=bearer,
                 json={"enabled": True, "source_id": source_id, "relative_path": "dav"},
             )
-            request = asyncio.create_task(
-                client.request("PROPFIND", "/webdav/", headers={**basic, "Depth": "0"})
-            )
+            request = asyncio.create_task(client.request("PROPFIND", "/webdav/", headers={**basic, "Depth": "0"}))
             await asyncio.sleep(0.02)
             started = time.monotonic()
             status = await client.get("/api/v1/status")
@@ -825,9 +754,7 @@ def test_webdav_cannot_be_enabled_without_native_direct_access(tmp_path: Path):
 
     async def scenario():
         transport = httpx.ASGITransport(app=app, root_path="/app/imagefind")
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://192.168.5.100:5666"
-        ) as client:
+        async with httpx.AsyncClient(transport=transport, base_url="http://192.168.5.100:5666") as client:
             config = await client.get("/api/v1/webdav/config", headers=bearer)
             assert config.status_code == 200
             assert config.json()["url"] == "http://192.168.5.100:9876/webdav/"
@@ -846,9 +773,7 @@ def test_webdav_cannot_be_enabled_without_native_direct_access(tmp_path: Path):
 
 def test_webdav_propfind_hrefs_include_gateway_root_path(tmp_path: Path):
     app, _, source_id, token = _app(tmp_path)
-    app.state.services.db.set_setting(
-        "webdav_server", {"enabled": True, "source_id": source_id, "relative_path": ""}
-    )
+    app.state.services.db.set_setting("webdav_server", {"enabled": True, "source_id": source_id, "relative_path": ""})
     basic = {
         "Authorization": "Basic " + base64.b64encode(f"imagefind:{token}".encode()).decode(),
         "Depth": "1",

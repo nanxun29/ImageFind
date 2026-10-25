@@ -1,0 +1,53 @@
+{
+  "date": "2026-10-24",
+  "source_tree_sha256": "07a423622dca917865e0c08ee6c10f1e923bbededdd817ed4cdc975b689c751e",
+  "backend_full": {
+    "passed": 445,
+    "skipped": 2,
+    "failed": 0,
+    "seconds": 339.51
+  },
+  "backend_final_inputs": {
+    "passed": 13,
+    "failed": 0
+  },
+  "web_related_six_files": {
+    "passed": 59,
+    "failed": 0,
+    "note": "not the full historical Web suite"
+  },
+  "web_nav_touch": {
+    "passed": 8,
+    "failed": 0
+  },
+  "flutter_full": {
+    "passed": 225,
+    "failed": 0
+  },
+  "flutter_final_targeted": {
+    "passed": 9,
+    "failed": 0
+  },
+  "flutter_readiness": {
+    "passed": 3,
+    "failed": 0
+  },
+  "android_unit": {
+    "passed": 8,
+    "failed": 0
+  },
+  "release_missing_keys": "blocked as expected; no production signed artifact",
+  "web_lint": "passed, no errors or warnings",
+  "web_build": "passed; existing bundle-size warning",
+  "flutter_analyze": "passed",
+  "core_python_audit": "0 known vulnerabilities",
+  "npm_audit": "0 vulnerabilities",
+  "ai_audit": {
+    "transformers_raw_hits": 9,
+    "transformers_unique_ids": 6,
+    "torch_cpu": "scanner skipped +cpu; upstream counterpart scanned separately",
+    "torch_upstream_raw_hits": 10,
+    "torch_upstream_unique_ids": 9,
+    "status": "applicability and compatible upgrade remain open"
+  }
+}

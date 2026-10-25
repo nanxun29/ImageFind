@@ -20,6 +20,7 @@ JOB_LANES = {
     "hash_media": "scan",
     "index_video": "ai",
     "suggest_tags": "ai",
+    "suggest_duplicates": "scan",
     "install_models": "ai",
     "prepare_ai_runtime": "ai",
     "transfer_upload": "transfer",
@@ -99,6 +100,8 @@ def lane_kinds(lane: str | None = None, lanes: Iterable[str] | None = None) -> f
     if not names:
         return None
     return frozenset().union(*(LANE_KINDS[name] for name in names))
+
+
 JOB_PRIORITIES = {
     "set_video_cover": 0,
     "prepare_ai_runtime": -10,
@@ -204,8 +207,7 @@ class JobQueue:
             resources = self._resources(payload)
             if resources:
                 conn.executemany(
-                    "INSERT INTO job_resources(job_id,resource_type,resource_id) VALUES(?,?,?) "
-                    "ON CONFLICT DO NOTHING",
+                    "INSERT INTO job_resources(job_id,resource_type,resource_id) VALUES(?,?,?) ON CONFLICT DO NOTHING",
                     ((job_id, resource_type, resource_id) for resource_type, resource_id in resources),
                 )
             return job_id
@@ -452,9 +454,7 @@ class JobQueue:
             raise ValueError("原任务参数损坏，无法重试") from exc
         if not isinstance(payload, dict):
             raise ValueError("原任务参数损坏，无法重试")
-        return self.enqueue(
-            row["kind"], payload, dedupe_key=row["dedupe_key"], priority=int(row["priority"])
-        )
+        return self.enqueue(row["kind"], payload, dedupe_key=row["dedupe_key"], priority=int(row["priority"]))
 
     def update(self, job_id: str, progress: float, message: str = "") -> None:
         value = min(max(progress, 0), 1)
@@ -778,8 +778,7 @@ class JobQueue:
                     ).rowcount
                 else:
                     changed = conn.execute(
-                        "UPDATE jobs SET cancel_requested=1,message='正在安全停止' "
-                        "WHERE id=? AND status='running'",
+                        "UPDATE jobs SET cancel_requested=1,message='正在安全停止' WHERE id=? AND status='running'",
                         (row["id"],),
                     ).rowcount
                 if changed:
@@ -915,8 +914,7 @@ class JobQueue:
         cutoff = (datetime.now(UTC) - timedelta(seconds=periods * period_seconds)).isoformat()
         with self.db.transaction() as conn:
             rows = conn.execute(
-                "SELECT id,attempts FROM jobs WHERE status='running' "
-                "AND (heartbeat_at IS NULL OR heartbeat_at<?)",
+                "SELECT id,attempts FROM jobs WHERE status='running' AND (heartbeat_at IS NULL OR heartbeat_at<?)",
                 (cutoff,),
             ).fetchall()
             requeued = 0
@@ -944,8 +942,7 @@ class JobQueue:
         failed_cutoff = (datetime.now(UTC) - timedelta(days=max(1, failed_days))).isoformat()
         with self.db.transaction() as conn:
             completed = conn.execute(
-                "DELETE FROM jobs WHERE status IN ('completed','cancelled') "
-                "AND coalesce(finished_at,created_at)<?",
+                "DELETE FROM jobs WHERE status IN ('completed','cancelled') AND coalesce(finished_at,created_at)<?",
                 (completed_cutoff,),
             ).rowcount
             failed = conn.execute(
@@ -980,7 +977,10 @@ class JobQueue:
             if reason:
                 if lane_name == "cover":
                     with self.db.transaction() as conn:
-                        conn.execute("UPDATE jobs SET pause_reason=?,message=? WHERE kind='set_video_cover' AND status='queued'", (reason, reason))
+                        conn.execute(
+                            "UPDATE jobs SET pause_reason=?,message=? WHERE kind='set_video_cover' AND status='queued'",
+                            (reason, reason),
+                        )
                 return None
         filters = ["status='queued'", "cancel_requested=0", "run_after<=?"]
         parameters: list[str] = [utcnow()]
@@ -1026,9 +1026,7 @@ class JobQueue:
             await asyncio.to_thread(self.checkpoint, job_id)
             await handler(job_id, payload)
         except JobCancelled:
-            await self._write_critical(
-                lambda conn, job_id=job_id: self._finish_cancelled(conn, job_id)
-            )
+            await self._write_critical(lambda conn, job_id=job_id: self._finish_cancelled(conn, job_id))
         except JobRetry as exc:
             run_after = datetime.now(UTC) + timedelta(seconds=exc.delay_seconds)
             retry_message = str(exc)[:500]
@@ -1038,9 +1036,7 @@ class JobQueue:
                 )
             )
         except DatabaseTransientError:
-            delay = await self._write_critical(
-                lambda conn, job_id=job_id: self._requeue_transient_job(conn, job_id)
-            )
+            delay = await self._write_critical(lambda conn, job_id=job_id: self._requeue_transient_job(conn, job_id))
             logger.warning(
                 "job %s hit a transient PostgreSQL conflict and was requeued for %.0fs",
                 job_id,
@@ -1075,9 +1071,7 @@ class JobQueue:
                 lambda conn, error=error, job_id=job_id: self._finish_failed(conn, job_id, error)
             )
         else:
-            await self._write_critical(
-                lambda conn, job_id=job_id: self._finish_completed(conn, job_id)
-            )
+            await self._write_critical(lambda conn, job_id=job_id: self._finish_completed(conn, job_id))
         finally:
             if gate is not None and admitted:
                 gate.leave()

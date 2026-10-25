@@ -113,13 +113,25 @@ def verify(binding_id: str, identity: Owner, service: Annotated[DirectTransfers,
     except HTTPException as exc:
         cause = exc.__cause__
         if isinstance(cause, BindingVerificationError):
-            return JSONResponse(status_code=409, content={
-                "detail": str(cause), "code": cause.code, "retryable": cause.retryable,
-            }, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "detail": str(cause),
+                    "code": cause.code,
+                    "retryable": cause.retryable,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
         if exc.status_code == 503:
-            return JSONResponse(status_code=503, content={
-                "detail": exc.detail, "code": "remote_unavailable", "retryable": True,
-            }, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": exc.detail,
+                    "code": "remote_unavailable",
+                    "retryable": True,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
         raise
 
 
@@ -129,16 +141,24 @@ def prepare(body: PrepareBody, identity: Owner, service: Annotated[DirectTransfe
 
 
 @router.get("/catalog/directory")
-def catalog_directory(service: Annotated[DirectTransfers, Depends(control)], source_id: str,
-                      collection_id: str | None = None, parent_id: str | None = None,
-                      q: str = "", offset: int = 0, limit: int = 50):
+def catalog_directory(
+    service: Annotated[DirectTransfers, Depends(control)],
+    source_id: str,
+    collection_id: str | None = None,
+    parent_id: str | None = None,
+    q: str = "",
+    offset: int = 0,
+    limit: int = 50,
+):
     from .transfer_catalog import directory
+
     return call(directory, service, source_id, collection_id, parent_id, q, offset, limit)
 
 
 @router.post("/catalog/directories")
 def catalog_directories(body: DirectoryBody, service: Annotated[DirectTransfers, Depends(control)]):
     from .transfer_catalog import resolve_directories
+
     return call(resolve_directories, service, body.model_dump())
 
 
@@ -146,16 +166,23 @@ def catalog_directories(body: DirectoryBody, service: Annotated[DirectTransfers,
 def catalog_video(video_id: str, source_id: str, service: Annotated[DirectTransfers, Depends(control)]):
     call(service.source, source_id)
     with service.app.db.read() as conn:
-        row = conn.execute("SELECT source_key,size_bytes,display_name FROM videos WHERE id=? AND source_id=? AND available=1", (video_id, source_id)).fetchone()
+        row = conn.execute(
+            "SELECT source_key,size_bytes,display_name FROM videos WHERE id=? AND source_id=? AND available=1",
+            (video_id, source_id),
+        ).fetchone()
     if not row:
         raise HTTPException(404, "视频已不可用，请刷新列表")
-    return {"key": row['source_key'], "size": row['size_bytes'], "name": row['display_name']}
+    return {"key": row["source_key"], "size": row["size_bytes"], "name": row["display_name"]}
 
 
 @router.post("/catalog/scan")
 def catalog_scan(body: DirectoryBody, service: Annotated[DirectTransfers, Depends(control)]):
     call(service.source, body.source_id)
-    return {"job_id": service.app.jobs.enqueue("scan_source", {"source_id": body.source_id}, dedupe_key=f"scan:{body.source_id}")}
+    return {
+        "job_id": service.app.jobs.enqueue(
+            "scan_source", {"source_id": body.source_id}, dedupe_key=f"scan:{body.source_id}"
+        )
+    }
 
 
 @router.get("/{task_id}")
@@ -168,9 +195,10 @@ def heartbeat(task_id: str, identity: Owner, service: Annotated[DirectTransfers,
     return call(service.heartbeat, task_id, owner(identity))
 
 
-@router.patch('/{task_id}/destination')
-def destination(task_id: str, body: DestinationBody, identity: Owner,
-                service: Annotated[DirectTransfers, Depends(control)]):
+@router.patch("/{task_id}/destination")
+def destination(
+    task_id: str, body: DestinationBody, identity: Owner, service: Annotated[DirectTransfers, Depends(control)]
+):
     return call(service.set_destination, task_id, owner(identity), body.model_dump())
 
 

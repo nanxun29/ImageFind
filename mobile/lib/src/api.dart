@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'catalog_memory.dart';
+import 'offline_catalog.dart';
 import 'direct_media.dart';
 import 'download_validation.dart';
 import 'models.dart';
@@ -104,7 +106,9 @@ class ImageFindApi implements UploadApi {
   ImageFindApi(
     this._storage, {
     this.requestTimeout = const Duration(seconds: 30),
-  }) {
+    OfflineCatalog? offlineCatalog,
+    this.offlineCatalogFactory,
+  }) : _offlineCatalog = offlineCatalog {
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
@@ -184,6 +188,68 @@ class ImageFindApi implements UploadApi {
   String? _csrf;
   bool _remember = true;
   int _sessionGeneration = 0;
+  OfflineCatalog? _offlineCatalog;
+  final OfflineCatalog Function()? offlineCatalogFactory;
+  OfflineCatalog? get offlineCatalog =>
+      _offlineCatalog ??= offlineCatalogFactory?.call();
+  bool _offlineSyncing = false;
+  String? get offlineNamespace =>
+      _serverRoot == null ? null : offlineCatalog?.namespace(_serverRoot!);
+
+  Future<void> flushOfflineProgress() async {
+    final store = offlineCatalog, scope = offlineNamespace;
+    if (store == null || scope == null || _offlineSyncing) return;
+    final generation = _sessionGeneration;
+    _offlineSyncing = true;
+    try {
+      for (final event in await store.pending(scope)) {
+        if (generation != _sessionGeneration) break;
+        try {
+          final result = await patchMap(
+            'videos/${event['video_id']}/state',
+            data: {
+              'progress_ms': event['position_ms'],
+              'completed': event['completed'] == 1,
+              'progress_event_id': event['event_id'],
+              'base_last_played_at': event['baseline'],
+            },
+          );
+          await store.acknowledge(scope, event, result);
+        } on ApiException catch (error) {
+          if (error.statusCode == 409) {
+            // Keep the newer server record and refresh the cached baseline.
+            final current = await getMap('videos/${event['video_id']}');
+            await store.save(scope, current);
+            await store.discard(scope, event);
+          } else if (error.statusCode == 404) {
+            await store.discard(scope, event);
+          } else {
+            break;
+          }
+        }
+      }
+    } finally {
+      _offlineSyncing = false;
+    }
+  }
+
+  Future<void> rememberPlayback(
+    String videoId,
+    int position,
+    bool completed,
+  ) async {
+    final scope = offlineNamespace, store = offlineCatalog;
+    if (scope == null || store == null) {
+      await updateVideoState(videoId, {
+        'progress_ms': position,
+        'completed': completed,
+      });
+      return;
+    }
+    await store.queueProgress(scope, videoId, position, completed);
+    await flushOfflineProgress();
+  }
+
   final catalogMemory = CatalogMemory();
   Future<void> _sessionStorageWork = Future.value();
 
@@ -574,11 +640,16 @@ class ImageFindApi implements UploadApi {
     } catch (_) {
       // Local session must still be cleared if the server is unavailable.
     }
-    if (generation == _sessionGeneration) await clearSession();
+    if (generation == _sessionGeneration) {
+      final scope = offlineNamespace;
+      if (scope != null) await offlineCatalog?.clear(scope);
+      await clearSession();
+    }
   }
 
   Future<void> clearSession() async {
     _sessionGeneration++;
+    markNetworkAvailable();
     catalogMemory.clear();
     _cookie = null;
     _csrf = null;
@@ -609,7 +680,28 @@ class ImageFindApi implements UploadApi {
     String? cursor,
     Map<String, dynamic> query = const {},
   }) async {
-    final offset = cursor == null ? 0 : int.parse(cursor);
+    final legacyOffset = cursor == null ? null : int.tryParse(cursor);
+    if (legacyOffset == null) {
+      try {
+        final page = await getMap(
+          'videos/page',
+          query: {...query, 'limit': 24, 'cursor': ?cursor},
+        );
+        return CatalogPage(
+          (page['items'] as List)
+              .map(
+                (item) => VideoRecord.fromJson(
+                  Map<String, dynamic>.from(item as Map),
+                ),
+              )
+              .toList(),
+          page['next_cursor'] as String?,
+        );
+      } on ApiException catch (error) {
+        if (error.statusCode != 404 && error.statusCode != 405) rethrow;
+      }
+    }
+    final offset = legacyOffset ?? 0;
     final rows = await getList(
       'videos',
       query: {...query, 'limit': 24, 'offset': offset},
@@ -646,6 +738,12 @@ class ImageFindApi implements UploadApi {
   )).map(VideoRecord.fromJson).toList();
   Future<VideoRecord> video(String videoId, {bool force = false}) async {
     final json = await catalogMap('videos/$videoId', force: force);
+    final scope = offlineNamespace;
+    if (scope != null && offlineCatalog != null) {
+      try {
+        await offlineCatalog!.save(scope, json);
+      } catch (_) {}
+    }
     final video = VideoRecord.fromJson(json);
     if (force) catalogMemory.updateVideo(videoId, json, video);
     return video;
@@ -1159,8 +1257,134 @@ class ImageFindApi implements UploadApi {
     }
   }
 
+  Future<Uint8List?> _cacheThumbnail(
+    String root,
+    String path,
+    Map<String, String> headers,
+  ) async {
+    if (_serverRoot != root) return null;
+    final uri = absoluteUri(path);
+    if (uri.origin != Uri.parse(root).origin) return null;
+    final cancel = CancelToken();
+    final timer = Timer(
+      const Duration(seconds: 3),
+      () => cancel.cancel('thumbnail budget'),
+    );
+    try {
+      final response = await _dio.getUri<ResponseBody>(
+        uri,
+        options: Options(responseType: ResponseType.stream, headers: headers),
+        cancelToken: cancel,
+      );
+      if (response.data == null) return null;
+      final output = BytesBuilder(copy: false);
+      await for (final chunk in response.data!.stream) {
+        if (output.length + chunk.length > 512 * 1024) {
+          cancel.cancel('thumbnail too large');
+          return null;
+        }
+        output.add(chunk);
+      }
+      return output.takeBytes();
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  final networkUnavailable = ValueNotifier<bool>(false);
+  DateTime? _offlineRetryAt;
+  bool _offlineProbeRunning = false;
+  void preferCachedSession() {
+    _offlineRetryAt = DateTime.now().add(const Duration(seconds: 5));
+  }
+
+  void markNetworkUnavailable() {
+    networkUnavailable.value = true;
+    _offlineRetryAt = DateTime.now().add(const Duration(seconds: 5));
+  }
+
+  void markNetworkAvailable() {
+    networkUnavailable.value = false;
+    _offlineRetryAt = null;
+  }
+
+  Future<void> _probeOfflineConnection() async {
+    if (_offlineProbeRunning ||
+        _offlineRetryAt?.isAfter(DateTime.now()) == true)
+      return;
+    _offlineProbeRunning = true;
+    final generation = _sessionGeneration;
+    _offlineRetryAt = DateTime.now().add(const Duration(seconds: 5));
+    try {
+      await verifySession();
+      if (generation == _sessionGeneration) {
+        markNetworkAvailable();
+        catalogMemory.clear();
+      }
+    } catch (_) {
+      if (generation == _sessionGeneration) markNetworkUnavailable();
+    } finally {
+      _offlineProbeRunning = false;
+    }
+  }
+
+  bool _cacheableCatalogPath(String path) => RegExp(
+    r'^(home(?:/feed)?|videos(?:/page|/[^/]+)?|collections(?:/[^/]+)?|people(?:/page|/[^/]+)?|actors(?:/page)?|tags|tag-groups|preferences|profile)$',
+  ).hasMatch(path);
+
+  Future<dynamic> _cachedResponse(
+    String path,
+    Map<String, dynamic>? query,
+  ) async {
+    final scope = offlineNamespace, store = offlineCatalog;
+    if (!_cacheableCatalogPath(path) || scope == null || store == null)
+      return null;
+    final cached = await store.view(scope, catalogKey(path, query));
+    if (cached != null) return cached;
+    if (RegExp(r'^videos/[^/]+$').hasMatch(path) && path != 'videos/page') {
+      return store.record(scope, path.split('/').last);
+    }
+    // Upgrades can already have video metadata but no saved list envelope.
+    final options = query ?? const <String, dynamic>{};
+    if ((path == 'videos/page' &&
+            options.keys.every(
+              (key) => {'limit', 'sort', 'order'}.contains(key),
+            )) ||
+        (path == 'home/feed' &&
+            options['channel'] == 'recent' &&
+            options['cursor'] == null)) {
+      final rows = await store.records(scope);
+      if (rows.isNotEmpty) return {'items': rows, 'next_cursor': null};
+    }
+    // A previous version may have cached records without a page snapshot.
+    if ((query == null || query.isEmpty) &&
+        (path == 'home' || path == 'videos')) {
+      final rows = await store.records(scope);
+      if (rows.isEmpty) return null;
+      return path == 'home'
+          ? {
+              'recent': rows,
+              'continue_watching': rows
+                  .where((v) => (v['progress_ms'] as num? ?? 0) > 0)
+                  .toList(),
+            }
+          : rows;
+    }
+    return null;
+  }
+
   Future<dynamic> getDynamic(String path, {Map<String, dynamic>? query}) async {
     _requireConfigured();
+    final generation = _sessionGeneration;
+    if (networkUnavailable.value ||
+        _offlineRetryAt?.isAfter(DateTime.now()) == true) {
+      final cached = await _cachedResponse(path, query);
+      if (networkUnavailable.value) unawaited(_probeOfflineConnection());
+      if (cached != null) return cached;
+      if (networkUnavailable.value && _cacheableCatalogPath(path)) {
+        throw const ApiException('当前离线，此内容尚未在本机保存。联网后下拉刷新即可读取。');
+      }
+    }
     try {
       final response = await _bounded(
         (cancelToken) => _dio.get<dynamic>(
@@ -1169,9 +1393,56 @@ class ImageFindApi implements UploadApi {
           cancelToken: cancelToken,
         ),
       );
+      if (generation == _sessionGeneration) markNetworkAvailable();
+      final scope = offlineNamespace, store = offlineCatalog;
+      if (generation == _sessionGeneration &&
+          scope != null &&
+          store != null &&
+          _cacheableCatalogPath(path)) {
+        unawaited(
+          store
+              .saveView(scope, catalogKey(path, query), response.data)
+              .catchError((Object _) {}),
+        );
+      }
+      if (generation == _sessionGeneration &&
+          scope != null &&
+          store != null &&
+          (path == 'home' ||
+              path == 'home/feed' ||
+              path == 'videos' ||
+              path == 'videos/page' ||
+              RegExp(r'^videos/[^/]+$').hasMatch(path))) {
+        final root = _serverRoot!,
+            headers = Map<String, String>.from(mediaHeaders);
+        unawaited(
+          store
+              .save(
+                scope,
+                response.data,
+                thumbnail: (url) => _cacheThumbnail(root, url, headers),
+              )
+              .catchError((Object _) {}),
+        );
+      }
       return response.data;
     } on DioException catch (error) {
+      if (error.response == null &&
+          error.type != DioExceptionType.cancel &&
+          generation == _sessionGeneration) {
+        markNetworkUnavailable();
+        final cached = await _cachedResponse(path, query);
+        if (cached != null) return cached;
+      }
       throw _mapError(error);
+    } on ApiException catch (error) {
+      if (error.message == _timeoutMessage &&
+          generation == _sessionGeneration) {
+        markNetworkUnavailable();
+        final cached = await _cachedResponse(path, query);
+        if (cached != null) return cached;
+      }
+      rethrow;
     }
   }
 
@@ -1300,6 +1571,7 @@ class ImageFindApi implements UploadApi {
     Object? data,
   ) async {
     _requireConfigured();
+    final generation = _sessionGeneration;
     try {
       final response = await _bounded(
         (cancelToken) => _dio.request<dynamic>(
@@ -1333,6 +1605,18 @@ class ImageFindApi implements UploadApi {
           path == 'videos/tags/bulk' ||
           path == 'tag-suggestions/decide') {
         catalogMemory.invalidate((key) => !key.startsWith('preferences?'));
+      }
+      final scope = offlineNamespace, store = offlineCatalog;
+      if (generation == _sessionGeneration &&
+          scope != null &&
+          store != null &&
+          RegExp(r'^videos/[^/]+/(state|metadata)$').hasMatch(path)) {
+        try {
+          final id = path.split('/')[1],
+              old = await store.record(scope, path.split('/')[1]);
+          if (old != null)
+            await store.save(scope, {...old, ...result, 'id': id});
+        } catch (_) {}
       }
       return result;
     } on DioException catch (error) {
@@ -1373,6 +1657,7 @@ class ImageFindApi implements UploadApi {
   }
 
   void _configure(String raw) {
+    markNetworkAvailable();
     final uri = _cleanUri(Uri.parse(raw));
     var path = uri.path.replaceAll(RegExp(r'/+$'), '');
     if (path.endsWith('/api/v1')) path = path.substring(0, path.length - 7);

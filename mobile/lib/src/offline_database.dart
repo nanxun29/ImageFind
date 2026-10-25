@@ -70,7 +70,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       );
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -79,6 +79,8 @@ final class OfflineDatabase extends _$OfflineDatabase {
       await _createTransferContexts();
       await _createProgressLedger();
       await _createHiddenHistory();
+      await _createCatalog();
+      await _createCatalogViews();
     },
     onUpgrade: (migrator, from, to) async {
       // Version 1 shipped only the offline download table; existing installs
@@ -87,8 +89,23 @@ final class OfflineDatabase extends _$OfflineDatabase {
       if (from < 3) await _createTransferContexts();
       if (from < 4) await _createProgressLedger();
       if (from < 5) await _createHiddenHistory();
+      if (from < 6) await _createCatalog();
+      if (from < 7) await _createCatalogViews();
     },
   );
+
+  Future<void> _createCatalogViews() => customStatement(
+    'CREATE TABLE IF NOT EXISTS offline_views (namespace TEXT NOT NULL, cache_key TEXT NOT NULL, payload TEXT NOT NULL, saved_at INTEGER NOT NULL, PRIMARY KEY(namespace,cache_key))',
+  );
+
+  Future<void> _createCatalog() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS offline_catalog (namespace TEXT NOT NULL, video_id TEXT NOT NULL, payload TEXT NOT NULL, saved_at INTEGER NOT NULL, PRIMARY KEY(namespace,video_id))',
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS playback_outbox (namespace TEXT NOT NULL, video_id TEXT NOT NULL, event_id TEXT NOT NULL, baseline TEXT, position_ms INTEGER NOT NULL, completed INTEGER NOT NULL, PRIMARY KEY(namespace,video_id))',
+    );
+  }
 
   Future<void> _createHiddenHistory() async {
     await customStatement(

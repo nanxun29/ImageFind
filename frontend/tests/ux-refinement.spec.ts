@@ -33,7 +33,7 @@ test('closing while compatibility is preparing releases its lease',async({page})
  });
  await fallback(page);await expect.poll(()=>created).toBe(true);
  await expect(page.getByRole('status',{name:'加载中'})).toBeVisible();
- await expect(page.locator('.player-center-status')).toHaveText('');
+ await expect(page.locator('.player-center-status')).toContainText(/加载|缓冲/);
  await page.locator('.player-back').click();
  await expect.poll(()=>released.length).toBeGreaterThan(0);
 });

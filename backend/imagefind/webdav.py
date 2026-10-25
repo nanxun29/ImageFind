@@ -229,9 +229,7 @@ def _group(
     with app.db.transaction() if create else app.db.read() as conn:
         for name in names:
             condition = "parent_id IS NULL" if parent_id is None else "parent_id=?"
-            args: tuple[object, ...] = (
-                (collection_id, name) if parent_id is None else (collection_id, parent_id, name)
-            )
+            args: tuple[object, ...] = (collection_id, name) if parent_id is None else (collection_id, parent_id, name)
             row = conn.execute(
                 f"SELECT * FROM collection_items WHERE collection_id=? AND {condition} "
                 "AND kind='group' AND lower(name)=lower(?)",
@@ -248,9 +246,7 @@ def _group(
         return dict(row)  # type: ignore[arg-type]
 
 
-def _video(
-    app: Services, collection_id: str, parent_id: str | None, filename: str
-) -> dict | None:
+def _video(app: Services, collection_id: str, parent_id: str | None, filename: str) -> dict | None:
     with app.db.read() as conn:
         condition = "ci.parent_id IS NULL" if parent_id is None else "ci.parent_id=?"
         args: tuple[object, ...] = (
@@ -287,11 +283,7 @@ def _root_videos(app: Services, config: dict) -> list[dict]:
             "ORDER BY v.display_name",
             (config["source_id"],),
         ).fetchall()
-    return [
-        dict(row)
-        for row in rows
-        if posixpath.dirname(str(row["source_key"])) == directory
-    ]
+    return [dict(row) for row in rows if posixpath.dirname(str(row["source_key"])) == directory]
 
 
 def _normalize_staging(row) -> dict:
@@ -311,9 +303,7 @@ def _normalize_staging(row) -> dict:
 
 def _raw_staging(app: Services, virtual_path: str) -> dict | None:
     with app.db.read() as conn:
-        row = conn.execute(
-            "SELECT * FROM webdav_staging WHERE virtual_path=?", (virtual_path,)
-        ).fetchone()
+        row = conn.execute("SELECT * FROM webdav_staging WHERE virtual_path=?", (virtual_path,)).fetchone()
     return _normalize_staging(row) if row else None
 
 
@@ -447,9 +437,7 @@ def _staging_rows(
     return staged
 
 
-def _upload_mapping(
-    app: Services, parts: list[str], *, create: bool
-) -> tuple[dict | None, str | None]:
+def _upload_mapping(app: Services, parts: list[str], *, create: bool) -> tuple[dict | None, str | None]:
     if len(parts) == 1:
         return None, None
     collection = _collection(app, parts[0], create=create)
@@ -495,9 +483,7 @@ def _dav_response(
     if modified:
         try:
             parsed = datetime.fromisoformat(modified.replace("Z", "+00:00"))
-            ET.SubElement(prop, f"{{{DAV}}}getlastmodified").text = format_datetime(
-                parsed.astimezone(UTC), usegmt=True
-            )
+            ET.SubElement(prop, f"{{{DAV}}}getlastmodified").text = format_datetime(parsed.astimezone(UTC), usegmt=True)
         except ValueError:
             pass
     ET.SubElement(propstat, f"{{{DAV}}}status").text = "HTTP/1.1 200 OK"
@@ -576,16 +562,8 @@ def _propfind(request: Request, app: Services, config: dict, parts: list[str]) -
                     _href(request, parts),
                     parts[-1],
                     directory=False,
-                    size=int(
-                        resource.get("received_bytes")
-                        or resource.get("size_bytes")
-                        or 0
-                    ),
-                    modified=(
-                        resource["updated_at"]
-                        if staged
-                        else resource["modified_at"] or resource["updated_at"]
-                    ),
+                    size=int(resource.get("received_bytes") or resource.get("size_bytes") or 0),
+                    modified=(resource["updated_at"] if staged else resource["modified_at"] or resource["updated_at"]),
                     content_type=mimetypes.guess_type(parts[-1])[0],
                     etag=(
                         resource.get("content_sha256") or resource["updated_at"]
@@ -613,9 +591,7 @@ def _propfind(request: Request, app: Services, config: dict, parts: list[str]) -
             )
             if depth == "1":
                 condition = "parent_id IS NULL" if parent_id is None else "parent_id=?"
-                args: tuple[object, ...] = (
-                    (collection["id"],) if parent_id is None else (collection["id"], parent_id)
-                )
+                args: tuple[object, ...] = (collection["id"],) if parent_id is None else (collection["id"], parent_id)
                 with app.db.read() as conn:
                     groups = conn.execute(
                         f"SELECT id,name,updated_at FROM collection_items WHERE collection_id=? AND {condition} "
@@ -687,11 +663,7 @@ def _propfind(request: Request, app: Services, config: dict, parts: list[str]) -
                     _href(request, parts),
                     parts[-1],
                     directory=False,
-                    size=int(
-                        resource.get("received_bytes")
-                        or resource.get("size_bytes")
-                        or 0
-                    ),
+                    size=int(resource.get("received_bytes") or resource.get("size_bytes") or 0),
                     modified=resource["updated_at"] if staged else resource["modified_at"] or resource["updated_at"],
                     content_type=mimetypes.guess_type(parts[-1])[0],
                     etag=(
@@ -860,9 +832,7 @@ def _open_staging(path: Path, start: int) -> int:
     try:
         actual_size = os.fstat(file_descriptor).st_size
         if actual_size < start:
-            raise OSError(
-                f"WebDAV 暂存文件短于已确认续传偏移：文件 {actual_size} 字节，偏移 {start} 字节"
-            )
+            raise OSError(f"WebDAV 暂存文件短于已确认续传偏移：文件 {actual_size} 字节，偏移 {start} 字节")
         # A process may stop after pwrite completed but before the matching
         # database checkpoint committed. Only the persisted offset is safe to
         # acknowledge to a resumed DAV client, so discard that unconfirmed
@@ -879,8 +849,7 @@ def _staging_reservation(app: Services, virtual: str) -> int:
     with app.db.read() as conn:
         return int(
             conn.execute(
-                "SELECT coalesce(sum(size_bytes),0) FROM uploads "
-                "WHERE status IN ('receiving','queued','transferring')"
+                "SELECT coalesce(sum(size_bytes),0) FROM uploads WHERE status IN ('receiving','queued','transferring')"
             ).fetchone()[0]
         ) + int(
             conn.execute(
@@ -909,9 +878,7 @@ def _assign_duplicate_video(
 
 
 def _delete_staging(app: Services, virtual: str) -> None:
-    app.db.write_with_retry(
-        lambda conn: conn.execute("DELETE FROM webdav_staging WHERE virtual_path=?", (virtual,))
-    )
+    app.db.write_with_retry(lambda conn: conn.execute("DELETE FROM webdav_staging WHERE virtual_path=?", (virtual,)))
 
 
 async def _put(request: Request, app: Services, config: dict, parts: list[str]) -> Response:
@@ -933,9 +900,7 @@ async def _put(request: Request, app: Services, config: dict, parts: list[str]) 
         # contended SQLite writer would otherwise delay the first body byte for
         # tens of seconds and make the client report a network rollback.
         try:
-            collection, parent_id = await _background_io(
-                app, _upload_mapping, app, parts, create=False
-            )
+            collection, parent_id = await _background_io(app, _upload_mapping, app, parts, create=False)
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
@@ -1042,17 +1007,12 @@ async def _put(request: Request, app: Services, config: dict, parts: list[str]) 
             while len(write_buffer) >= WEBDAV_WRITE_QUANTUM or (complete and write_buffer):
                 length = min(len(write_buffer), WEBDAV_WRITE_QUANTUM)
                 data = bytes(write_buffer[:length])
-                written = await _background_io(
-                    app, _pwrite_all, file_descriptor, data, write_buffer_start
-                )
+                written = await _background_io(app, _pwrite_all, file_descriptor, data, write_buffer_start)
                 if written != len(data):
                     raise OSError("WebDAV 暂存文件写入不完整")
                 write_buffer_start += written
                 del write_buffer[:written]
-                if (
-                    writeback_enabled
-                    and write_buffer_start - writeback_start >= WEBDAV_WRITEBACK_INTERVAL
-                ):
+                if writeback_enabled and write_buffer_start - writeback_start >= WEBDAV_WRITEBACK_INTERVAL:
                     writeback_enabled = await _background_io(
                         app,
                         _queue_writeback,
@@ -1140,9 +1100,7 @@ async def _put(request: Request, app: Services, config: dict, parts: list[str]) 
             final_stat = await _background_io(app, os.fstat, file_descriptor)
             actual_size = final_stat.st_size
             if actual_size != received:
-                raise OSError(
-                    f"WebDAV 暂存文件尺寸异常：已接收 {received} 字节，磁盘记录 {actual_size} 字节"
-                )
+                raise OSError(f"WebDAV 暂存文件尺寸异常：已接收 {received} 字节，磁盘记录 {actual_size} 字节")
         except Exception as exc:
             received = os.fstat(file_descriptor).st_size
             await _background_io(
@@ -1224,9 +1182,7 @@ async def _put(request: Request, app: Services, config: dict, parts: list[str]) 
             # see the request-stream comment above. Existing directories are
             # still resolved before the body when possible, so normal uploads
             # retain their collection mapping without delaying 100 Continue.
-            collection, parent_id = await _background_io(
-                app, _upload_mapping, app, parts, create=True
-            )
+            collection, parent_id = await _background_io(app, _upload_mapping, app, parts, create=True)
             collection_id = str(collection["id"]) if collection else None
         await _background_io(
             app,
@@ -1243,11 +1199,7 @@ async def _put(request: Request, app: Services, config: dict, parts: list[str]) 
             parent_id,
             hasher is not None,
         )
-        etag = (
-            f'"sha256:{content_hash}"'
-            if content_hash
-            else f'"upload:{received}:{final_stat.st_mtime_ns}"'
-        )
+        etag = f'"sha256:{content_hash}"' if content_hash else f'"upload:{received}:{final_stat.st_mtime_ns}"'
         common_headers = {
             "Upload-Offset": str(received),
             "Upload-Length": str(expected),
@@ -1356,9 +1308,7 @@ def _exists(app: Services, config: dict, parts: list[str]) -> bool:
         return True
     collection = _collection(app, parts[0])
     if not collection:
-        return len(parts) == 1 and bool(
-            _staging(app, parts[0]) or _root_video(app, config, parts[0])
-        )
+        return len(parts) == 1 and bool(_staging(app, parts[0]) or _root_video(app, config, parts[0]))
     if len(parts) == 1 or _group(app, collection["id"], parts[1:]):
         return True
     parent = _group(app, collection["id"], parts[1:-1])
@@ -1514,9 +1464,7 @@ def _move(request: Request, app: Services, config: dict, parts: list[str]) -> Re
             )
         else:
             source_parent = _group(app, source_collection["id"], parts[1:-1])
-            source_parent_id = (
-                str(source_parent["id"]) if source_parent and source_parent.get("id") else None
-            )
+            source_parent_id = str(source_parent["id"]) if source_parent and source_parent.get("id") else None
             video = _video(app, source_collection["id"], source_parent_id, parts[-1])
             if not video:
                 raise HTTPException(404, "视频不存在")

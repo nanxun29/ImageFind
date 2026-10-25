@@ -8,6 +8,7 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
 
+    private var originalBrightness: Float? = null
     private var oauth: OAuthBridge? = null
     private var transfers: MethodChannel? = null
     private var saf: SafFolderChannel? = null
@@ -15,6 +16,40 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/display")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "brightness" -> {
+                        val current = window.attributes.screenBrightness
+                        val value = if (current >= 0) current else
+                            android.provider.Settings.System.getInt(contentResolver,
+                                android.provider.Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+                        result.success(value.toDouble())
+                    }
+                    "setBrightness" -> {
+                        val value = (call.arguments as? Number)?.toFloat()
+                        if (value == null || !value.isFinite()) {
+                            result.error("invalid-brightness", "亮度值无效", null)
+                        } else {
+                            val attrs = window.attributes
+                            if (originalBrightness == null) originalBrightness = attrs.screenBrightness
+                            attrs.screenBrightness = value.coerceIn(0.01f, 1f)
+                            window.attributes = attrs
+                            result.success(null)
+                        }
+                    }
+                    "restoreBrightness" -> {
+                        originalBrightness?.let { value ->
+                            val attrs = window.attributes
+                            attrs.screenBrightness = value
+                            window.attributes = attrs
+                        }
+                        originalBrightness = null
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         AuthRefreshLock.attach(MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/auth_lock"))
         oauth = OAuthBridge(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/oauth"))
         oauth?.receive(intent)

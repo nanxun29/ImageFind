@@ -1,3 +1,4 @@
+import '../media_readiness.dart';
 import '../overlay_sheet.dart';
 import 'dart:async';
 import '../update_coalescing.dart';
@@ -36,6 +37,7 @@ class WorkbenchScreen extends ConsumerWidget {
     _Section('jobs', '后台任务', '扫描、索引和维护任务', Icons.schedule_rounded),
     _Section('models', 'AI 模型', '画面、文字、人物模型', Icons.memory_rounded),
     _Section('resources', '资源控制', '性能档位、缓存与后台服务', Icons.speed_rounded),
+    _Section('duplicates', '重复内容建议', '手动检查整片重复和片段重叠', Icons.compare_outlined),
     _Section('storage', '存储位置', '程序数据目录、分类迁移与内容指纹', Icons.storage_rounded),
     _Section(
       'diagnostics',
@@ -1585,7 +1587,16 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
           : quick == 'resume'
           ? '继续下载'
           : null,
-      onTap: () => _openDownloadActions(row),
+      onMore: () => _openDownloadActions(row),
+      onTap: () {
+        if (row['video_id'] != null) {
+          _playOffline(row);
+        } else {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('视频尚未入库，暂时无法播放')));
+        }
+      },
     );
   }
 
@@ -1640,6 +1651,13 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                 if (AndroidTransferHost.supported && row.isDevice)
                   TransferNetworkPolicy(kind: 'upload', taskKey: row.deviceKey),
                 if (row.stages.isNotEmpty) _stageBreakdown(row),
+                MediaReadiness(
+                  videoId: row.videoId,
+                  onTasks: () {
+                    Navigator.pop(sheetContext);
+                    context.push('/manage/jobs');
+                  },
+                ),
                 if (row.videoId?.isNotEmpty == true)
                   AppListTile(
                     icon: Icons.play_circle_outline_rounded,

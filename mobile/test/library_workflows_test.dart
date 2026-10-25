@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:imagefind_mobile/src/state.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imagefind_mobile/src/api.dart';
@@ -38,6 +40,11 @@ class LibraryApi extends ImageFindApi {
   }
 }
 
+Widget testApp({required Widget home}) => ProviderScope(
+  overrides: [maskCoversProvider.overrideWith((ref) async => false)],
+  child: MaterialApp(home: home),
+);
+
 void main() {
   testWidgets(
     'picker stays above keyboard and preserves selection across rotation',
@@ -48,7 +55,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetViewInsets);
       await tester.pumpWidget(
-        MaterialApp(
+        testApp(
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
@@ -83,7 +90,7 @@ void main() {
   ) async {
     var closed = false;
     await tester.pumpWidget(
-      MaterialApp(
+      testApp(
         home: Scaffold(
           body: SizedBox(
             width: 280,
@@ -115,7 +122,7 @@ void main() {
   ) async {
     final api = LibraryApi();
     await tester.pumpWidget(
-      MaterialApp(
+      testApp(
         home: Scaffold(
           body: Builder(
             builder: (c) => TextButton(
@@ -161,7 +168,7 @@ void main() {
     (tester) async {
       var mode = '直链';
       await tester.pumpWidget(
-        MaterialApp(
+        testApp(
           home: Scaffold(
             body: SizedBox(
               width: 320,

@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "completed_at": "2026-10-24T12:11:46.944250+00:00",
+  "scope": "local implementation, automated acceptance and package verification",
+  "release_channel": "compatibility_test",
+  "signing": {
+    "apk_certificate_sha256": "dc625141f914c86e30001a2c6187eb4a73babcd62e739d4b053f1fc7e93d3e6c",
+    "identity": "existing Android debug certificate, explicitly retained for upgrade compatibility",
+    "production_signing": false
+  },
+  "artifacts": [
+    {
+      "label": "FPK",
+      "path": "dist/imagefind-0.5.6900000-x86_64.fpk",
+      "version": "0.5.6900000（后端/Web 0.5.69）",
+      "verification": {
+        "package": "imagefind-0.5.6900000-x86_64.fpk",
+        "package_version": "0.5.6900000",
+        "application_version": "0.5.69",
+        "size_bytes": 44782021,
+        "sha256": "2fb43f45b58426a10c5beca9f6468e7bb1548f0a0d30f61910ba12518258568b",
+        "frontend_files_matched": 6,
+        "backend_files_matched": 60,
+        "offline_linux_wheels": 42,
+        "lifecycle_files_matched": 9,
+        "lifecycle_script_syntax_verified": true,
+        "package_identity": "a15d630fb9c93e876f57fb134931eb432271288e8e138813edd8293c10b0617b",
+        "fnpack": "1.2.3",
+        "target": "x86_64 fnOS >= 1.2.0",
+        "device_install_verified": false
+      },
+      "checksum_path": "dist/imagefind-0.5.6900000-x86_64.fpk.sha256",
+      "verification_path": "dist/imagefind-0.5.6900000-x86_64.verification.json"
+    },
+    {
+      "label": "主 App",
+      "path": "dist/imagefind-mobile-1.0.21-24.apk",
+      "version": "1.0.21+24",
+      "verification": {
+        "package": "imagefind-mobile-1.0.21-24.apk",
+        "application_id": "com.imagefind.mobile",
+        "version_name": "1.0.21",
+        "version_code": 24,
+        "size_bytes": 49049980,
+        "sha256": "9c9a9445e7cec1c59690a94eea96545f0ed6404033f8067abc047b91cbfead1d",
+        "certificate_sha256": "dc625141f914c86e30001a2c6187eb4a73babcd62e739d4b053f1fc7e93d3e6c",
+        "signature_v2_verified": true,
+        "same_certificate_as_previous_release": true,
+        "alignment_16k_verified": true,
+        "zip_crc_verified": true,
+        "abis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86_64"
+        ],
+        "sqlite_native_libraries_verified": true,
+        "sqlite_native_asset_manifest_verified": true,
+        "debuggable": false,
+        "native_library_elf_headers_verified": true,
+        "native_library_architectures_verified": true,
+        "native_libraries": {
+          "arm64-v8a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libdatastore_shared_counter.so",
+            "libflutter.so",
+            "libmediakitandroidhelper.so",
+            "libmpv.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "armeabi-v7a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libdatastore_shared_counter.so",
+            "libflutter.so",
+            "libmediakitandroidhelper.so",
+            "libmpv.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "x86_64": [
+            "libapp.so",
+            "libdartjni.so",
+            "libdatastore_shared_counter.so",
+            "libflutter.so",
+            "libmediakitandroidhelper.so",
+            "libmpv.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ]
+        },
+        "physical_device_verified": false
+      },
+      "checksum_path": "dist/imagefind-mobile-1.0.21-24.apk.sha256",
+      "verification_path": "dist/imagefind-mobile-1.0.21-24.verification.json"
+    },
+    {
+      "label": "独立传输 App",
+      "path": "dist/transfer-app/imagefind-transfer-0.1.4-5.apk",
+      "version": "0.1.4+5",
+      "verification": {
+        "package": "imagefind-transfer-0.1.4-5.apk",
+        "application_id": "com.imagefind.transfer",
+        "version_name": "0.1.4",
+        "version_code": 5,
+        "size_bytes": 27065789,
+        "sha256": "53104ec560d12bb26702bdbac0271cb5079a2cccd04fc79e6cc118ea56561510",
+        "certificate_sha256": "dc625141f914c86e30001a2c6187eb4a73babcd62e739d4b053f1fc7e93d3e6c",
+        "signature_v2_verified": true,
+        "same_certificate_as_previous_release": true,
+        "alignment_16k_verified": true,
+        "zip_crc_verified": true,
+        "abis": [
+          "arm64-v8a",
+          "armeabi-v7a",
+          "x86_64"
+        ],
+        "sqlite_native_libraries_verified": true,
+        "sqlite_native_asset_manifest_verified": true,
+        "debuggable": false,
+        "native_library_elf_headers_verified": true,
+        "native_library_architectures_verified": true,
+        "native_libraries": {
+          "arm64-v8a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libflutter.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "armeabi-v7a": [
+            "libapp.so",
+            "libdartjni.so",
+            "libflutter.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ],
+          "x86_64": [
+            "libapp.so",
+            "libdartjni.so",
+            "libflutter.so",
+            "libsodium.so",
+            "libsqlite3.so"
+          ]
+        },
+        "physical_device_verified": false
+      },
+      "checksum_path": "dist/transfer-app/imagefind-transfer-0.1.4-5.apk.sha256",
+      "verification_path": "dist/transfer-app/imagefind-transfer-0.1.4-5.verification.json"
+    }
+  ],
+  "automated_checks": {
+    "backend_unique_cases_passed": 471,
+    "backend_coverage": "closeout-backend-coverage.json",
+    "web_unique_cases_passed": 258,
+    "web_coverage": "closeout-web-coverage.json",
+    "main_app_tests_passed": 241,
+    "transfer_app_tests_passed": 28,
+    "android_native_main_passed": 8,
+    "android_native_transfer_passed": 4,
+    "python312_lifecycle_and_webdav_passed": 23,
+    "main_app_analyze": "passed",
+    "transfer_app_analyze": "passed",
+    "frontend_lint_and_build": "passed",
+    "ruff_check_and_format": "passed",
+    "script_syntax": "passed"
+  },
+  "source_manifest": "closeout-source-hashes.json",
+  "source_input_count": 266,
+  "source_aggregate_sha256": "3835dec49b6cd5adea1430d872d008e9cfc276eb0200bac97d658ca2de06ef46",
+  "security": {
+    "ai_unfixed_upstream_advisories": 2,
+    "mitigation_document": "closeout-ai-security.md",
+    "zero_vulnerability_claim": false
+  },
+  "not_verified": [
+    "Android/iOS physical devices and user original playback samples",
+    "actual fnOS installation/upgrade or production NAS deployment",
+    "production model weights and GPU/NPU inference"
+  ]
+}

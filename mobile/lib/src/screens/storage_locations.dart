@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models.dart';
 import '../update_coalescing.dart';
@@ -96,6 +97,17 @@ class _StorageLocationsControlsState
     try {
       await ref.read(apiProvider).postMap(path, data: body);
       await _load();
+      if (mounted) {
+        final message = switch (path) {
+          'storage/locations/migrate' => '迁移任务已提交',
+          'storage/locations/cleanup' => '旧副本清理请求已提交',
+          'storage/content-hashes/start' => '内容指纹补全任务已提交',
+          'storage/content-hashes/resume' => '内容指纹补全已继续',
+          'storage/content-hashes/pause' => '内容指纹补全已暂停',
+          _ => '操作已完成',
+        };
+        showMessage(context, message);
+      }
     } on Object catch (error) {
       if (mounted) setState(() => _error = '$error');
     } finally {

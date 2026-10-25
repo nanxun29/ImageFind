@@ -104,7 +104,7 @@ class _OpenVINOClipImageEncoder:
         self.model = core.compile_model(vision, device, ov_config)
         with _allow_existing_absolute_local_hf_paths():
             self.processor = AutoImageProcessor.from_pretrained(
-                str(processor_path.resolve()), local_files_only=True
+                str(processor_path.resolve()), local_files_only=True, trust_remote_code=False
             )
 
     def encode(self, images, normalize_embeddings: bool = True):
@@ -193,13 +193,9 @@ class EmbeddingService:
         exported = False
         if self.image_path.exists() and self.text_path.exists():
             try:
-                validate_openvino_ir_directory(
-                    self.image_path / "openvino", "画面语义图像"
-                )
+                validate_openvino_ir_directory(self.image_path / "openvino", "画面语义图像")
                 text_module = sentence_transformer_module_path(self.text_path, "Transformer")
-                validate_openvino_ir_directory(
-                    text_module / "openvino", "画面语义文本"
-                )
+                validate_openvino_ir_directory(text_module / "openvino", "画面语义文本")
                 exported = True
             except ValueError:
                 pass
@@ -247,17 +243,9 @@ class EmbeddingService:
                     except Exception as cpu_exc:
                         self._image_model = None
                         self._text_model = None
-                        cpu_reason = (
-                            cpu_exc.reason if isinstance(cpu_exc, VisualModelStageError) else cpu_exc
-                        )
-                        cpu_stage = (
-                            cpu_exc.stage
-                            if isinstance(cpu_exc, VisualModelStageError)
-                            else "encoder_compile"
-                        )
-                        self.accelerator.mark_unavailable(
-                            "visual", cpu_reason, stage=cpu_stage
-                        )
+                        cpu_reason = cpu_exc.reason if isinstance(cpu_exc, VisualModelStageError) else cpu_exc
+                        cpu_stage = cpu_exc.stage if isinstance(cpu_exc, VisualModelStageError) else "encoder_compile"
+                        self.accelerator.mark_unavailable("visual", cpu_reason, stage=cpu_stage)
                         raise
                 else:
                     self.accelerator.mark_unavailable("visual", reason, stage=stage)
@@ -273,7 +261,7 @@ class EmbeddingService:
         compile_device = "GPU" if device.upper().startswith("GPU") else device
 
         def load_text(path: Path):
-            kwargs: dict[str, object] = {"backend": backend, "local_files_only": True}
+            kwargs: dict[str, object] = {"backend": backend, "local_files_only": True, "trust_remote_code": False}
             if backend == "openvino":
                 transformer_path = sentence_transformer_module_path(path, "Transformer")
                 export = transformer_path / "openvino"
@@ -316,20 +304,18 @@ class EmbeddingService:
                 except ModelUnavailable:
                     raise
                 except Exception as exc:
-                    raise VisualModelStageError(
-                        "image_encoder_compile", "画面语义图像 OpenVINO", exc
-                    ) from exc
+                    raise VisualModelStageError("image_encoder_compile", "画面语义图像 OpenVINO", exc) from exc
             else:
-                self._image_model = model_class(str(image_path), backend=backend, local_files_only=True)
+                self._image_model = model_class(
+                    str(image_path), backend=backend, local_files_only=True, trust_remote_code=False
+                )
         if kind != "image" and self._text_model is None:
             try:
                 self._text_model = load_text(text_path)
             except ModelUnavailable:
                 raise
             except Exception as exc:
-                raise VisualModelStageError(
-                    "text_encoder_compile", "画面语义文本 OpenVINO", exc
-                ) from exc
+                raise VisualModelStageError("text_encoder_compile", "画面语义文本 OpenVINO", exc) from exc
         reader = getattr(self.accelerator, "execution_devices_from", None)
         execution_devices = reader(self._image_model, self._text_model) if callable(reader) else [device]
         if device.upper().startswith("GPU") and not any(

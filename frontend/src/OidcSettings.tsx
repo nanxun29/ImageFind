@@ -9,6 +9,18 @@ type Config = {
 const defaults: Config = { enabled: false, name: '统一登录', issuer: '', external_url: '',
   client_id: '', groups_claim: 'groups', scopes: 'openid profile email offline_access', allowed_subjects: [], allowed_groups: [] };
 
+function normalizedConfig(value: Partial<Config>): Config {
+  const next = { ...defaults };
+  for (const key of ['name','issuer','external_url','client_id','groups_claim','scopes'] as const) {
+    if (typeof value[key] === 'string') next[key] = value[key];
+  }
+  next.enabled = value.enabled === true;
+  next.allowed_subjects = Array.isArray(value.allowed_subjects) ? value.allowed_subjects.filter(item => typeof item === 'string') : [];
+  next.allowed_groups = Array.isArray(value.allowed_groups) ? value.allowed_groups.filter(item => typeof item === 'string') : [];
+  next.has_secret = value.has_secret === true;
+  return next;
+}
+
 export function OidcSettings() {
   const [config, setConfig] = useState<Config>(defaults);
   const [secret, setSecret] = useState('');
@@ -18,7 +30,7 @@ export function OidcSettings() {
   const [message, setMessage] = useState('');
   async function load() {
     setPhase('loading'); setError('');
-    try { setConfig({ ...defaults, ...await api<Config>('/auth/oidc/config') }); setPhase('ready'); }
+    try { setConfig(normalizedConfig(await api<Config>('/auth/oidc/config'))); setPhase('ready'); }
     catch (reason) { setError((reason as Error).message); setPhase('error'); }
   }
   useEffect(() => { void load(); }, []);
@@ -30,7 +42,7 @@ export function OidcSettings() {
         scopes: config.scopes, client_id: config.client_id, client_secret: clearSecret ? "" : secret || null, groups_claim: config.groups_claim,
         allowed_subjects: config.allowed_subjects, allowed_groups: config.allowed_groups,
       }) });
-      setConfig({ ...defaults, ...value }); setSecret(''); setClearSecret(false); setMessage('统一登录设置已保存'); setPhase('ready');
+      setConfig(normalizedConfig(value)); setSecret(''); setClearSecret(false); setMessage('统一登录设置已保存'); setPhase('ready');
     } catch (reason) { setError((reason as Error).message); setPhase('ready'); }
   }
   const callback = `${config.external_url.replace(/\/$/, '')}/api/v1/auth/oidc/callback`;

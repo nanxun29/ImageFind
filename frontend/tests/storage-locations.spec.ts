@@ -20,17 +20,7 @@ for (const width of [1440, 390]) {
       } : path.endsWith("/content-hashes") ? { total: 200, verified: 30, paused: true } : { configured: false };
       await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
     });
-    await page.goto("/");
-    await page.evaluate(async () => {
-      const { default: React } = await import("/node_modules/.vite/deps/react.js");
-      const { default: { createRoot } } = await import("/node_modules/.vite/deps/react-dom_client.js");
-      const { StorageLocationsPanel } = await import("/src/components/StorageLocationsPanel.tsx");
-      const container = document.createElement("main");
-      container.className = "panel";
-      container.style.cssText = "max-width:1000px;margin:16px auto;padding:16px";
-      document.body.replaceChildren(container);
-      createRoot(container).render(React.createElement(StorageLocationsPanel));
-    });
+    await page.goto("/tests/fixtures/storage.html");
     await expect(page.getByText("AI 索引由 PostgreSQL", { exact: false })).toBeVisible();
     await page.getByLabel("统一目标目录").fill("/vol2/data");
     await page.getByLabel("缩略图", { exact: false }).check();

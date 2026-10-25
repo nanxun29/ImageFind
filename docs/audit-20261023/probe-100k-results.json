@@ -1,0 +1,278 @@
+{
+  "environment": {
+    "python": "3.13.5",
+    "cpu_count": 4,
+    "database": "PostgreSQL 16 pgvector",
+    "transport": "httpx ASGI; actual DB; no network; no lifespan workers",
+    "dataset": "synthetic videos; one frame per video; no vectors or media files"
+  },
+  "checks": [
+    {
+      "name": "unauthenticated /api/v1/sources",
+      "status": 401,
+      "expected": 401
+    },
+    {
+      "name": "unauthenticated /api/v1/videos",
+      "status": 401,
+      "expected": 401
+    },
+    {
+      "name": "unauthenticated /api/v1/profile",
+      "status": 401,
+      "expected": 401
+    },
+    {
+      "name": "unauthenticated /api/v1/tokens",
+      "status": 401,
+      "expected": 401
+    },
+    {
+      "name": "unauthenticated /api/v1/system/diagnostics",
+      "status": 401,
+      "expected": 401
+    },
+    {
+      "name": "CSRF /api/v1/tokens",
+      "status": 403,
+      "expected": 403
+    },
+    {
+      "name": "CSRF /api/v1/collections",
+      "status": 403,
+      "expected": 403
+    },
+    {
+      "name": "malformed cursor",
+      "status": 422,
+      "expected": 422
+    }
+  ],
+  "benchmarks": [
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24",
+      "concurrency": 1,
+      "requests": 30,
+      "first_request_ms": 92.33,
+      "p50_ms": 31.94,
+      "p95_ms": 182.67,
+      "p99_ms": 274.11,
+      "rps": 20.62,
+      "cpu_seconds": 0.776,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26360
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24",
+      "concurrency": 5,
+      "requests": 30,
+      "first_request_ms": 92.33,
+      "p50_ms": 130.73,
+      "p95_ms": 590.99,
+      "p99_ms": 598.43,
+      "rps": 23.51,
+      "cpu_seconds": 0.697,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26360
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24",
+      "concurrency": 10,
+      "requests": 30,
+      "first_request_ms": 92.33,
+      "p50_ms": 249.87,
+      "p95_ms": 353.62,
+      "p99_ms": 430.63,
+      "rps": 34.73,
+      "cpu_seconds": 0.695,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26360
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24&offset=99976",
+      "concurrency": 1,
+      "requests": 30,
+      "first_request_ms": 7124.08,
+      "p50_ms": 6516.75,
+      "p95_ms": 9582.12,
+      "p99_ms": 10033.0,
+      "rps": 0.15,
+      "cpu_seconds": 0.801,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26171
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24&offset=99976",
+      "concurrency": 5,
+      "requests": 30,
+      "first_request_ms": 7124.08,
+      "p50_ms": 17356.87,
+      "p95_ms": 23143.05,
+      "p99_ms": 23816.43,
+      "rps": 0.27,
+      "cpu_seconds": 1.078,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26171
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24&offset=99976",
+      "concurrency": 10,
+      "requests": 30,
+      "first_request_ms": 7124.08,
+      "p50_ms": 15946.42,
+      "p95_ms": 44465.91,
+      "p99_ms": 45587.14,
+      "rps": 0.5,
+      "cpu_seconds": 1.314,
+      "peak_rss_kib": 160568,
+      "errors": 10,
+      "response_bytes": 26171
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/home/feed?channel=recommended&limit=24",
+      "concurrency": 1,
+      "requests": 30,
+      "first_request_ms": 896.5,
+      "p50_ms": 403.79,
+      "p95_ms": 607.23,
+      "p99_ms": 610.65,
+      "rps": 2.3,
+      "cpu_seconds": 0.631,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26557
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/home/feed?channel=recommended&limit=24",
+      "concurrency": 5,
+      "requests": 30,
+      "first_request_ms": 896.5,
+      "p50_ms": 1408.48,
+      "p95_ms": 2013.76,
+      "p99_ms": 2280.91,
+      "rps": 3.45,
+      "cpu_seconds": 0.557,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26543
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/home/feed?channel=recommended&limit=24",
+      "concurrency": 10,
+      "requests": 30,
+      "first_request_ms": 896.5,
+      "p50_ms": 3656.65,
+      "p95_ms": 5884.27,
+      "p99_ms": 7444.34,
+      "rps": 2.46,
+      "cpu_seconds": 0.977,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26571
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/home/feed?channel=latest&limit=24",
+      "concurrency": 1,
+      "requests": 30,
+      "first_request_ms": 206.26,
+      "p50_ms": 192.29,
+      "p95_ms": 347.59,
+      "p99_ms": 458.72,
+      "rps": 4.68,
+      "cpu_seconds": 0.577,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26571
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/home/feed?channel=latest&limit=24",
+      "concurrency": 5,
+      "requests": 30,
+      "first_request_ms": 206.26,
+      "p50_ms": 540.11,
+      "p95_ms": 825.42,
+      "p99_ms": 858.19,
+      "rps": 8.67,
+      "cpu_seconds": 0.625,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26571
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/home/feed?channel=latest&limit=24",
+      "concurrency": 10,
+      "requests": 30,
+      "first_request_ms": 206.26,
+      "p50_ms": 945.36,
+      "p95_ms": 1654.31,
+      "p99_ms": 1803.76,
+      "rps": 8.48,
+      "cpu_seconds": 0.474,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26571
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24&q=Audit",
+      "concurrency": 1,
+      "requests": 30,
+      "first_request_ms": 113.99,
+      "p50_ms": 15.87,
+      "p95_ms": 38.51,
+      "p99_ms": 45.47,
+      "rps": 51.47,
+      "cpu_seconds": 0.322,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26360
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24&q=Audit",
+      "concurrency": 5,
+      "requests": 30,
+      "first_request_ms": 113.99,
+      "p50_ms": 112.64,
+      "p95_ms": 239.25,
+      "p99_ms": 251.2,
+      "rps": 38.15,
+      "cpu_seconds": 0.461,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26360
+    },
+    {
+      "size": 100000,
+      "path": "/api/v1/videos?limit=24&q=Audit",
+      "concurrency": 10,
+      "requests": 30,
+      "first_request_ms": 113.99,
+      "p50_ms": 186.91,
+      "p95_ms": 327.12,
+      "p99_ms": 329.95,
+      "rps": 35.53,
+      "cpu_seconds": 0.529,
+      "peak_rss_kib": 160568,
+      "errors": 0,
+      "response_bytes": 26360
+    }
+  ]
+}

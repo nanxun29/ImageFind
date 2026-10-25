@@ -96,9 +96,7 @@ class LocalConnector:
     def items(self) -> Iterator[SourceItem]:
         for current, directories, filenames in os.walk(self.root, followlinks=False):
             directories[:] = [
-                name
-                for name in directories
-                if name != ".imagefind-trash" and not (Path(current) / name).is_symlink()
+                name for name in directories if name != ".imagefind-trash" and not (Path(current) / name).is_symlink()
             ]
             for filename in filenames:
                 path = Path(current) / filename

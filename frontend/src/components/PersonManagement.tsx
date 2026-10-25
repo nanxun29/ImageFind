@@ -22,7 +22,14 @@ export function PersonManagement({person,onClose,onSaved}:{person:Person;onClose
   },[q,cursor,revision]);
   async function run(action:()=>Promise<void>){if(busy)return;setBusy(true);setError('');try{await action()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
   async function loadFaces(reset=false){if(faceBusy)return;setFaceBusy(true);try{const rows=await api<Face[]>(`/people/${person.id}/faces?limit=60&offset=${reset?0:faces.length}`);setFaces(old=>reset?rows:[...old,...rows.filter(r=>!old.some(f=>f.id===r.id))]);setFaceMore(rows.length===60)}catch(e){setError((e as Error).message)}finally{setFaceBusy(false)}}
-  useEffect(()=>{void loadFaces(true)},[person.id]);
+  useEffect(()=>{
+    const controller=new AbortController();let active=true;setFaceBusy(true);setFaces([]);setFaceIds(new Set());
+    void api<Face[]>(`/people/${person.id}/faces?limit=60&offset=0`,{signal:controller.signal})
+      .then(rows=>{if(active){setFaces(rows);setFaceMore(rows.length===60)}})
+      .catch(reason=>{if(active&&!controller.signal.aborted)setError((reason as Error).message)})
+      .finally(()=>{if(active)setFaceBusy(false)});
+    return()=>{active=false;controller.abort()};
+  },[person.id]);
   async function merge(){
     const all=new Map(selected);all.set(person.id,person);const keep=all.get(target);if(!keep)return;
     if(!await confirm('确认合并人物',`保留“${keep.name}”，将 ${all.size-1} 个重复人物的人脸、关联视频和演员关联归入此人物，并记住本次纠正。`))return;

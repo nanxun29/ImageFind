@@ -216,6 +216,7 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
     final finished = Completer<void>();
     _finished[video.id] = finished;
     var lastProgressWrite = DateTime.fromMillisecondsSinceEpoch(0);
+    int? lastProgressReceived, lastProgressTotal;
     var progressWrite = Future<void>.value();
     void Function()? releasePermit;
     try {
@@ -257,6 +258,10 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
       final rate = _rates[video.id] = TransferRate();
       rate.sample(offset);
       void onProgress(int received, int? total) {
+        if (received == lastProgressReceived && total == lastProgressTotal)
+          return;
+        lastProgressReceived = received;
+        lastProgressTotal = total;
         rate.sample(received);
         _liveProgress[video.id] = {
           'done': received,

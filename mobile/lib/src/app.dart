@@ -5,6 +5,9 @@ import 'package:go_router/go_router.dart';
 
 import 'models.dart';
 import 'screens/auth_screens.dart';
+import 'screens/offline_screen.dart';
+import 'screens/offline_catalog_screen.dart';
+import 'screens/duplicate_suggestions.dart';
 import 'screens/core_screens.dart';
 import 'screens/player_screen.dart';
 import 'screens/shell.dart';
@@ -53,6 +56,23 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
   late final GoRouter _router = GoRouter(
     initialLocation: '/splash',
     routes: [
+      GoRoute(path: '/offline', builder: (_, _) => const OfflineScreen()),
+      GoRoute(
+        path: '/offline/catalog',
+        builder: (_, _) => const OfflineCatalogScreen(),
+      ),
+      GoRoute(
+        path: '/offline/catalog/:id',
+        builder: (_, state) =>
+            OfflineCatalogDetailScreen(videoId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/offline/player/:id',
+        builder: (_, state) => PlayerScreen(
+          videoId: state.pathParameters['id']!,
+          offlineOnly: true,
+        ),
+      ),
       GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
       GoRoute(path: '/connect', builder: (_, _) => const ConnectScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
@@ -95,18 +115,26 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
           key: ValueKey(state.uri.toString()),
           collectionId: state.uri.queryParameters['collection'],
           videoId: state.pathParameters['id']!,
-          initialVideo: state.extra is VideoRecord
+          initialVideo: state.extra is PlaybackListEntry
+              ? (state.extra! as PlaybackListEntry).video
+              : state.extra is VideoRecord
               ? state.extra! as VideoRecord
               : null,
-          startMs: int.tryParse(state.uri.queryParameters['t'] ?? '') ?? 0,
+          queue: state.extra is PlaybackListEntry
+              ? (state.extra! as PlaybackListEntry).videos
+              : const [],
+          startMs: int.tryParse(state.uri.queryParameters['t'] ?? ''),
         ),
       ),
       GoRoute(path: '/favorites', builder: (_, _) => const FavoritesScreen()),
       GoRoute(path: '/workbench', builder: (_, _) => const WorkbenchScreen()),
       GoRoute(
         path: '/manage/:section',
-        builder: (_, state) =>
-            ManagementSectionScreen(section: state.pathParameters['section']!),
+        builder: (_, state) => state.pathParameters['section'] == 'duplicates'
+            ? const DuplicateSuggestionsScreen()
+            : ManagementSectionScreen(
+                section: state.pathParameters['section']!,
+              ),
       ),
       GoRoute(
         path: '/collection/:id',
@@ -130,6 +158,7 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
     redirect: (context, state) {
       final session = ref.read(sessionProvider);
       final path = state.matchedLocation;
+      if (path == '/offline' || path.startsWith('/offline/')) return null;
       final authPath =
           path == '/splash' || path == '/connect' || path == '/login';
       switch (session.stage) {
@@ -153,6 +182,7 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
       _openTransferCenter();
     });
     ref.watch(eventSyncProvider);
+    ref.watch(offlineProgressSyncProvider);
     // Kept alive app-wide so a cold start reconnects interrupted uploads
     // instead of leaving them on the server until their staging space expires.
     ref.watch(deviceUploadProvider.notifier);

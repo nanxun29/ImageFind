@@ -71,8 +71,7 @@ def test_video_list_batches_tag_items_in_one_read_connection(tmp_path: Path):
             (now, now),
         )
         conn.execute(
-            "INSERT INTO tags(id,group_id,name,created_at,updated_at) "
-            "VALUES('batch-tag','batch-group','测试标签',?,?)",
+            "INSERT INTO tags(id,group_id,name,created_at,updated_at) VALUES('batch-tag','batch-group','测试标签',?,?)",
             (now, now),
         )
         conn.executemany(
@@ -195,9 +194,7 @@ def test_profile_validation_stats_filters_and_password_revocation(tmp_path: Path
             history = (await client.get("/api/v1/videos?played_only=true&sort=last_played", headers=headers)).json()
             assert len(history) == 2
 
-            first = await client.post(
-                "/api/v1/auth/login", json={"password": "original administrator password"}
-            )
+            first = await client.post("/api/v1/auth/login", json={"password": "original administrator password"})
             assert first.status_code == 200
             old_cookie = first.cookies.get("imagefind_session")
             wrong = await client.patch(
@@ -423,41 +420,30 @@ def test_failed_jobs_can_be_retried_in_bulk_by_lane_without_replaying_superseded
 ):
     app, headers = make_app(tmp_path)
     jobs = app.state.services.jobs
-    scan_failed = jobs.enqueue(
-        "scan_source", {"source_id": "source-bulk"}, dedupe_key="scan:source-bulk"
-    )
+    scan_failed = jobs.enqueue("scan_source", {"source_id": "source-bulk"}, dedupe_key="scan:source-bulk")
     superseded_failed = jobs.enqueue(
         "index_video", {"video_id": "video-superseded"}, dedupe_key="index:video-superseded"
     )
     with app.state.services.db.transaction() as connection:
         connection.execute(
-            "UPDATE jobs SET status='failed',error='temporary failure',finished_at=? "
-            "WHERE id IN (?,?)",
+            "UPDATE jobs SET status='failed',error='temporary failure',finished_at=? WHERE id IN (?,?)",
             (utcnow(), scan_failed, superseded_failed),
         )
-    superseding_job = jobs.enqueue(
-        "index_video", {"video_id": "video-superseded"}, dedupe_key="index:video-superseded"
-    )
+    superseding_job = jobs.enqueue("index_video", {"video_id": "video-superseded"}, dedupe_key="index:video-superseded")
 
     async def scenario() -> None:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            scan_page = await client.get(
-                "/api/v1/jobs?page=1&page_size=10&lane=scan", headers=headers
-            )
+            scan_page = await client.get("/api/v1/jobs?page=1&page_size=10&lane=scan", headers=headers)
             assert scan_page.status_code == 200
             assert scan_page.json()["retryable_failed_count"] == 1
 
-            retried_scan = await client.post(
-                "/api/v1/jobs/retry-failed?lane=scan", headers=headers, json={}
-            )
+            retried_scan = await client.post("/api/v1/jobs/retry-failed?lane=scan", headers=headers, json={})
             assert retried_scan.status_code == 202
             assert retried_scan.json()["retried"] == 1
             assert retried_scan.json()["lane"] == "scan"
 
-            duplicate = await client.post(
-                "/api/v1/jobs/retry-failed?lane=scan", headers=headers, json={}
-            )
+            duplicate = await client.post("/api/v1/jobs/retry-failed?lane=scan", headers=headers, json={})
             assert duplicate.status_code == 202
             assert duplicate.json()["retried"] == 0
 
@@ -547,9 +533,7 @@ def test_collections_support_single_membership_order_cover_and_dissolve(tmp_path
                 json={"video_ids": ["video-2"]},
             )
             assert moved.json()["updated"] == 1
-            assert (await client.get(f"/api/v1/collections/{second_id}", headers=headers)).json()[
-                "video_count"
-            ] == 0
+            assert (await client.get(f"/api/v1/collections/{second_id}", headers=headers)).json()["video_count"] == 0
 
             detail = (await client.get(f"/api/v1/collections/{first_id}", headers=headers)).json()
             assert [video["id"] for video in detail["videos"]] == ["video-0", "video-1", "video-2"]
@@ -671,9 +655,7 @@ def test_huggingface_downloads_ignore_inherited_proxy_when_switch_is_off_for_non
     monkeypatch.setitem(
         sys.modules,
         "huggingface_hub",
-        types.SimpleNamespace(
-            configure_http_backend=lambda *, backend_factory: factories.append(backend_factory)
-        ),
+        types.SimpleNamespace(configure_http_backend=lambda *, backend_factory: factories.append(backend_factory)),
     )
     manager.settings.model_hf_endpoint = "https://huggingface.co"
     manager.set_proxy_config("http://proxy.example:8080", enabled=False)

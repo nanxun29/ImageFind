@@ -17,9 +17,10 @@ for(const viewport of [{width:320,height:640},{width:390,height:844},{width:844,
   await stage.locator('video').evaluate(v=>v.dispatchEvent(new Event('waiting')));
   const status=page.getByRole('status',{name:'加载中'});await expect(status).toBeVisible();
   const frame=await stage.boundingBox(),s=await status.boundingBox(),h=await stage.locator('.player-controls>header').boundingBox(),f=await stage.locator('.player-controls>footer').boundingBox();
+  const diagnostic=JSON.stringify({frame,s,h,f,style:await status.evaluate(el=>{const css=getComputedStyle(el);return {height:css.height,minHeight:css.minHeight,padding:css.padding,fontSize:css.fontSize,lineHeight:css.lineHeight,children:[...el.children].map(child=>({tag:child.tagName,height:child.getBoundingClientRect().height,display:getComputedStyle(child).display}))}})});
   expect(frame!.width/frame!.height).toBeCloseTo(16/9,2);
   expect(s!.y).toBeGreaterThanOrEqual(h!.y+h!.height-1);
-  expect(s!.y+s!.height).toBeLessThanOrEqual(f!.y+1);
+  expect(s!.y+s!.height,diagnostic).toBeLessThanOrEqual(f!.y+1);
   expect(f!.y+f!.height).toBeLessThanOrEqual(frame!.y+frame!.height);
   expect(frame!.y+frame!.height-f!.y-f!.height).toBeLessThanOrEqual(1);
   for(const item of await stage.locator('.player-control-row>button:visible,.player-time').all()){

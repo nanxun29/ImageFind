@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.imagefind.mobile.TransferSchedulingTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-10-23T07:10:38.337Z" hostname="192" time="0.022">
+  <properties/>
+  <testcase name="repairOnlyMissingForegroundJobOnce" classname="com.imagefind.mobile.TransferSchedulingTest" time="0.008"/>
+  <testcase name="foregroundStartsImmediatelyAndBackgroundRequiresHandoff" classname="com.imagefind.mobile.TransferSchedulingTest" time="0.001"/>
+  <testcase name="oldIdleSnapshotCannotFinishNewBackgroundLease" classname="com.imagefind.mobile.TransferSchedulingTest" time="0.001"/>
+  <testcase name="waitingIsNotAnInterruptionAndFailurePersistsUntilResume" classname="com.imagefind.mobile.TransferSchedulingTest" time="0.005"/>
+  <testcase name="vpnNeverBindsPhysicalLan" classname="com.imagefind.mobile.TransferSchedulingTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

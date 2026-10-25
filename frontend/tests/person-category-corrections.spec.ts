@@ -1,6 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';
 import {fixtures} from './fixtures/quality-support';
 import {mkdir} from 'node:fs/promises';
+test.beforeEach(async({page})=>{await page.route('**/api/v1/videos/page?*',route=>route.fulfill({status:404,json:{detail:'legacy fixture'}}))});
 async function navigate(page:Page,name:string){
  if((page.viewportSize()?.width||1440)<=720){await page.getByRole('button',{name:'打开我的菜单'}).click();await page.getByRole('dialog').getByRole('button',{name,exact:true}).click()}
  else await page.locator('.sidebar').getByRole('button',{name:new RegExp(`^${name}(?:，|$)`)}).click();

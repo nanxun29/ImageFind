@@ -57,7 +57,7 @@ LEGACY_CONSTRAINT_DIGESTS = {
         "cbf305260f58761eb2d889b3601398777abbc95399dd52eb8fb9c0a43b4e2f78",
         "3783e4c32c75147d20888ad3c3739d1a4662e5b7cd889b192c0ec3d77ca0d458",
         "3f27c2db264cd09307ec97c53ce0b0464acb3982cd9eb48c52ddde15d8061f80",
-    }
+    },
 }
 
 # The shared pin file no longer carries the former speech-only WebRTC VAD
@@ -224,9 +224,7 @@ class AIDependencyManager:
         if self._stamp().get("schema") != 2:
             return False
         legacy_constraints = str(record.get("constraints_sha256") or "")
-        if legacy_constraints not in LEGACY_CONSTRAINT_DIGESTS.get(
-            expected["constraints_sha256"], set()
-        ):
+        if legacy_constraints not in LEGACY_CONSTRAINT_DIGESTS.get(expected["constraints_sha256"], set()):
             return False
         legacy_requirements = _sha256(self._requirements(component))
         if (
@@ -246,9 +244,7 @@ class AIDependencyManager:
         if self._stamp().get("schema") != AI_RUNTIME_SCHEMA:
             return False
         prior_constraints = str(record.get("constraints_sha256") or "")
-        allowed = COMPATIBLE_COMPONENT_CONSTRAINT_DIGESTS.get(
-            expected["constraints_sha256"], {}
-        ).get(component, set())
+        allowed = COMPATIBLE_COMPONENT_CONSTRAINT_DIGESTS.get(expected["constraints_sha256"], {}).get(component, set())
         if (
             prior_constraints not in allowed
             or record.get("digest_format") != expected["digest_format"]
@@ -278,16 +274,11 @@ class AIDependencyManager:
 
         if not providers:
             return False
-        requirements = {
-            line for provider in providers for line in _requirements_lines(self._requirements(provider))
-        }
-        no_dependencies = {
-            value for provider in providers for value in AI_NO_DEPENDENCIES.get(provider, ())
-        }
-        return (
-            set(_requirements_lines(self._requirements(component))).issubset(requirements)
-            and set(AI_NO_DEPENDENCIES.get(component, ())).issubset(no_dependencies)
-        )
+        requirements = {line for provider in providers for line in _requirements_lines(self._requirements(provider))}
+        no_dependencies = {value for provider in providers for value in AI_NO_DEPENDENCIES.get(provider, ())}
+        return set(_requirements_lines(self._requirements(component))).issubset(requirements) and set(
+            AI_NO_DEPENDENCIES.get(component, ())
+        ).issubset(no_dependencies)
 
     def _ready(self, component: str) -> bool:
         if not self.current.is_dir():
@@ -298,11 +289,7 @@ class AIDependencyManager:
             return False
         if self._record_ready(component, expected):
             return True
-        providers = [
-            candidate
-            for candidate in AI_IMPORTS
-            if candidate != component and self._record_ready(candidate)
-        ]
+        providers = [candidate for candidate in AI_IMPORTS if candidate != component and self._record_ready(candidate)]
         return self._covered_by(component, providers)
 
     def _current_size(self) -> int:
@@ -325,10 +312,7 @@ class AIDependencyManager:
                 for component in AI_IMPORTS
             }
         if not self.managed:
-            return {
-                component: {"state": "external", "version": None, "size_bytes": 0}
-                for component in AI_IMPORTS
-            }
+            return {component: {"state": "external", "version": None, "size_bytes": 0} for component in AI_IMPORTS}
         result = {}
         shared_size = self._current_size()
         for component in AI_IMPORTS:
@@ -338,13 +322,9 @@ class AIDependencyManager:
             expected = self._component_lock(component)
             result[component] = {
                 "state": transient.get("state") or ("ready" if ready else "missing"),
-                "version": (record.get("runtime_version") or self._stamp().get("runtime_version"))
-                if ready
-                else None,
+                "version": (record.get("runtime_version") or self._stamp().get("runtime_version")) if ready else None,
                 "digest": (record.get("digest") or expected["digest"]) if ready else expected["digest"],
-                "python_abi": (record.get("python_abi") or expected["python_abi"])
-                if ready
-                else self._python_abi(),
+                "python_abi": (record.get("python_abi") or expected["python_abi"]) if ready else self._python_abi(),
                 "size_bytes": shared_size if ready else 0,
                 "error": transient.get("error"),
             }
@@ -755,9 +735,7 @@ class RuntimeToolManager:
                     if member is None:
                         raise RuntimeError(f"运行时工具包缺少 {name}")
                     source = (
-                        archive.extractfile(member)
-                        if isinstance(archive, tarfile.TarFile)
-                        else archive.open(member)
+                        archive.extractfile(member) if isinstance(archive, tarfile.TarFile) else archive.open(member)
                     )
                     if source is None:
                         raise RuntimeError(f"运行时工具包无法读取 {name}")

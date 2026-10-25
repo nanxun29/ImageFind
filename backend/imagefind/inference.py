@@ -14,7 +14,7 @@ from typing import Any
 from .accelerator import AcceleratorService
 from .ai import EmbeddingService, FaceService, ModelUnavailable, OcrService
 from .config import Settings
-from .search_timing import interactive, measure, cancellation
+from .search_timing import cancellation, interactive, measure
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def _worker(connection: Connection, settings: Settings, idle_seconds: float) -> 
 class InferenceGate:
     """Non-preemptive interactive priority, FIFO per class, bounded starvation."""
 
-    def __init__(self, max_interactive=2, queue_timeout=10.):
+    def __init__(self, max_interactive=2, queue_timeout=10.0):
         self.max_interactive = max_interactive
         self.queue_timeout = queue_timeout
         self._condition = threading.Condition()
@@ -133,7 +133,7 @@ class InferenceGate:
                     self._busy = True
                     self._streak = self._streak + 1 if priority == 0 else 0
                     return self
-                self._condition.wait(.1)
+                self._condition.wait(0.1)
 
     def __exit__(self, *args):
         with self._condition:
@@ -155,7 +155,7 @@ class InferenceSupervisor:
     ):
         self.settings = settings
         self.governor = governor
-        self._cooldown_until = 0.
+        self._cooldown_until = 0.0
         self._loaded = set()
         self._snapshot = {"phase": "idle"}
         self.accelerator = accelerator
@@ -179,7 +179,7 @@ class InferenceSupervisor:
                 logger.error("inference_reap_failed pid=%s", process.pid)
                 return False
         if process is not None:
-            process.join(timeout=.2)
+            process.join(timeout=0.2)
             logger.info("inference_reaped pid=%s", process.pid)
         if self._connection is not None:
             self._connection.close()
@@ -192,7 +192,11 @@ class InferenceSupervisor:
             return True
         sample, policy = self.governor.sample(), self.governor.policy()
         absolute = policy.memory_reserve_mb * 1024**2
-        floor = max(absolute + 2 * 1024**3, sample["memory_total_bytes"] * policy.memory_reserve_percent / 100) if cold else max(absolute, 1024**3)
+        floor = (
+            max(absolute + 2 * 1024**3, sample["memory_total_bytes"] * policy.memory_reserve_percent / 100)
+            if cold
+            else max(absolute, 1024**3)
+        )
         return not sample["memory_total_bytes"] or sample["memory_available_bytes"] >= floor
 
     def _ensure(self) -> Connection:
@@ -236,20 +240,29 @@ class InferenceSupervisor:
         if self._snapshot.get("phase") == "reap_failed":
             if not self._discard():
                 raise InferenceBusy("旧推理进程尚未退出，请稍后重试")
-        component = "text" if operation == "encode_text" else "image" if operation.startswith("encode_image") else operation
+        component = (
+            "text" if operation == "encode_text" else "image" if operation.startswith("encode_image") else operation
+        )
         cold = not self._process or not self._process.is_alive() or component not in self._loaded
         if not self._memory_ok(cold=cold):
             raise InferenceBusy("可用内存不足，请稍后主动重试")
         request_id, started = uuid.uuid4().hex, time.monotonic()
         self._snapshot = {"phase": "loading" if cold else "inference", "request_id": request_id, "operation": operation}
-        deadline = started + (min(120., self.response_timeout) if cold else min(30., self.response_timeout))
+        deadline = started + (min(120.0, self.response_timeout) if cold else min(30.0, self.response_timeout))
         low_samples = 0
         next_sample = started
         try:
             connection = self._ensure()
-            logger.info("inference_start request=%s pid=%s operation=%s cold=%s resource=%s", request_id, self._process.pid, operation, cold, self.governor.sample() if self.governor else {})
+            logger.info(
+                "inference_start request=%s pid=%s operation=%s cold=%s resource=%s",
+                request_id,
+                self._process.pid,
+                operation,
+                cold,
+                self.governor.sample() if self.governor else {},
+            )
             connection.send({"id": request_id, "operation": operation, **payload})
-            while not connection.poll(.1):
+            while not connection.poll(0.1):
                 event = cancellation.get()
                 if event is not None and event.is_set():
                     raise InferenceCancelled("搜索已取消")
@@ -258,7 +271,7 @@ class InferenceSupervisor:
                     raise TimeoutError("AI 推理超时，请稍后主动重试")
                 if now >= next_sample:
                     low_samples = low_samples + 1 if not self._memory_ok() else 0
-                    next_sample = now + max(1., getattr(self.settings, "resource_sample_seconds", 1.))
+                    next_sample = now + max(1.0, getattr(self.settings, "resource_sample_seconds", 1.0))
                     if low_samples >= 2:
                         raise InferenceBusy("推理期间可用内存不足，已停止推理")
             response = connection.recv()
@@ -276,7 +289,15 @@ class InferenceSupervisor:
             if response.get("error_type") == "ModelUnavailable":
                 raise ModelUnavailable(str(response.get("error") or "模型不可用"))
             raise RuntimeError("AI 推理失败，请查看服务日志")
-        except (TimeoutError, EOFError, BrokenPipeError, OSError, InferenceBusy, InferenceCancelled, RuntimeError) as exc:
+        except (
+            TimeoutError,
+            EOFError,
+            BrokenPipeError,
+            OSError,
+            InferenceBusy,
+            InferenceCancelled,
+            RuntimeError,
+        ) as exc:
             self._cooldown_until = time.monotonic() + 60
             self._discard()
             if isinstance(exc, (EOFError, BrokenPipeError, OSError)) and not isinstance(exc, TimeoutError):
@@ -285,7 +306,7 @@ class InferenceSupervisor:
         finally:
             if self._snapshot.get("phase") != "reap_failed":
                 self._snapshot = {"phase": "idle"}
-            logger.info("inference_end request=%s elapsed_ms=%.1f", request_id, (time.monotonic()-started)*1000)
+            logger.info("inference_end request=%s elapsed_ms=%.1f", request_id, (time.monotonic() - started) * 1000)
 
     def reset(self, component: str) -> None:
         with self._guard:
@@ -302,9 +323,13 @@ class InferenceSupervisor:
     def status(self) -> dict[str, Any]:
         # Never acquire the inference gate for diagnostics.
         process = self._process
-        return {**self._snapshot, "running": bool(process and process.is_alive()),
-                "pid": process.pid if process else None, "idle_timeout_seconds": self.idle_seconds,
-                "cooldown_seconds": max(0, round(self._cooldown_until-time.monotonic()))}
+        return {
+            **self._snapshot,
+            "running": bool(process and process.is_alive()),
+            "pid": process.pid if process else None,
+            "idle_timeout_seconds": self.idle_seconds,
+            "cooldown_seconds": max(0, round(self._cooldown_until - time.monotonic())),
+        }
 
 
 class IsolatedEmbeddingService(EmbeddingService):

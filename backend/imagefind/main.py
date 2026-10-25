@@ -6,6 +6,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -22,15 +23,17 @@ from . import __version__
 
 def create_app(settings=None):
     from fastapi import FastAPI
-    from fastapi.responses import HTMLResponse, Response
+    from fastapi.responses import FileResponse, HTMLResponse, Response
+    from starlette.concurrency import run_in_threadpool
 
     from .api import router
-    from .direct_transfer_api import router as direct_transfer_router
     from .config import get_settings
     from .container import Services
     from .diagnostics import ObservabilityMiddleware
-    from .storage_locations import StorageGateMiddleware
+    from .direct_transfer_api import router as direct_transfer_router
     from .gateway import GatewayMountMiddleware
+    from .request_limits import AuthenticationBodyLimitMiddleware
+    from .storage_locations import StorageGateMiddleware
     from .webdav import api_router as webdav_api_router
     from .webdav import router as webdav_router
 
@@ -60,6 +63,7 @@ def create_app(settings=None):
     app.include_router(webdav_api_router)
     app.include_router(webdav_router)
     app.add_middleware(StorageGateMiddleware, gate=services.storage_gate)
+    app.add_middleware(AuthenticationBodyLimitMiddleware)
     app.add_middleware(
         GatewayMountMiddleware,
         socket_path=settings.gateway_socket,
@@ -76,10 +80,10 @@ def create_app(settings=None):
             candidate = (frontend / asset_path).resolve()
             if frontend not in candidate.parents or not candidate.is_file():
                 candidate = frontend / "index.html"
-            content = candidate.read_bytes()
             media_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
             headers: dict[str, str] = {}
             if candidate.name == "index.html":
+                content = await run_in_threadpool(candidate.read_bytes)
                 root_path = request.scope.get("root_path", "").rstrip("/")
                 app_base = f"{root_path}/" if root_path else "/"
                 access_mode = "gateway" if root_path else "direct"
@@ -91,7 +95,19 @@ def create_app(settings=None):
                 ).encode()
                 content = content.replace(b"</head>", runtime + b"</head>", 1)
                 headers["Cache-Control"] = "no-store"
-            return Response(content=content, media_type=media_type, headers=headers)
+                return Response(content=content, media_type=media_type, headers=headers)
+            if candidate.parent == frontend / "assets" and re.search(r"-[A-Za-z0-9_-]{8,}\.", candidate.name):
+                headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                headers["Cache-Control"] = "no-cache"
+            response = FileResponse(candidate, media_type=media_type, headers=headers)
+            # FileResponse supplies Last-Modified/ETag; answer conditional requests
+            # before opening the file, while preserving Range support.
+            stat = await run_in_threadpool(candidate.stat)
+            response.set_stat_headers(stat)
+            if request.headers.get("if-none-match") == response.headers.get("etag"):
+                return Response(status_code=304, headers=dict(response.headers))
+            return response
     else:
 
         @app.get("/", include_in_schema=False)
@@ -156,7 +172,7 @@ def serve(settings) -> None:
         config = uvicorn.Config(
             create_app(settings),
             log_level="info",
-            forwarded_allow_ips="127.0.0.1",
+            forwarded_allow_ips=settings.trusted_proxy_ips,
         )
         uvicorn.Server(config).run(sockets=listeners)
     finally:
@@ -192,9 +208,9 @@ def enroll_postgres(token: str | None = None, *, settings=None, force: bool = Fa
     token = (token or "").strip()
     if "\n" in token or len(token) < 20 or len(token) > 256:
         raise ValueError("PostgreSQL 应用接入令牌长度需为 20-256 个字符且不能包含换行")
-    payload = json.dumps(
-        {"appId": "imagefind", "displayName": "ImageFind", "requestedExtensions": ["vector"]}
-    ).encode("utf-8")
+    payload = json.dumps({"appId": "imagefind", "displayName": "ImageFind", "requestedExtensions": ["vector"]}).encode(
+        "utf-8"
+    )
     request = urllib.request.Request(
         "http://127.0.0.1:15433/internal/v1/enroll",
         data=payload,

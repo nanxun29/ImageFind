@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api.dart';
 import '../models.dart';
@@ -109,7 +110,10 @@ class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
         await ref
             .read(apiProvider)
             .updateVideoMetadata(widget.videoId, changes);
-      if (mounted) Navigator.pop(context, changes.isNotEmpty);
+      if (mounted) {
+        if (changes.isNotEmpty) showMessage(context, '资料已保存');
+        Navigator.pop(context, changes.isNotEmpty);
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {
@@ -370,7 +374,10 @@ class _VideoCollectionScreenState extends ConsumerState<VideoCollectionScreen> {
             collectionId!,
             parentId: parentId,
           );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        showMessage(context, '已加入合集');
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     } finally {

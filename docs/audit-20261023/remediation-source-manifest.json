@@ -1,0 +1,212 @@
+{
+  "date": "2026-10-24",
+  "git_head": "8569868afd0efc4d5772bbefff467efd3e21e4bb",
+  "state": "uncommitted remediation working tree",
+  "files": [
+    {
+      "path": "backend/imagefind/api.py",
+      "sha256": "1461ff2cf453fe4544ab9ba76fe1823cfbf93f000fe5ff7f159feb7ebe0dec7d"
+    },
+    {
+      "path": "backend/imagefind/config.py",
+      "sha256": "102a7ffe486fd1299899cba648b031cc990789c7b71b8e9cf73ea9b616adfe04"
+    },
+    {
+      "path": "backend/imagefind/diagnostics.py",
+      "sha256": "e81e6b8a4f628cf1af1cbfcc2aa764403abb04cc0e8fab7ea93c077867d44ec2"
+    },
+    {
+      "path": "backend/imagefind/main.py",
+      "sha256": "880113840fbf10fa1c617220bcac98a52f4ce874b1405bfc23e4561efec51384"
+    },
+    {
+      "path": "backend/imagefind/request_limits.py",
+      "sha256": "e80a275c49f578466189f18cc9d3fbcafea726948f139ec5cb8593b52b74c437"
+    },
+    {
+      "path": "frontend/package-lock.json",
+      "sha256": "d325008826bbfc71a1c54391267be8d394a42701a026bf0b569a461ae1cfc219"
+    },
+    {
+      "path": "frontend/package.json",
+      "sha256": "8fe02c451a5ba197d7e5e4a4f0bec2150057c303d24aa409c7ae43cd7cf0c437"
+    },
+    {
+      "path": "frontend/src/App.tsx",
+      "sha256": "844f06d18c214afdefcb42dc08a1be1fddbf2771f41eafe394bf82a69856dadc"
+    },
+    {
+      "path": "frontend/src/components/MediaBrowser.tsx",
+      "sha256": "0c241ea0833b12a137402c0cc475140db23900cd8fb458b4ed67c72607c854d9"
+    },
+    {
+      "path": "frontend/src/components/MediaReadiness.tsx",
+      "sha256": "b57d7f1d2a52a560aef712295d44afe8f38487167cd0cdb531a973b97399fd23"
+    },
+    {
+      "path": "frontend/src/components/PersonManagement.tsx",
+      "sha256": "27412070c900c5c70dd77bfb362e7091ff2777810d64fdc0f28b979d55e14fb4"
+    },
+    {
+      "path": "frontend/src/components/PlaybackInformation.tsx",
+      "sha256": "6be40f9a39bd6ca3e471b3b1b9cec10b9a7486fb701e9df464e2f5970667cb08"
+    },
+    {
+      "path": "frontend/src/components/TagExamplesEditor.tsx",
+      "sha256": "e7373d2536bf43a8b6c80fe761926b56b6c984b44c95f639e14b78a3fa2771d9"
+    },
+    {
+      "path": "frontend/src/components/ui/CoverDialog.tsx",
+      "sha256": "f2e48756736179695def36d2027f83fa9d2469be547c7a13d222e1ba308b9484"
+    },
+    {
+      "path": "frontend/src/components/ui/VideoOrganizeDialog.tsx",
+      "sha256": "d0e2dbac181ed8fc04b471e05fa2219c0aabb9572f4daf118a09f9441c5431d8"
+    },
+    {
+      "path": "frontend/src/controls.css",
+      "sha256": "474c63bf8c10be8a5edadf9924faa7724f3612661b8fe02ea5fd7c29257bfd63"
+    },
+    {
+      "path": "frontend/src/copy.ts",
+      "sha256": "9a6e65ae974923b2b32cd848764efefd290ecedfb54f72ae1bc378ed143d1bda"
+    },
+    {
+      "path": "frontend/src/hooks/useDirectoryPage.ts",
+      "sha256": "699ede03b643358c936015f7a38cdc58b30102800f6d3c5057de91ce2663ea2a"
+    },
+    {
+      "path": "frontend/src/organizeApi.ts",
+      "sha256": "25d947e92306abe627698974463bd239cebd474dfeeda3adc53198b3e6d252a2"
+    },
+    {
+      "path": "frontend/src/pages.css",
+      "sha256": "f75f81f0e12ad00bf51c1e8fd4044614af63edf5112dd900b9d23bac0eef777f"
+    },
+    {
+      "path": "frontend/tests/auto-load.spec.ts",
+      "sha256": "96244dcf8d02a473c09d70b337e35eaaf8f4f29f1fceabb72269bab02aef0cee"
+    },
+    {
+      "path": "frontend/tests/fixtures/organize.html",
+      "sha256": "fb5ac13b12b3d017e6af117031822c9f67a53af273766ce65f0b07121100df1e"
+    },
+    {
+      "path": "frontend/tests/fixtures/organize.tsx",
+      "sha256": "925ed55f28543f2271b7bfb0426295d9564f4a4be086f62645ab5071300d874c"
+    },
+    {
+      "path": "frontend/tests/library-workflows.spec.ts",
+      "sha256": "44decf1e9d6921b6f0545b70390e99103d493b03beb5594020e8b5248b92ad01"
+    },
+    {
+      "path": "frontend/tests/media-player-fixes.spec.ts",
+      "sha256": "c575859fc7296976b0747c7ab314f248f338b9354ff375428fa2f36d4d7f91c2"
+    },
+    {
+      "path": "frontend/tests/person-category-corrections.spec.ts",
+      "sha256": "63a83f30205585353f6c688ed0deae05069e5a0f0d9385d0893961de263681b1"
+    },
+    {
+      "path": "frontend/tests/product-recovery.spec.ts",
+      "sha256": "dadcb6e88231ff1bbdb19976d438eb4304b5784c50a7a766a04475512e782120"
+    },
+    {
+      "path": "frontend/tests/ui-hardening.spec.ts",
+      "sha256": "ec3f44d7bd04b032ea44b9743fba194daabdc6d566b926f39b0607f70968a22c"
+    },
+    {
+      "path": "frontend/tests/ui.spec.ts",
+      "sha256": "fa76fa45073c8c090b17ba299e154079bca40db4efb8fad1ce718c7df5053204"
+    },
+    {
+      "path": "mobile/android/app/build.gradle.kts",
+      "sha256": "22a901b182d52f915c6e808310e01ef7f65c3eeab78d38de175333f1a765704b"
+    },
+    {
+      "path": "mobile/lib/src/api.dart",
+      "sha256": "9b42b094c56b0b13e515e800c13632092554bf7db590bd25baa9d0c4a29230ba"
+    },
+    {
+      "path": "mobile/lib/src/media_readiness.dart",
+      "sha256": "e0cfb07ce2b2064ffe72f732f60c7df587e8dfda235d2c8aab17a35026f7b047"
+    },
+    {
+      "path": "mobile/lib/src/screens/core_screens.dart",
+      "sha256": "bc32afed9b0197f1d060d9ac06e7718b89c78aa7047ed459855509b0f8dd8951"
+    },
+    {
+      "path": "mobile/lib/src/screens/workbench_screens.dart",
+      "sha256": "0f52d4f27031fbd037726f3b71c48e5980c8f90acafa870de6765507d44eb111"
+    },
+    {
+      "path": "mobile/lib/src/state.dart",
+      "sha256": "2aded5b053973392845ba6eee33a7cc010920b4d2d90907e307d576b199811bc"
+    },
+    {
+      "path": "mobile/test/catalog_optimization_test.dart",
+      "sha256": "28a97dead197591129461aef7f834bed3485e98f79cb377081c166abbe635788"
+    },
+    {
+      "path": "mobile/test/home_feed_test.dart",
+      "sha256": "7bac26ee0f9e206ae7fcf624c8564dafbcd8a3fb55918317ed7d4d394cce70d6"
+    },
+    {
+      "path": "mobile/test/media_readiness_test.dart",
+      "sha256": "bcff16a35f04007d5b3dbed52999a1173f52860d97153445136c27002a5696df"
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "f2ed46f16595de6773b7fd96e9eec2c2d2433b04f1834923af90fdbea5bf44c0"
+    },
+    {
+      "path": "requirements/runtime-ai/constraints-cp312.txt",
+      "sha256": "010d209d3f62ef9d96d630e1ccad0802560618a6233367f392935de068885174"
+    },
+    {
+      "path": "requirements/runtime-core.txt",
+      "sha256": "76c0daa53df40c30fc3a247b925828757eb68d80e050fa33b5eea8c09331a231"
+    },
+    {
+      "path": "tests/test_catalog_pagination.py",
+      "sha256": "2b73738f802e8b0a942049b16223e5b1676cb40ee90db863d87a8c2a7561ae0f"
+    },
+    {
+      "path": "tests/test_cover_workflow.py",
+      "sha256": "087129d13774433cd80baf0a4b08c862e5c7d5b19af62399be5e0eaaafc0d7c7"
+    },
+    {
+      "path": "tests/test_direct_access.py",
+      "sha256": "45295c58fa4e5549fc00dbe8eb68ed102effa7eb65e5327feeb69052621cbf42"
+    },
+    {
+      "path": "tests/test_direct_transfers.py",
+      "sha256": "f1b84329af372175b1172f3101eec451b6fc8c3019e05e4e58aef53c8b2fede1"
+    },
+    {
+      "path": "tests/test_io_governor_remote_cache.py",
+      "sha256": "6d1201d6f0b5d358941d09ac6c646db594d72ccf5c8cf452e74f7ba74098b650"
+    },
+    {
+      "path": "tests/test_library_workflows.py",
+      "sha256": "5a071d607ca938a3aa7241570607efc9f1aca51c67532506b7e3ad8c273c60c3"
+    },
+    {
+      "path": "tests/test_recognition_and_covers.py",
+      "sha256": "48da6f43885680c859b572440a9c5efa9ee6ad0ceec4990339291b4bec4f4a9d"
+    },
+    {
+      "path": "tests/test_remediation.py",
+      "sha256": "de9b3a0730d7519bd8a1122e6cd68836f3c3d333803676c9bdeb9501d491baff"
+    },
+    {
+      "path": "tests/test_runtime.py",
+      "sha256": "230ce49cada79e37737d973cd388b8ab7d4839c9acb6637374a82c75a91df758"
+    },
+    {
+      "path": "tests/test_storage_locations_content.py",
+      "sha256": "25a0acc2906a5fe9a826284701073914263b95b2ac256700f3299430115a3d9f"
+    }
+  ],
+  "source_tree_sha256": "07a423622dca917865e0c08ee6c10f1e923bbededdd817ed4cdc975b689c751e"
+}

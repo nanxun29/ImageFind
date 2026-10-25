@@ -84,7 +84,7 @@ for(const width of [320,390,768,1440])test(`player fixes: menus, source switch a
   expect(await media.evaluate(v=>v.src)).toContain('mode=proxy');
   await openPlayerSetting(page,'画面设置');await page.getByRole('menuitemradio',{name:'拉伸',exact:true}).click();await expect(media).toHaveCSS('object-fit','fill');
   await page.getByRole('menuitemradio',{name:'铺满',exact:true}).click();await expect(media).toHaveCSS('object-fit','cover');
-  await page.getByRole('menuitemradio',{name:'自定义',exact:true}).click();await page.getByRole('slider',{name:'缩放',exact:true}).fill('1.5');await expect(media).not.toHaveCSS('transform','none');
+  await page.getByRole('menuitemradio',{name:'自定义',exact:true}).click();await page.getByRole('slider',{name:'缩放',exact:true}).fill('1.5');await expect(page.locator('.player-picture-plane')).not.toHaveCSS('transform','none');
   await mkdir('../dist/media-player-fixes',{recursive:true});await page.screenshot({path:`../dist/media-player-fixes/player-${width}.png`});
 });
 
@@ -93,7 +93,7 @@ for(const width of [390,1440])test(`player fixes: return preserves long feed and
   if(width<720){await page.getByRole('banner').getByRole('button',{name:'筛选与管理',exact:true}).click();await page.getByRole('button',{name:'单列',exact:true}).click();await page.getByRole('button',{name:'关闭',exact:true}).click();await expect(page.locator('.mobile-home-grid')).toHaveCSS('grid-template-columns',/^[\d.]+px$/)}
   else await page.locator('.sidebar .nav-item-3').click();
   const cards=width<720?page.locator('.mobile-home-grid .video-card'):page.locator('.browser-card');
-  if(width>=720)await page.getByRole('button',{name:'加载更多',exact:true}).click();
+  if(width>=720)await page.locator('.media-browser .auto-load-more').scrollIntoViewIfNeeded();
   else {await page.locator('.content').evaluate(el=>{el.scrollTop=el.scrollHeight});await expect.poll(()=>cards.count()).toBeGreaterThan(24)}
   await expect.poll(()=>cards.count()).toBeGreaterThan(24);
   const count=await cards.count();
@@ -104,14 +104,14 @@ for(const width of [390,1440])test(`player fixes: return preserves long feed and
   await expect.poll(()=>page.evaluate(()=>innerWidth<720?document.querySelector('.content')!.scrollTop:scrollY)).toBeCloseTo(before,0);
   expect(await cards.count()).toBe(count);
   if(width<720){await page.locator('.content').evaluate(el=>{el.scrollTop=el.scrollHeight});await expect.poll(()=>cards.count()).toBeGreaterThan(count)}
-  else {await page.getByRole('button',{name:'加载更多',exact:true}).click();await expect.poll(()=>cards.count()).toBeGreaterThan(count)}
+  else {await page.locator('.media-browser .auto-load-more').scrollIntoViewIfNeeded();await expect.poll(()=>cards.count()).toBeGreaterThan(count)}
 });
 
 test('player fixes: collection episodes replace player entry and disable endpoints',async({page})=>{
   await fixtures(page,true);await page.goto('/');await page.locator('.sidebar .nav-item-4').click();
   await page.locator('.collection-grid .collection').first().click();
   await page.locator('.collection-preview-page .video-card').first().click();
-  await expect(page.getByRole('button',{name:'上一集',exact:true})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'上一集',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'下一集',exact:true}).click();await expect(page.locator('.player-title h1')).toHaveText('测试视频 1');
   await page.getByRole('button',{name:'下一集',exact:true}).click();await expect(page.locator('.player-title h1')).toHaveText('测试视频 2');
   await expect(page.getByRole('button',{name:'下一集',exact:true})).toBeDisabled();
@@ -241,7 +241,7 @@ for(const width of [320,360,390,430,844])test(`compact footer touch targets and 
   await expect(page.locator('video')).toHaveJSProperty('paused',false);
   await row.getByRole('button',{name:'暂停',exact:true}).tap();
   await expect(page.locator('video')).toHaveJSProperty('paused',true);
-  await expect(row.getByRole('button')).toHaveCount(4);
+  await expect(row.getByRole('button')).toHaveCount(5);
   const rects=await row.locator('button:visible,.player-time').evaluateAll(items=>items.map(item=>{const r=item.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,button:item.tagName==='BUTTON'}}));
   for(const r of rects){expect(r.x).toBeGreaterThanOrEqual(0);expect(r.x+r.width).toBeLessThanOrEqual(width);if(r.button){expect(r.width).toBeGreaterThanOrEqual(44);expect(r.height).toBeGreaterThanOrEqual(44)}}
   const sorted=rects.sort((a,b)=>a.x-b.x);for(let i=1;i<sorted.length;i++)expect(sorted[i].x).toBeGreaterThanOrEqual(sorted[i-1].x+sorted[i-1].width-1);

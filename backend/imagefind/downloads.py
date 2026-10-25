@@ -37,6 +37,7 @@ class DownloadService:
 
     def __init__(self, db: Database, settings, jobs: JobQueue, storage: StorageService, secrets=None):
         from .download_proxy import DownloadProxy
+
         self.proxy = DownloadProxy(db, secrets or getattr(getattr(storage, "sources", None), "secrets", None))
         self._rates = TransferRates()
         self.db = db
@@ -140,7 +141,6 @@ class DownloadService:
                 "--follow-torrent=mem",
                 "--seed-time=0",
                 "--file-allocation=none",
-
                 f"--dir={self.settings.download_staging_dir}",
             ]
             self._process = subprocess.Popen(
@@ -150,7 +150,11 @@ class DownloadService:
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
                 preexec_fn=self._demote,
-                env={key: value for key, value in os.environ.items() if key.lower() not in {"http_proxy", "https_proxy", "ftp_proxy", "all_proxy"}},
+                env={
+                    key: value
+                    for key, value in os.environ.items()
+                    if key.lower() not in {"http_proxy", "https_proxy", "ftp_proxy", "all_proxy"}
+                },
             )
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
@@ -255,7 +259,9 @@ class DownloadService:
             conn.execute("UPDATE downloads SET job_id=? WHERE id=?", (job_id, task_id))
         return self.get(task_id)
 
-    def create_torrent(self, content: bytes, filename: str, source_id: str, relative_path: str = "", proxy: dict | None = None) -> dict:
+    def create_torrent(
+        self, content: bytes, filename: str, source_id: str, relative_path: str = "", proxy: dict | None = None
+    ) -> dict:
         if not content or len(content) > 100 * 1024**2:
             raise ValueError("Torrent 文件必须小于 100 MiB")
         self.storage.require_writable(source_id)
@@ -417,7 +423,7 @@ class DownloadService:
         gid = row.get("gid")
         if gid:
             try:
-                self._rpc('aria2.tellStatus', [gid, ['status']])
+                self._rpc("aria2.tellStatus", [gid, ["status"]])
             except RuntimeError:
                 gid = None
         if not gid:
@@ -530,8 +536,8 @@ class DownloadService:
 
     def set_proxy(self, download_id: str, body: dict) -> dict:
         row = self._row(download_id)
-        if row['status'] not in {'paused', 'queued', 'failed'}:
-            raise ValueError('请先暂停下载，再修改代理')
+        if row["status"] not in {"paused", "queued", "failed"}:
+            raise ValueError("请先暂停下载，再修改代理")
         self.proxy.save(body, download_id)
         return self.get(download_id)
 
@@ -558,14 +564,14 @@ class DownloadService:
         if row.get("gid"):
             self._start()
             try:
-                self._rpc("aria2.tellStatus", [row["gid"], ['status']])
+                self._rpc("aria2.tellStatus", [row["gid"], ["status"]])
             except RuntimeError:
-                row['gid'] = None
-                self._set_status(download_id, 'paused', gid=None)
-            if row.get('gid'):
+                row["gid"] = None
+                self._set_status(download_id, "paused", gid=None)
+            if row.get("gid"):
                 self._rpc("aria2.changeOption", [row["gid"], self.proxy.options(download_id)])
                 self._rpc("aria2.unpause", [row["gid"]])
-        if not row.get('gid'):
+        if not row.get("gid"):
             job_id = self.jobs.enqueue(
                 "aria2_download", {"download_id": download_id}, dedupe_key=f"download:{download_id}"
             )

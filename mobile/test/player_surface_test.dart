@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -125,7 +126,8 @@ void main() {
       expect(bounds.contains(fullscreen.center), isTrue);
       final play = tester.getRect(find.byTooltip('播放'));
       final slider = tester.getRect(find.byType(Slider));
-      expect(play.bottom, lessThanOrEqualTo(slider.top));
+      expect(play.top, greaterThanOrEqualTo(slider.bottom));
+      expect(bounds.contains(play.center), isTrue);
       await tester.tap(find.byTooltip('全屏'));
       expect(full, isTrue);
       await tester.tap(find.byTooltip('播放设置'));
@@ -319,16 +321,11 @@ void main() {
           ),
         ),
       );
-      expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (w) => w is IconButton && w.tooltip == '上一集',
-              ),
-            )
-            .onPressed,
-        isNull,
-      );
+      expect(find.byTooltip('上一集'), findsNothing);
+      final playRect = tester.getRect(find.byTooltip('播放'));
+      final nextRect = tester.getRect(find.byTooltip('下一集'));
+      expect(nextRect.left, greaterThanOrEqualTo(playRect.right));
+      expect(nextRect.center.dy, playRect.center.dy);
       await tester.tap(find.byTooltip('下一集'));
       expect(next, 1);
       await tester.tap(find.byTooltip('播放设置'));
@@ -413,6 +410,24 @@ void main() {
       final controller = FakeVideoController();
       final seeks = <Duration>[];
       final rates = <double>[];
+      final levels = <double>[];
+      final displayCalls = <MethodCall>[];
+      const display = MethodChannel('imagefind/display');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(display, (
+        call,
+      ) async {
+        displayCalls.add(call);
+        return call.method == 'brightness' ? .5 : null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          display,
+          null,
+        ),
+      );
+      when(() => player.setVolume(any())).thenAnswer((call) async {
+        levels.add(call.positionalArguments.first as double);
+      });
       when(() => player.state).thenReturn(
         const PlayerState(
           playing: true,
@@ -456,9 +471,17 @@ void main() {
         ),
       );
       expect(tester.takeException(), isNull);
-      await tester.tap(find.byTooltip('快进 10 秒'));
+      expect(find.byTooltip('快进 10 秒'), findsNothing);
+      expect(find.byTooltip('后退 10 秒'), findsNothing);
+      final swipe = await tester.startGesture(const Offset(180, 105));
+      await swipe.moveBy(const Offset(30, 0));
       await tester.pump();
-      expect(seeks.last, const Duration(seconds: 40));
+      await swipe.moveBy(const Offset(80, 0));
+      await tester.pump();
+      expect(seeks, isEmpty, reason: 'Only seek when the gesture ends');
+      await swipe.up();
+      await tester.pump();
+      expect(seeks.single, greaterThan(const Duration(seconds: 30)));
       await tester.tap(find.byTooltip('全屏'));
       expect(fullscreen, 1);
       final slider = tester.widget<Slider>(find.byType(Slider));
@@ -480,7 +503,33 @@ void main() {
       await gesture.up();
       await tester.pump();
       expect(rates.last, 1.5);
+      final seekCount = seeks.length;
+      final volume = await tester.startGesture(const Offset(650, 140));
+      await volume.moveBy(const Offset(0, 25));
+      await tester.pump();
+      await volume.moveBy(const Offset(0, 35));
+      await volume.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(levels, isNotEmpty);
+      expect(levels.last, inInclusiveRange(0, 100));
+      final brightness = await tester.startGesture(const Offset(180, 140));
+      await brightness.moveBy(const Offset(0, -25));
+      await tester.pump();
+      await brightness.moveBy(const Offset(0, -35));
+      await brightness.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(
+        displayCalls.where((c) => c.method == 'setBrightness'),
+        isNotEmpty,
+      );
+      expect(
+        seeks.length,
+        seekCount,
+        reason: 'Vertical gestures must never seek',
+      );
       await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(displayCalls.last.method, 'restoreBrightness');
     },
   );
 }

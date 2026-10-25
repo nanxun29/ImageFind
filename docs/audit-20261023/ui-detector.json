@@ -1,0 +1,41 @@
+[
+  {
+    "antipattern": "border-accent-on-rounded",
+    "name": "Border accent on rounded element",
+    "description": "Thick accent border on a rounded card — the border clashes with the rounded corners. Remove the border or the border-radius.",
+    "severity": "warning",
+    "category": "slop",
+    "file": "/home/nanxunai/workspace/imagefind/frontend/src/styles.css",
+    "line": 4,
+    "snippet": "border-top:5px solid",
+    "importedBy": [
+      "main.tsx"
+    ]
+  },
+  {
+    "antipattern": "border-accent-on-rounded",
+    "name": "Border accent on rounded element",
+    "description": "Thick accent border on a rounded card — the border clashes with the rounded corners. Remove the border or the border-radius.",
+    "severity": "warning",
+    "category": "slop",
+    "file": "/home/nanxunai/workspace/imagefind/frontend/src/styles.css",
+    "line": 4,
+    "snippet": "border-bottom:5px solid",
+    "importedBy": [
+      "main.tsx"
+    ]
+  },
+  {
+    "antipattern": "layout-transition",
+    "name": "Layout property animation",
+    "description": "Animating width, height, padding, or margin causes layout thrash and janky performance. Use transform and opacity instead, or grid-template-rows for height animations.",
+    "severity": "warning",
+    "category": "quality",
+    "file": "/home/nanxunai/workspace/imagefind/frontend/src/styles.css",
+    "line": 587,
+    "snippet": "transition: height",
+    "importedBy": [
+      "main.tsx"
+    ]
+  }
+]
