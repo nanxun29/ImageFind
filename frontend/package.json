@@ -1,7 +1,7 @@
 {
   "name": "imagefind-web",
   "private": true,
-  "version": "0.5.70",
+  "version": "0.5.71",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -15,19 +15,20 @@
     "hls.js": "latest",
     "lucide-react": "latest",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "tweetnacl": "1.0.3"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.62.0",
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "@vitejs/plugin-react": "6.0.4",
     "eslint": "^10.8.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.8.0",
-    "typescript-eslint": "^8.65.0",
-    "@vitejs/plugin-react": "6.0.4",
     "typescript": "6.0.3",
+    "typescript-eslint": "^8.65.0",
     "vite": "8.3.5"
   }
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -85,8 +86,12 @@ class MediaService:
         except FileNotFoundError as exc:
             raise RuntimeError(f"缺少媒体工具：{command[0]}") from exc
         except subprocess.CalledProcessError as exc:
-            detail = self._redact_media_error(exc.stderr.decode("utf-8", errors="replace")[-3000:])
-            raise RuntimeError(f"媒体处理失败：{detail}") from exc
+            lines = exc.stderr.decode("utf-8", errors="replace").splitlines()
+            failures = [line for line in lines if re.search(
+                r"error|failed|invalid|corrupt|denied|no space|not found", line, re.IGNORECASE
+            ) and "Parsed_showinfo" not in line]
+            detail = self._redact_media_error("\n".join(failures or lines[-8:]))[-800:]
+            raise RuntimeError(f"媒体处理失败（退出码 {exc.returncode}）：{detail}") from exc
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(f"媒体处理超时：超过 {timeout or 0} 秒未完成") from exc
 
@@ -149,7 +154,11 @@ class MediaService:
                 str(output),
             ]
         )
-        result = self._run(command)
+        try:
+            result = self._run(command)
+        except Exception:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
         times = [int(float(value) * 1000) for value in _PTS.findall(result.stderr.decode(errors="replace"))]
         files = sorted(temporary.glob("frame-*.jpg"))
         if len(times) != len(files):

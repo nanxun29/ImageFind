@@ -12,6 +12,7 @@ from pathlib import Path
 import httpx
 
 from .jobs import JobCancelled
+from .tls import tls_verify
 
 
 @dataclass(slots=True)
@@ -156,6 +157,7 @@ class RemoteMediaCache:
         )
         last_error: Exception | None = None
         try:
+            verify = tls_verify(verify_tls)
             for attempt in range(len(self._RETRY_DELAYS) + 1):
                 if cancelled and cancelled():
                     raise JobCancelled("任务已取消")
@@ -164,7 +166,7 @@ class RemoteMediaCache:
                 try:
                     with httpx.Client(
                         auth=httpx.BasicAuth(username, password),
-                        verify=verify_tls,
+                        verify=verify,
                         timeout=timeout,
                         follow_redirects=True,
                         trust_env=False,
@@ -199,12 +201,14 @@ class RemoteMediaCache:
                     return
                 except JobCancelled:
                     raise
+                except OSError as exc:
+                    raise RuntimeError("远程媒体缓存文件写入失败，请检查缓存目录与磁盘空间") from exc
                 except Exception as exc:
                     last_error = exc
                     if attempt >= len(self._RETRY_DELAYS):
                         break
                     time.sleep(self._RETRY_DELAYS[attempt])
-            raise RuntimeError(f"远程媒体缓存失败：{last_error}") from last_error
+            raise RuntimeError("远程媒体下载失败，请检查来源连接后重试") from last_error
         finally:
             if access is not None:
                 access.close()

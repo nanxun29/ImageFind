@@ -77,9 +77,16 @@ class PlatformDocumentStager implements DocumentStager {
     return _supported!;
   }
 
-  Future<List<FolderVideo>?> pickVideos({bool fromFiles = false}) async {
+  Future<List<FolderVideo>?> pickVideos({
+    bool fromFiles = false,
+    bool compatible = false,
+  }) async {
     final rows = await _channel.invokeListMethod<dynamic>(
-      fromFiles ? 'pickVideoFiles' : 'pickVideos',
+      fromFiles
+          ? 'pickVideoFiles'
+          : compatible
+          ? 'pickCompatibleVideos'
+          : 'pickGalleryVideos',
     );
     if (rows == null) return null;
     return [

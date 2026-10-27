@@ -99,6 +99,15 @@ class ResourceGovernor:
         self.settings.ai_gpu_mode = value
         return value
 
+    def gpu_device(self) -> str:
+        value = str(self.db.setting("ai_gpu_device", self.settings.ai_gpu_device) or "auto")
+        self.settings.ai_gpu_device = value
+        return value
+
+    def set_gpu_device(self, device: str) -> None:
+        self.db.set_setting("ai_gpu_device", device)
+        self.settings.ai_gpu_device = device
+
     def set_gpu_mode(self, mode: str) -> dict:
         if mode not in GPU_MODES:
             raise ValueError("GPU 推理档位无效")
@@ -593,6 +602,7 @@ class ResourceGovernor:
         sample.pop("io", None)
         return {
             "profile": profile_name,
+            "ai_gpu_device": self.gpu_device(),
             "ai_gpu_mode": self.gpu_mode(),
             "ai_gpu_profile": {
                 "mode": self.gpu_mode(),

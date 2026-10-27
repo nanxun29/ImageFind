@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     # GPU inference is deliberately bounded on integrated Intel graphics. The
     # resource API persists the selected mode in PostgreSQL and workers pass
     # it explicitly when they are isolated in a child process.
+    ai_gpu_device: str = Field(default="auto", pattern=r"^(auto|GPU(?:\.\d+)*)$")
     ai_gpu_mode: str = Field(default="balanced", pattern=r"^(low|balanced|throughput)$")
     resource_cpu_pause_percent: float = Field(default=70.0, ge=20, le=100)
     resource_cpu_resume_percent: float = Field(default=55.0, ge=10, le=95)

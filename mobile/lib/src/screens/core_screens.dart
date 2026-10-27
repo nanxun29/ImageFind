@@ -1,3 +1,4 @@
+import '../transfer_awake.dart';
 import '../overlay_sheet.dart';
 import 'tag_ai.dart';
 import 'person_management.dart';
@@ -1053,6 +1054,14 @@ class ProfileScreen extends ConsumerWidget {
                   const SizedBox(width: 7),
                   Expanded(
                     child: _ProfileShortcut(
+                      icon: Icons.swap_vert_rounded,
+                      label: '传输任务',
+                      onTap: () => context.push('/manage/transfers'),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: _ProfileShortcut(
                       icon: Icons.download_for_offline_outlined,
                       label: '离线内容',
                       onTap: () => context.push('/offline'),
@@ -1151,6 +1160,7 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                 ],
               ),
+              const GroupSurface(children: [TransferAwakeTile()]),
               const SectionHeading(title: '账户与服务'),
               GroupSurface(
                 children: [

@@ -274,6 +274,33 @@ class Cloud139 {
     });
   }
 
+  /// A successful batchMove response can precede provider visibility.
+  /// Never remove the staging folder until this exact object is at its target.
+  Future<void> confirmMove(
+    String parent,
+    String name,
+    String id,
+    int size, {
+    UploadCancellationToken? token,
+    Future<void> Function(Duration)? wait,
+    int attempts = 6,
+  }) async {
+    final delay = wait ?? Future<void>.delayed;
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      if (token?.isCancelled == true) throw const UploadPaused();
+      final item = await child(parent, name);
+      final actualSize = int.tryParse('${item?['size']}');
+      if (item != null && '${item['fileId']}' == id && actualSize == size)
+        return;
+      if (item != null && '${item['fileId']}' != id) {
+        throw StateError('目标文件已被其他文件占用，已保留上传暂存文件');
+      }
+      if (attempt + 1 < attempts)
+        await delay(Duration(seconds: min(16, 1 << attempt)));
+    }
+    throw StateError('文件已上传，等待云盘完成移动；请重试登记');
+  }
+
   Future<void> move(String id, String parent) async {
     await post('/file/batchMove', {
       'fileIds': [id],

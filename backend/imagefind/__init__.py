@@ -1,3 +1,3 @@
 """ImageFind application package."""
 
-__version__ = "0.5.70"
+__version__ = "0.5.71"

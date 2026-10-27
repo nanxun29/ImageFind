@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 DEFAULT_TAG_GROUP_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -997,10 +997,13 @@ class Database:
         rows = conn.execute(
             "SELECT cv.collection_id,cv.video_id,cv.position,cv.added_at "
             "FROM collection_videos cv LEFT JOIN collection_items ci ON ci.video_id=cv.video_id "
+            "AND ci.collection_id=cv.collection_id "
             "WHERE ci.id IS NULL ORDER BY cv.collection_id,cv.position,cv.added_at,cv.video_id"
         ).fetchall()
         for row in rows:
-            item_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:collection-item:{row['video_id']}"))
+            item_id = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"imagefind:collection-item:{row['collection_id']}:{row['video_id']}")
+            )
             conn.execute(
                 "INSERT INTO collection_items(id,collection_id,parent_id,kind,name,video_id,position,"
                 "created_at,updated_at) VALUES(?,?,NULL,'video',NULL,?,?,?,?) ON CONFLICT DO NOTHING",
@@ -1264,9 +1267,15 @@ CREATE TABLE IF NOT EXISTS collections (
     updated_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_collections_name ON collections(lower(name));
+CREATE TABLE IF NOT EXISTS collection_operation_receipts (
+    id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS collection_videos (
     collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
-    video_id TEXT NOT NULL UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
+    video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
     position INTEGER NOT NULL DEFAULT 0 CHECK(position>=0),
     added_at TEXT NOT NULL,
     PRIMARY KEY(collection_id,video_id)
@@ -1278,7 +1287,7 @@ CREATE TABLE IF NOT EXISTS collection_items (
     parent_id TEXT REFERENCES collection_items(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK(kind IN ('group','video')),
     name TEXT,
-    video_id TEXT UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
+    video_id TEXT REFERENCES videos(id) ON DELETE CASCADE,
     position INTEGER NOT NULL DEFAULT 0 CHECK(position>=0),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,

@@ -316,6 +316,16 @@ class InferenceSupervisor:
                 return
         self.call("reset", component=component)
 
+    def select_gpu(self, device: str, persist) -> None:
+        # The request guard waits for an in-flight inference before replacing
+        # its process and configuration. Newly spawned workers receive Settings.
+        with self._guard:
+            if not self._discard():
+                raise ValueError("旧推理进程尚未退出，请稍后重试切换显卡")
+            persist(device)
+            self.settings.ai_gpu_device = device
+            self.accelerator.select_device(device)
+
     def close(self) -> None:
         with self._guard:
             self._discard()

@@ -24,6 +24,7 @@ JOB_LANES = {
     "install_models": "ai",
     "prepare_ai_runtime": "ai",
     "transfer_upload": "transfer",
+    "server_directory_upload": "transfer",
     "refresh_path": "transfer",
     "aria2_download": "download",
     "scan_source": "scan",

@@ -360,7 +360,7 @@ html :is(.app-shell,.ui-sheet,.dialog) .preference-switch > i {
 /* Player information is a local overlay, including in native fullscreen. */
 .custom-player .player-controls > header{display:flex;align-items:center;gap:6px}
 .custom-player .player-controls > header strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.custom-player .player-information-trigger{position:static;flex:none;width:44px;height:44px;padding:0;color:white;background:#070c1652}
+.custom-player .player-information-trigger{position:static;flex:none;width:44px;height:44px;padding:0;color:white;background:transparent}
 .custom-player .playback-information{position:absolute;z-index:30;inset:56px auto auto 8px;width:min(360px,calc(100% - 16px));max-height:calc(100% - 64px);margin:0;padding:10px 12px;overflow:auto;overscroll-behavior:contain;color:#fff;background:#101722cc;border:0;border-radius:10px;font-size:12px;text-align:left}
 .custom-player .playback-information h2{font-size:13px}
 .custom-player .playback-information header{position:sticky;top:-10px;background:#101722e8}
@@ -664,3 +664,63 @@ textarea:focus-visible{border-color:var(--muted)!important}
 .account-settings h3 { font-size:16px; font-weight:600; }
 .account-settings .oidc-settings { max-width:640px; }
 .account-settings .remember-device { display:flex; align-items:center; gap:10px; }
+
+/* Body-portalled sheets share the application's themed controls. */
+.person-detail > .text-link {display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:8px 0;color:var(--brand);font:inherit;cursor:pointer}
+.person-detail > .text-link svg {width:18px;height:18px;flex:none}
+.person-management .ui-sheet-body {display:grid;gap:14px}
+.person-management input:not([type=checkbox]):not([type=radio]), .example-video-search input {box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);font:inherit;caret-color:var(--brand)}
+.person-management input:focus-visible,.example-video-search input:focus-visible {outline:2px solid var(--brand);outline-offset:2px}
+.person-management .ui-sheet-body button:not(.ui-select-trigger),.example-video-choices ~ button {min-height:44px;padding:10px 14px;border-radius:9px;background:var(--soft);color:var(--text);font:inherit;cursor:pointer}
+.person-management .ui-sheet-body button.primary {background:var(--primary-bg);color:var(--primary-text)}
+.person-management .ui-sheet-body button.danger-text {color:var(--danger)}
+.person-management button:disabled {opacity:.5;cursor:not-allowed}
+.person-management fieldset {min-width:0;display:grid;gap:12px;margin:0}
+.person-management legend {padding:0 6px;font-weight:600}
+.person-management p {margin:0;color:var(--muted);line-height:1.6}
+.person-management input[type=checkbox] {accent-color:var(--brand)}
+.ui-sheet .example-video-choices > label {display:grid;grid-template-columns:20px 112px minmax(0,1fr);align-items:center;gap:10px;padding-block:8px}
+.example-video-cover > .thumb-media {position:relative;display:block;width:100%;height:100%}
+.example-video-cover .thumb-image {display:block;width:100%;height:100%}
+.example-video-cover .thumb-placeholder {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:var(--soft);color:var(--muted)}
+.example-video-cover .thumb-placeholder svg {width:22px;height:22px}
+@media(max-width:380px){.ui-sheet .example-video-choices > label{grid-template-columns:20px 88px minmax(0,1fr)}}
+
+.video-download-sheet .ui-sheet-body {display:grid;gap:16px}
+.video-download-sheet fieldset {min-width:0;display:flex;gap:20px;flex-wrap:wrap;border:1px solid var(--line);border-radius:8px;padding:12px}
+.video-download-sheet fieldset label {display:inline-flex;align-items:center;gap:8px;min-height:44px}
+.video-download-sheet input {accent-color:var(--brand)}
+.video-download-sheet p {margin:0;line-height:1.6;color:var(--muted)}
+.video-download-sheet footer,.direct-playback-error {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.video-download-sheet footer {justify-content:flex-end}
+.direct-playback-error {padding:14px 12px;color:var(--text);min-width:0;max-width:100%;box-sizing:border-box}
+.direct-playback-error p {flex-basis:100%;min-width:0;max-width:100%;margin:0;overflow-wrap:anywhere}
+.direct-playback-error details {flex-basis:100%;min-width:0;max-width:100%}
+.direct-playback-error summary {cursor:pointer;color:var(--muted)}
+.direct-playback-error details p {max-height:160px;overflow:auto;margin-top:8px}
+
+.server-directory-upload { display: grid; gap: 16px; min-width: 0; }
+.server-directory-upload label, .gpu-device-select { display: grid; gap: 8px; min-width: 0; }
+.server-directory-upload p, .server-directory-upload strong { overflow-wrap: anywhere; }
+.server-directory-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.server-directory-list { display: grid; gap: 8px; max-height: 240px; overflow-y: auto; }
+.server-directory-list button { justify-content: flex-start; min-height: 44px; text-align: left; }
+.server-directory-list span { overflow-wrap: anywhere; min-width: 0; }
+.server-directory-preview { display: grid; gap: 8px; }
+.upload-origin-options { margin-bottom: 16px; }
+.gpu-device-select { margin-bottom: 16px; }
+
+.server-upload-batches { margin: 16px 0; padding: 16px 0; border-block: 1px solid var(--line, #8494ac33); }
+.server-upload-batches header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.server-upload-batches article { display: grid; gap: 8px; padding: 16px 0; }
+.server-upload-batches strong, .server-upload-batches p { overflow-wrap: anywhere; }
+.server-upload-batches small { display: block; }
+.server-upload-file-list { max-height: 240px; overflow-y: auto; padding-inline-start: 20px; }
+.server-upload-file-list li { padding-block: 8px; overflow-wrap: anywhere; }
+
+/* Keep loading and failure states inside their own media/content bounds. */
+.auto-load-more > .async-notice {width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.person-detail > .auto-load-more {margin-top:16px}
+.custom-player .player-center-status.error {width:auto;height:auto;max-width:calc(100% - 96px);max-height:calc(100% - 88px);overflow:auto;white-space:normal;overflow-wrap:anywhere;flex-direction:column}
+.custom-player .player-center-status.error > span {min-width:0;max-width:100%}
+.example-video-cover > .thumb-media {position:absolute;inset:0;width:100%;height:100%}

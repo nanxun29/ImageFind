@@ -1,3 +1,7 @@
+import 'dual_pane.dart';
+import 'task_order.dart';
+import 'transfer_awake.dart';
+import 'shared_video_inbox.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -38,6 +42,9 @@ String bytes(num size) {
 
 const statusLabels = {
   'queued': '等待开始',
+  'copying': '复制本机视频',
+  'organizing': '整理合集归属',
+  'exporting': '保存到目标目录',
   'preparing': '准备本机文件',
   'hashing': '计算原视频校验值',
   'encrypting': '手机加密中',
@@ -68,6 +75,7 @@ class TransferHome extends StatefulWidget {
 class _TransferHomeState extends State<TransferHome> {
   static const host = MethodChannel('imagefind/transfers');
   final api = TransferApi(), documents = PlatformDocumentStager();
+  final paneKey = GlobalKey<DualPaneBrowserState>();
   final server = TextEditingController(),
       password = TextEditingController(),
       authorization = TextEditingController();
@@ -457,11 +465,28 @@ class _TransferHomeState extends State<TransferHome> {
     }
   }
 
-  Future<void> addUploads(bool folder) async {
+  Future<void> addUploads(
+    bool folder, {
+    bool fromFiles = true,
+    bool compatible = false,
+    List<FolderVideo>? supplied,
+    Map<String, dynamic>? destination,
+  }) async {
+    final collectionId = destination == null
+        ? this.collectionId
+        : destination['collection_id'] as String?;
+    final parentId = destination == null
+        ? this.parentId
+        : destination['parent_id'] as String?;
+    final path = destination == null
+        ? this.path
+        : '${destination['label'] ?? ''}';
     await documents.resolveSupport();
     List<FolderVideo>? videos;
     String folderName = '';
-    if (folder) {
+    if (supplied != null) {
+      videos = supplied;
+    } else if (folder) {
       final tree = await documents.pickDirectory();
       if (tree == null) return;
       folderName =
@@ -471,8 +496,12 @@ class _TransferHomeState extends State<TransferHome> {
           '导入视频';
       videos = await documents.listVideos(tree);
     } else
-      videos = await documents.pickVideos(fromFiles: true);
-    if (videos == null || videos.isEmpty) return;
+      videos = await documents.pickVideos(
+        fromFiles: fromFiles,
+        compatible: compatible,
+      );
+    if (videos == null) return;
+    if (videos.isEmpty) throw StateError('没有可读取的视频，请尝试相册兼容选择或重新授权目录');
     await const MethodChannel(
       'imagefind/transfer_permissions',
     ).invokeMethod<void>('notifications');
@@ -538,6 +567,73 @@ class _TransferHomeState extends State<TransferHome> {
               'destination_label': path.isEmpty
                   ? (folder ? folderName : '根目录')
                   : path,
+              'cellular': cellular,
+            },
+        ],
+      },
+    );
+    await host.invokeMethod<void>('schedule');
+    if (mounted) setState(() => tab = 1);
+  }
+
+  Future<void> paneTransfer(
+    List<Map<String, dynamic>> rows,
+    Map<String, dynamic> destination,
+    bool move,
+  ) async {
+    if (destination['source_local'] == true && destination['local'] != true) {
+      await addUploads(
+        false,
+        supplied: rows
+            .map(
+              (r) => FolderVideo(
+                uri: '${r['uri']}',
+                name: '${r['name']}',
+                sizeBytes: (r['size'] as num?)?.toInt() ?? 0,
+                relativePath: '${r['relativePath'] ?? ''}',
+              ),
+            )
+            .toList(),
+        destination: destination,
+      );
+      return;
+    }
+    final local = destination['source_local'] == true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(local ? (move ? '移动本机视频' : '复制本机视频') : '下载到本机'),
+        content: Text(
+          '${rows.length} 个视频 → ${destination['label']}\n${move ? '校验副本成功后删除源视频，非视频文件保留。' : '同名视频会自动改名。'}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('加入任务'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await command(
+      'add',
+      extra: {
+        'tasks': [
+          for (final row in rows)
+            {
+              'id': taskId(),
+              'kind': local ? 'local' : 'download',
+              'name': row['name'],
+              'size': row['size_bytes'] ?? row['size'] ?? 0,
+              if (local) 'uri': row['uri'],
+              if (!local) 'video_id': row['video_id'],
+              'target_uri': destination['uri'],
+              'relative_path': row['relativePath'] ?? '',
+              'move': move,
               'cellular': cellular,
             },
         ],
@@ -623,13 +719,13 @@ class _TransferHomeState extends State<TransferHome> {
         'paths': [name],
       },
     );
-    await loadFiles();
+    await paneKey.currentState?.refresh();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: Text(['媒体库', '传输', '设置'][tab]),
+      title: Text(['文件', '传输', '设置'][tab]),
       actions: [
         if (tab == 0)
           IconButton(
@@ -640,7 +736,7 @@ class _TransferHomeState extends State<TransferHome> {
         if (tab == 0 && binding.isNotEmpty)
           IconButton(
             onPressed: busy ? null : () => perform(newDirectory),
-            tooltip: '新建文件夹',
+            tooltip: '新建云端分组',
             icon: const Icon(Icons.create_new_folder_outlined),
           ),
         if (tab != 2)
@@ -649,40 +745,97 @@ class _TransferHomeState extends State<TransferHome> {
                 ? null
                 : () => perform(() async {
                     await command('refresh');
-                    if (tab == 0) await loadFiles();
+                    if (tab == 0) await paneKey.currentState?.refresh();
                   }),
             tooltip: '刷新',
             icon: const Icon(Icons.refresh),
           ),
       ],
     ),
-    body: Column(
-      children: [
-        if (busy) const LinearProgressIndicator(),
-        if (notice != null)
-          MaterialBanner(
-            content: Text(notice!),
-            actions: [
-              TextButton(
-                onPressed: () => setState(() => notice = null),
-                child: const Text('关闭'),
+    body: SharedVideoInbox(
+      onImport: (rows) async {
+        if (binding.isEmpty) {
+          setState(() => tab = 2);
+          throw StateError('请先设置连接，再重新分享视频');
+        }
+        await addUploads(
+          false,
+          supplied: rows
+              .map(
+                (r) => FolderVideo(
+                  uri: '${r['uri']}',
+                  name: '${r['name']}',
+                  sizeBytes: (r['size'] as num?)?.toInt() ?? 0,
+                  relativePath: '',
+                ),
+              )
+              .toList(),
+        );
+      },
+      child: Column(
+        children: [
+          if (busy) const LinearProgressIndicator(),
+          if (notice != null)
+            MaterialBanner(
+              content: Text(notice!),
+              actions: [
+                TextButton(
+                  onPressed: () => setState(() => notice = null),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          Expanded(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: tab == 0 ? double.infinity : 680,
+                ),
+                child: IndexedStack(
+                  index: tab,
+                  children: [
+                    DualPaneBrowser(
+                      key: paneKey,
+                      api: api,
+                      sourceId: '${binding['source_id'] ?? ''}',
+                      onSetup: () => setState(() => tab = 2),
+                      onDestinationChanged: (location) {
+                        collectionId = location['collection_id'] as String?;
+                        parentId = location['parent_id'] as String?;
+                        path = '${location['label'] ?? ''}';
+                      },
+                      onCollectionOperation: (operation) async {
+                        await command(
+                          'add',
+                          extra: {
+                            'tasks': [
+                              {
+                                'id': taskId(),
+                                'kind': 'collection',
+                                'name':
+                                    '${operation['action'] == 'move' ? '移动' : '复制'} ${(operation['item_ids'] as List).length} 项合集内容',
+                                'size': 0,
+                                'operation': operation,
+                                'cellular': cellular,
+                              },
+                            ],
+                          },
+                        );
+                        await host.invokeMethod<void>('schedule');
+                        if (mounted) setState(() => tab = 1);
+                      },
+                      onTransfer: paneTransfer,
+                    ),
+                    taskPage(),
+                    settingsPage(),
+                  ],
+                ),
               ),
-            ],
-          ),
-        Expanded(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: switch (tab) {
-                0 => filePage(),
-                1 => taskPage(),
-                _ => settingsPage(),
-              },
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
     floatingActionButton: tab == 0 && binding.isNotEmpty
         ? FloatingActionButton.extended(
@@ -698,8 +851,19 @@ class _TransferHomeState extends State<TransferHome> {
                           children: [
                             ListTile(
                               leading: const Icon(Icons.video_file_outlined),
-                              title: const Text('选择视频'),
+                              title: const Text('从文件选择'),
                               onTap: () => Navigator.pop(context, 'files'),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.photo_library_outlined),
+                              title: const Text('从相册选择'),
+                              onTap: () => Navigator.pop(context, 'gallery'),
+                            ),
+                            ListTile(
+                              leading: const Icon(Icons.photo_outlined),
+                              title: const Text('相册兼容选择'),
+                              subtitle: const Text('隐私相册未显示时尝试'),
+                              onTap: () => Navigator.pop(context, 'compatible'),
                             ),
                             ListTile(
                               leading: const Icon(Icons.folder_outlined),
@@ -712,7 +876,13 @@ class _TransferHomeState extends State<TransferHome> {
                       ),
                     );
                     if (type != null)
-                      await perform(() => addUploads(type == 'folder'));
+                      await perform(
+                        () => addUploads(
+                          type == 'folder',
+                          fromFiles: type == 'files',
+                          compatible: type == 'compatible',
+                        ),
+                      );
                   },
             icon: const Icon(Icons.upload),
             label: const Text('上传视频'),
@@ -1045,6 +1215,7 @@ class _TransferHomeState extends State<TransferHome> {
   }
 
   Widget taskPage() {
+    final tasks = orderedTasks(this.tasks);
     if (tasks.isEmpty)
       return empty(Icons.swap_vert, '还没有传输任务', '从文件页上传视频，或下载库中的视频到手机。');
     return Column(
@@ -1111,6 +1282,7 @@ class _TransferHomeState extends State<TransferHome> {
                 'deleting',
               }.contains(status);
               return Padding(
+                key: ValueKey(task['id']),
                 padding: const EdgeInsets.fromLTRB(16, 16, 8, 12),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1131,7 +1303,9 @@ class _TransferHomeState extends State<TransferHome> {
                                   }),
                           ),
                         Icon(
-                          task['kind'] == 'upload'
+                          task['kind'] == 'local'
+                              ? Icons.copy
+                              : task['kind'] == 'upload'
                               ? Icons.upload
                               : Icons.download,
                           color: Theme.of(context).colorScheme.primary,
@@ -1147,6 +1321,17 @@ class _TransferHomeState extends State<TransferHome> {
                           PopupMenuButton<String>(
                             tooltip: '任务操作',
                             onSelected: (action) => perform(() async {
+                              if (action == 'target') {
+                                await documents.resolveSupport();
+                                final uri = await documents.pickDirectory();
+                                if (uri != null)
+                                  await command(
+                                    'target',
+                                    extra: {'key': task['id'], 'target': uri},
+                                  );
+                                await host.invokeMethod<void>('schedule');
+                                return;
+                              }
                               if (action == 'organize') {
                                 await chooseTaskDestination(task);
                                 return;
@@ -1171,6 +1356,12 @@ class _TransferHomeState extends State<TransferHome> {
                                 await host.invokeMethod<void>('schedule');
                             }),
                             itemBuilder: (_) => [
+                              if (task['target_uri'] != null &&
+                                  {'failed', 'paused'}.contains(status))
+                                const PopupMenuItem(
+                                  value: 'target',
+                                  child: Text('重新选择目标目录'),
+                                ),
                               if (task['registration_id'] != null &&
                                   task['kind'] == 'upload')
                                 const PopupMenuItem(
@@ -1217,7 +1408,14 @@ class _TransferHomeState extends State<TransferHome> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    Text(statusLabels[status] ?? status),
+                    Text(
+                      status == 'completed' && task['kind'] == 'local'
+                          ? '本机操作已完成'
+                          : status == 'completed' &&
+                                task['kind'] == 'collection'
+                          ? '合集整理已完成'
+                          : statusLabels[status] ?? status,
+                    ),
                     if (status == 'registered')
                       Text(
                         '系统解析：${task['media_status'] ?? '等待扫描'}',
@@ -1233,7 +1431,14 @@ class _TransferHomeState extends State<TransferHome> {
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         child: LinearProgressIndicator(
-                          value: status == 'encrypting'
+                          value:
+                              {
+                                'copying',
+                                'exporting',
+                                'organizing',
+                              }.contains(status)
+                              ? null
+                              : status == 'encrypting'
                               ? (task['preparation_progress'] as num?)
                                     ?.toDouble()
                               : size > 0
@@ -1241,10 +1446,17 @@ class _TransferHomeState extends State<TransferHome> {
                               : null,
                         ),
                       ),
-                    Text(
-                      '${bytes(done)} / ${bytes(size)}${{'uploading', 'downloading'}.contains(status) && (task['speed'] as num? ?? 0) > 0 && DateTime.now().millisecondsSinceEpoch - (task['speed_sample_at'] as num? ?? 0) < 3000 ? ' · ${transferSpeedLabel(task['speed'] as num, done, size)}' : ''}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+                    if (task['kind'] != 'collection')
+                      Text(
+                        '${bytes(done)} / ${bytes(size)}${{'uploading', 'downloading'}.contains(status) && (task['speed'] as num? ?? 0) > 0 && DateTime.now().millisecondsSinceEpoch - (task['speed_sample_at'] as num? ?? 0) < 3000 ? ' · ${transferSpeedLabel(task['speed'] as num, done, size)}' : ''}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    if (task['kind'] == 'collection' &&
+                        task['operation_result'] is Map)
+                      Text(
+                        '已完成 ${(task['operation_result']['completed'] as List).length} 项 · 跳过 ${(task['operation_result']['skipped'] as List).length} 项',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     if (task['error'] != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
@@ -1268,6 +1480,7 @@ class _TransferHomeState extends State<TransferHome> {
   Widget settingsPage() => ListView(
     padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
     children: [
+      const TransferAwakeTile(),
       Text('系统连接', style: Theme.of(context).textTheme.titleLarge),
       Text('系统：$systemConnection'),
       TextButton(

@@ -178,7 +178,8 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('文件').last);
         await tester.pumpAndSettle();
-        expect(find.text('连接你的媒体库'), findsOneWidget);
+        expect(find.text('授权本机目录'), findsOneWidget);
+        expect(find.text('云端合集'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await capture('files');
         await tester.pumpWidget(const SizedBox.shrink());

@@ -13,6 +13,7 @@ for(const width of [390,1440])test(`example picker remains bounded with long tit
  await page.getByLabel('分类菜单 旅行').click();await page.screenshot({path:`../dist/player-overlays/category-menu-${width}.png`});await page.getByRole('menuitem',{name:'添加示例视频',exact:true}).click();
  const picker=page.getByRole('dialog',{name:'选择视频',exact:true});await expect(picker).toBeVisible();
  await expect(picker.locator('.example-video-cover img')).toBeVisible();
+ expect((await picker.locator('.example-video-cover img').boundingBox())!.height).toBeGreaterThan(40);
  await expect.poll(()=>picker.locator('.example-video-cover img').evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBeGreaterThan(0);
  await expect(picker.getByLabel('搜索视频',{exact:true})).toHaveCSS('min-height','44px');
  await picker.getByRole('checkbox').check();if(process.env.CAPTURE_UI)await page.screenshot({path:`../dist/rotation-layout/example-videos-${width}.png`});

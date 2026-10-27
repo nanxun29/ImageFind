@@ -2,12 +2,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../offline_database.dart';
-import '../state.dart';
+import '../transfer_services.dart';
 
-final offlineEntriesProvider = StreamProvider.autoDispose<List<OfflineEntry>>(
-  (ref) => ref.watch(offlineDatabaseProvider).watchDownloads(),
-);
+final offlineEntriesProvider = offlineDownloadsProvider;
 
 /// Device files remain accessible without a server connection.
 class OfflineScreen extends ConsumerWidget {

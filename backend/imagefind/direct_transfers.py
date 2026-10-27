@@ -28,6 +28,13 @@ class DirectTransferConflict(ValueError):
     pass
 
 
+class RegistrationPending(DirectTransferConflict):
+    def __init__(self, message: str, code: str):
+        super().__init__(message)
+        self.code = code
+        self.retryable = True
+
+
 class BindingVerificationError(DirectTransferConflict):
     def __init__(self, message: str, code: str, *, retryable: bool = False):
         super().__init__(message)
@@ -465,10 +472,31 @@ class DirectTransfers:
         source = self.source(source_id)
         client = self.client(source)
         try:
+            # fs/get may use the provider's directory cache even with refresh=True.
+            # Walk from the verified root: newly created encrypted parents can be
+            # absent from a cached ancestor as well as the final directory.
+            parent = self.root(source)
+            client.refresh_directory(parent)
+            for part in physical_key.split("/")[:-1]:
+                parent = posixpath.join(parent, part)
+                if not client.object_info(parent, refresh=True):
+                    raise RegistrationPending("等待云盘同步目标目录，请稍后重试登记", "directory_pending")
+                client.refresh_directory(parent)
             info = client.object_info(posixpath.join(self.root(source), physical_key), refresh=True)
             expected = ciphertext_size(plain_size) if source["config"]["mode"] == "encrypted" else plain_size
-            if not info or bool(info.get("is_dir")) or int(info.get("size", -1)) != expected:
-                raise DirectTransferConflict("目标文件尚不可见或长度不一致，请稍后重试登记")
+            if not info:
+                raise RegistrationPending("等待云盘同步目标文件，请稍后重试登记", "object_pending")
+            if bool(info.get("is_dir")):
+                raise ValueError("目标路径是目录，无法登记为视频")
+            try:
+                actual = int(info.get("size", -1))
+            except (ValueError, TypeError):
+                actual = -1
+            if actual != expected:
+                raise RegistrationPending(
+                    f"目标文件长度不一致（预期 {expected} 字节，实际 {actual} 字节），请稍后重试登记",
+                    "size_mismatch",
+                )
             # OpenList drivers expose different version fields; preserve all available evidence.
             version = {
                 k: info[k] for k in ("size", "modified", "hash_info", "hashinfo", "id") if info.get(k) is not None

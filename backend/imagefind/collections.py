@@ -315,11 +315,13 @@ def assign_videos(
     position: int | None = None,
     parent_id: str | None = None,
     *,
-    append: bool = False,
+    append: bool = True,
     preserve_tags: bool = False,
     move_existing: bool = False,
 ) -> int:
     selected = list(dict.fromkeys(str(value) for value in video_ids))
+    if collection_id is None:
+        append = False
     if not selected:
         return 0
     placeholders = ",".join("?" for _ in selected)
@@ -332,12 +334,10 @@ def assign_videos(
     missing = [video_id for video_id in selected if video_id not in existing]
     if missing:
         raise KeyError(missing)
-    collection_name: str | None = None
     if collection_id is not None:
         target = conn.execute("SELECT name FROM collections WHERE id=?", (collection_id,)).fetchone()
         if not target:
             raise LookupError(collection_id)
-        collection_name = str(target["name"])
         _validate_parent(conn, collection_id, parent_id)
     legacy_memberships = conn.execute(
         f"SELECT DISTINCT collection_id FROM collection_videos WHERE video_id IN ({placeholders})",
@@ -417,14 +417,6 @@ def assign_videos(
             )
         _normalize_siblings(conn, collection_id, parent_id)
         apply_video_tags(conn, selected, collection_tag_ids(conn, collection_id), append=append or preserve_tags)
-    now = utcnow()
-    conn.executemany(
-        "INSERT INTO video_metadata(video_id,series,updated_at) VALUES(?,?,?) "
-        "ON CONFLICT(video_id) DO UPDATE SET series="
-        + ("coalesce(video_metadata.series,excluded.series)" if append else "excluded.series")
-        + ",updated_at=excluded.updated_at",
-        ((video_id, collection_name, now) for video_id in selected),
-    )
     for affected in previous_ids | ({collection_id} if collection_id else set()):
         _refresh_collection(conn, affected)
     return len(selected)
@@ -687,8 +679,6 @@ def merge_collections(conn: sqlite3.Connection, source_id: str, target_id: str) 
 
 def dissolve_collection(conn: sqlite3.Connection, collection_id: str) -> int:
     video_ids = _ordered_video_ids(conn, collection_id)
-    if video_ids:
-        assign_videos(conn, None, video_ids)
     result = conn.execute("DELETE FROM collections WHERE id=?", (collection_id,))
     if not result.rowcount:
         raise LookupError(collection_id)

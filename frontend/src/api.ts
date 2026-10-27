@@ -41,6 +41,7 @@ export function appMediaUrl(value: string | undefined): string {
 }
 
 export function setCsrf(token: string) {
+  if (!token) window.dispatchEvent(new Event("imagefind-session-ended"));
   csrfToken = token;
   if (token) sessionStorage.setItem("imagefind:csrf", token);
   else sessionStorage.removeItem("imagefind:csrf");

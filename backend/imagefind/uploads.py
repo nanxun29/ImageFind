@@ -460,7 +460,7 @@ class UploadService:
         title = (title.strip() or None) if title is not None else None
         if title and len(title) > 500:
             raise ValueError("视频标题不能超过 500 个字符")
-        if origin not in {"browser", "webdav"}:
+        if origin not in {"browser", "webdav", "server"}:
             raise ValueError("无效的上传来源")
         webdav_path = safe_relative_path(webdav_path, allow_empty=False) if webdav_path else None
         if origin != "webdav" and webdav_path:
@@ -2017,6 +2017,75 @@ class UploadService:
     def _drop_page_cache(self) -> None:
         with self._list_cache_lock:
             self._page_cache.clear()
+
+    def clear_recovery(self, *, dry_run: bool = True) -> dict:
+        """Release terminal tasks' managed files without deleting history or media.
+
+        Lock the referencing rows together so retry cannot reopen a file while
+        it is being removed. A shared path referenced by active work is retained.
+        """
+        terminal = {"completed", "failed", "cancelled"}
+        result = {"matched": 0, "removed": 0, "freed_bytes": 0, "will_free_bytes": 0,
+                  "skipped_active": 0, "errors": []}
+        roots = [self.settings.upload_staging_dir.resolve(), self.settings.upload_recovery_dir.resolve()]
+        with self.db.transaction() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("upload-recovery-cleanup",))
+            rows = [dict(row) for row in conn.execute("SELECT * FROM uploads ORDER BY id FOR UPDATE").fetchall()]
+            active_jobs = {row["id"] for row in conn.execute(
+                "SELECT id FROM jobs WHERE status IN ('queued','running')"
+            ).fetchall()}
+            protected = set()
+            for row in rows:
+                if row["status"] not in terminal or row.get("job_id") in active_jobs:
+                    for column in ("temp_path", "external_local_path"):
+                        if row.get(column):
+                            protected.add(Path(row[column]).resolve())
+            seen = set()
+            for row in rows:
+                if row["status"] not in terminal:
+                    continue
+                if row.get("job_id") in active_jobs:
+                    result["skipped_active"] += 1
+                    continue
+                paths = {Path(row[c]) for c in ("temp_path", "external_local_path") if row.get(c)}
+                if not paths:
+                    continue
+                result["matched"] += 1
+                failed = False
+                for path in paths:
+                    resolved = path.resolve()
+                    if resolved in protected:
+                        result["skipped_active"] += 1
+                        failed = True
+                        continue
+                    if path.is_symlink() or not any(resolved.is_relative_to(root) for root in roots):
+                        result["errors"].append({"id": row["id"], "error": "副本不在受管理暂存目录内，已保留"})
+                        failed = True
+                        continue
+                    if resolved in seen:
+                        continue
+                    try:
+                        size = path.stat().st_size if path.is_file() else 0
+                        result["will_free_bytes"] += size
+                        if not dry_run:
+                            path.unlink(missing_ok=True)
+                            result["freed_bytes"] += size
+                        seen.add(resolved)
+                    except OSError as exc:
+                        result["errors"].append({"id": row["id"], "error": str(exc)})
+                        failed = True
+                if not dry_run and not failed:
+                    conn.execute(
+                        "UPDATE uploads SET temp_path='',external_local_path=NULL,"
+                        "recovery_state=CASE WHEN failure_stage='catalog' AND target_key IS NOT NULL "
+                        "THEN 'catalog' ELSE 'missing' END,"
+                        "recovery_mode=CASE WHEN failure_stage='catalog' AND target_key IS NOT NULL "
+                        "THEN 'catalog' ELSE NULL END,updated_at=? WHERE id=?", (utcnow(), row["id"])
+                    )
+                    result["removed"] += 1
+        if not dry_run:
+            self._drop_page_cache()
+        return result
 
     def purge(
         self,

@@ -6,6 +6,12 @@ async function openPlayerSetting(page:Page,name:string){
   await page.getByRole('button',{name,exact:true}).click();
 }
 import {fixtures} from './fixtures/quality-support';
+async function allowTranscode(page:Page){
+ const confirm=page.getByRole('alertdialog');
+ await expect(confirm).toContainText('服务器转码');
+ await confirm.getByRole('button',{name:'继续',exact:true}).click();
+}
+
 
 async function setup(page:Page){
  const writes=await fixtures(page);
@@ -24,7 +30,7 @@ for(const width of [320,390,768,1440])test(`quality preserves source time, pause
  await openPlayerSetting(page,'画质');
  const menu=page.locator('.player-options');await expect(menu.getByRole('menuitemradio',{name:'720P',exact:true})).toBeVisible();
  await page.screenshot({animations:'disabled',path:`../dist/playback-quality/menu-${width}.png`});
- await menu.getByRole('menuitemradio',{name:'720P',exact:true}).click();
+ await menu.getByRole('menuitemradio',{name:'720P',exact:true}).click();await allowTranscode(page);
  await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('720P');
  await expect(media).toHaveJSProperty('currentTime',5);await expect(media).toHaveJSProperty('paused',true);await expect(media).toHaveJSProperty('playbackRate',1.5);
  expect(writes.find(w=>w.path==='quality')?.body).toEqual({quality:'720p',start_ms:37000});
@@ -45,11 +51,11 @@ test('failed and superseded quality requests keep original and release leases',a
   return route.fulfill({json:session(body.quality,body.quality,0)});
  });
  await page.route('**/api/v1/playback-sessions/*',route=>{deleted.push(route.request().url());return route.fulfill({json:{ok:true}})});
- await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'1080P'}).click();
+ await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'1080P'}).click();await allowTranscode(page);
  await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('原画');
  await expect(page.getByRole('alert')).toContainText('画质切换失败');
- await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();
- await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'480P'}).click();
+ await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();await allowTranscode(page);
+ await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'480P'}).click();await allowTranscode(page);
  await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('480P');
  releaseOld();await expect.poll(()=>deleted.some(url=>url.endsWith('/720p'))).toBe(true);
  await page.locator('.player-back').click();await expect.poll(()=>deleted.some(url=>url.endsWith('/480p'))).toBe(true);
@@ -63,7 +69,7 @@ test('seeking outside an HLS window requests original timeline and does not fini
  });
  await page.route('**/api/v1/playback-sessions/*',route=>route.fulfill({json:{ok:true}}));
  const media=page.locator('.custom-player video');await media.evaluate(v=>{v.currentTime=37;v.pause()});
- await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();
+ await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();await allowTranscode(page);
  await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('720P');
  const seek=page.getByRole('slider',{name:'播放进度'});await seek.fill('90');await seek.dispatchEvent('change');
  await expect.poll(()=>starts.at(-1)).toBe(90000);
@@ -90,7 +96,7 @@ test('actual HLS decodes and preserves pause and source position',async({page})=
   if(match){const start=Number(match[1]),end=match[2]?Number(match[2]):source.length-1;return route.fulfill({status:206,contentType:'video/mp4',headers:{'accept-ranges':'bytes','content-range':`bytes ${start}-${end}/${source.length}`},body:source.subarray(start,end+1)})}
   return route.fulfill({contentType:'video/mp4',headers:{'accept-ranges':'bytes'},body:source});
  });
- await page.route('**/api/v1/videos/*/direct-access',route=>route.fulfill({json:{url:new URL('/real-source.mp4',route.request().url()).toString(),encoding:'identity',headers:{}}}));
+ await page.route('**/api/v1/videos/*/direct-access',route=>route.fulfill({json:{transport:'direct',purpose:'playback',url:new URL('/real-source.mp4',route.request().url()).toString(),encoding:'identity',headers:{},file_name:'source.mp4',content_type:'video/mp4',plaintext_size:source.length,ciphertext_size:source.length,sha256:null,refreshable:true,crypt:null}}));
  await page.route('**/api/v1/videos/*/qualities',route=>route.fulfill({json:{items:[{id:'original',label:'原画'},{id:'480p',label:'480P'}]}}));
  await page.route('**/api/v1/videos/*/playback-sessions',route=>route.fulfill({json:{...session('real','480p',5000,24000),duration_ms:24000}}));
  await page.route('**/api/v1/playback-sessions/*',route=>route.fulfill({json:session('real','480p',5000,24000)}));
@@ -105,7 +111,7 @@ test('actual HLS decodes and preserves pause and source position',async({page})=
  await page.getByRole('button',{name:'播放速度',exact:true}).click();await page.getByRole('menuitemradio',{name:'1.5×',exact:true}).click();
  await media.evaluate(v=>new Promise<void>(resolve=>{v.addEventListener('seeked',()=>{v.pause();resolve()},{once:true});v.currentTime=10}));
  await expect.poll(()=>media.evaluate(v=>v.currentTime)).toBeCloseTo(10,0);
- await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'480P'}).click();
+ await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'480P'}).click();await allowTranscode(page);
  await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('480P');
  await expect.poll(()=>media.evaluate(v=>v.videoHeight)).toBe(480);
  await expect.poll(()=>media.evaluate(v=>v.currentTime)).toBeCloseTo(5,0);
@@ -122,10 +128,19 @@ test('route changes cancel preparing quality and keep source progress',async({pa
  });
  await page.route('**/api/v1/playback-sessions/*',route=>{deleted.push(route.request().url());return route.fulfill({json:{ok:true}})});
  const media=page.locator('.custom-player video');await media.evaluate(v=>{v.currentTime=37;v.pause()});
- await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();
+ await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();await allowTranscode(page);
  await expect.poll(()=>started).toBe(true);
  await openPlayerSetting(page,'播放线路');await page.getByRole('menuitemradio',{name:'服务端中转'}).click();
  respond();await expect.poll(()=>deleted.length).toBe(1);
  await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('原画');
  await expect(media).toHaveJSProperty('currentTime',37);await expect.poll(()=>media.evaluate(v=>v.src)).toContain('mode=proxy');
+});
+
+test('declining transcoding keeps direct playback and creates no server lease',async({page})=>{
+ const writes=await setup(page);await openPlayerSetting(page,'画质');await page.getByRole('menuitemradio',{name:'720P'}).click();
+ const confirm=page.getByRole('alertdialog');await expect(confirm).toContainText('服务器带宽');
+ expect(writes.some(write=>write.path.endsWith('/playback-sessions'))).toBe(false);
+ await confirm.getByRole('button',{name:'取消',exact:true}).click();
+ await expect(page.locator('.player-route')).toHaveText('直连');
+ await expect(page.locator('.player-control-row [aria-label="画质"]')).toHaveText('原画');
 });

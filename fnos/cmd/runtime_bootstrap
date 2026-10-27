@@ -54,7 +54,7 @@ runtime_valid() {
     [ "$(sed -n '1p' "$1/.imagefind-package-id")" = "$PACKAGE_ID" ] || return 1
     RUNTIME_VERSION=$(
         IMAGEFIND_DATA_DIR="$DATA_ROOT/data" "$1/bin/python" -c \
-            'import imagefind; print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err"
+            'import imagefind; from imagefind.tls import verified_context; verified_context(); print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err"
     ) || return 1
     [ "$RUNTIME_VERSION" = "$APP_VERSION" ]
 }
@@ -121,7 +121,7 @@ if ! runtime_valid "$CURRENT"; then
     if [ -x "$CURRENT/bin/python" ]; then
         ACTUAL_VERSION=$(
             IMAGEFIND_DATA_DIR="$DATA_ROOT/data" "$CURRENT/bin/python" -c \
-                'import imagefind; print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err" \
+                'import imagefind; from imagefind.tls import verified_context; verified_context(); print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err" \
                 || printf '%s' '无法读取'
         )
     else
@@ -136,6 +136,14 @@ fi
 prune_runtime() {
     local old_runtime="$1"
     local cleanup_error="$RUNTIME_ROOT/.cleanup.$$.err"
+    # Retain generations while a running service might still own their resources.
+    if [ -f "$DATA_ROOT/run/imagefind.pid" ]; then
+        local service_pid
+        service_pid=$(head -n 1 "$DATA_ROOT/run/imagefind.pid")
+        if [ -n "$service_pid" ] && kill -0 "$service_pid" 2>/dev/null; then
+            return 0
+        fi
+    fi
     if ! rm -rf -- "$old_runtime" 2>"$cleanup_error"; then
         printf 'ImageFind 警告：旧运行环境清理未完成，保留无法删除的内容：%s。新运行环境已校验并切换，升级继续。\n' "$old_runtime" >&2
         if [ -s "$cleanup_error" ]; then

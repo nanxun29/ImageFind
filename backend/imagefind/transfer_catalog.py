@@ -100,6 +100,11 @@ def directory(service, source_id, collection_id=None, parent_id=None, q="", offs
         nodes = folders
         for row in rows[:video_limit]:
             item = dict(row)
+            membership = conn.execute(
+                "SELECT id FROM collection_items WHERE collection_id=? AND video_id=?",
+                (collection_id, item["id"]),
+            ).fetchone() if collection_id else None
+            item["item_id"] = membership["id"] if membership else None
             item.update(kind="video", name=item["title"] or item["display_name"], video_id=item["id"])
             item["thumbnail_url"] = (
                 f"/api/v1/videos/{item['id']}/cover?v={item['cover_version']}"

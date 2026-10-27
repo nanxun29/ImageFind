@@ -19,7 +19,7 @@ export async function fixtures(page:Page,autoplay=false,mockMedia=true){
   });
   const writes:{path:string;body:unknown}[]=[];
   await page.route('**/api/v1/**',route=>{
-    const url=new URL(route.request().url()),p=url.pathname.replace('/api/v1','');let data:unknown=[];
+    const url=new URL(route.request().url()),p=url.pathname.replace(/^.*\/api\/v1/,'');let data:unknown=[];
     if(['POST','PATCH'].includes(route.request().method()))writes.push({path:p,body:route.request().postDataJSON()});
     if(p==='/status')data={configured:true,access_mode:'direct'};
     else if(p==='/auth/me')data={csrf:'test'};
@@ -32,7 +32,7 @@ export async function fixtures(page:Page,autoplay=false,mockMedia=true){
     else if(p==='/collections')data=[collection];
     else if(p==='/collections/c')data={...collection,videos:videos.slice(0,3)};
     else if(p==='/tag-groups')data=[{id:'g',name:'类型',selection_mode:'single',tags:[{id:'t1',name:'旅行'},{id:'t2',name:'生活'}]}];
-    else if(/\/direct-access$/.test(p))data={url:'https://media.example.test/clip.mp4',encoding:'identity',headers:{}};
+    else if(/\/direct-access$/.test(p))data={transport:'direct',purpose:'playback',url:'https://media.example.test/clip.mp4',encoding:'identity',headers:{},file_name:'clip.mp4',content_type:'video/mp4',plaintext_size:1000,ciphertext_size:1000,sha256:null,refreshable:true,crypt:null};
     else if(/\/cover\/pending$/.test(p))data={};
     else if(/\/cover\/candidates$/.test(p))data={items:[{frame_id:'f1',timestamp_ms:1000,thumbnail_url:'/candidate.svg',person_count:1},{frame_id:'f2',timestamp_ms:2000,thumbnail_url:'/candidate.svg',person_count:2}],next_after_ms:null};
     else if(/^\/videos\/v\d+$/.test(p))data=videos[Number(p.split('/').at(-1)!.slice(1))];

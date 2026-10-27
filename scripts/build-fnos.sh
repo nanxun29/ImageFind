@@ -112,6 +112,18 @@ chmod 0755 "$STAGE/cmd/"*
     cd "$PACKED_ROOT"
     TMPDIR="$FNPACK_TMP_ROOT" "$FNPACK_BIN" build --directory "$STAGE"
 )
+# Some Windows filesystems silently drop executable bits when fnpack archives
+# lifecycle scripts. Never publish an archive that fnOS cannot start.
+"$PYTHON_BIN" - "$PACKED_ROOT/imagefind.fpk" <<'PYMODES'
+import sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as package:
+    for member in package.getmembers():
+        if member.isfile() and member.name.startswith("cmd/") and not member.mode & 0o111:
+            raise SystemExit(
+                f"Lifecycle script is not executable: {member.name}. "
+                "Build with Linux fnpack on a native Linux filesystem (for example WSL /tmp)."
+            )
+PYMODES
 mv "$PACKED_ROOT/imagefind.fpk" "$OUTPUT"
 (
     cd "$(dirname "$OUTPUT")"

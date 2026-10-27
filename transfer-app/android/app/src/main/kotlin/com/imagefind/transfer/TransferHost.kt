@@ -206,6 +206,7 @@ object TransferHost {
                     "progress" -> {
                         @Suppress("UNCHECKED_CAST")
                         snapshot = call.arguments as? Map<String, Any?> ?: emptyMap()
+                        TransferAwake.active((snapshot["active"] as? Number)?.toInt()?.let { it > 0 } == true)
                         broadcast()
                         updateNotification()
                         result.success(null)

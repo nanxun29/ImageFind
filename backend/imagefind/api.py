@@ -53,6 +53,7 @@ from .pagination import decode_cursor, encode_cursor
 from .recognition import recognition_config
 from .remote import safe_relative_path
 from .security import LoginRateLimitError
+from .tls import TLSInitializationError
 
 router = APIRouter(prefix="/api")
 API_READ_DEADLINE_SECONDS = 2.0
@@ -309,6 +310,18 @@ class UploadBulkActionBody(BaseModel):
     purge_staging: bool = False
 
 
+class ServerDirectoryBody(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class ServerUploadBody(ServerDirectoryBody):
+    source_id: str = Field(min_length=1, max_length=128)
+
+
+class RecoveryCleanupBody(BaseModel):
+    dry_run: bool = True
+
+
 class UploadPurgeBody(BaseModel):
     scope: Literal["failed", "cancelled", "completed", "terminal"] = "terminal"
     older_than_days: int | None = Field(default=None, ge=0, le=3650)
@@ -439,6 +452,7 @@ class ResourcePolicyBody(BaseModel):
     memory_reserve_mb: int | None = Field(default=None, ge=128, le=65536)
     memory_reserve_percent: float | None = Field(default=None, ge=5, le=80)
     disk_reserve_gb: float | None = Field(default=None, ge=0.5, le=1024)
+    ai_gpu_device: str | None = Field(default=None, pattern=r"^(auto|GPU(?:\.\d+)*)$")
     ai_gpu_mode: Literal["low", "balanced", "throughput"] | None = None
 
 
@@ -481,7 +495,7 @@ class CollectionVideosBody(BaseModel):
     video_ids: list[str] = Field(min_length=1, max_length=500)
     position: int | None = Field(default=None, ge=0)
     parent_id: str | None = None
-    append: bool = False
+    append: bool = True
     unassigned_only: bool = False
 
 
@@ -1264,7 +1278,6 @@ def _videos(
     filters: list[str] = ["v.available=1"]
     if unassigned_only:
         filters.append("NOT EXISTS(SELECT 1 FROM collection_videos own WHERE own.video_id=v.id)")
-        filters.append("coalesce(trim(vm.series),'')=''")
     if q and q.strip():
         filters.append("(v.display_name ILIKE ? OR coalesce(vm.title,'') ILIKE ?)")
         args.extend([f"%{q.strip()}%"] * 2)
@@ -1880,6 +1893,52 @@ def delete_collection(
     return {"id": collection_id, "detached_videos": detached}
 
 
+class CollectionOperationBody(BaseModel):
+    action: Literal["copy", "move"]
+    source_collection_id: str | None = None
+    request_id: str | None = Field(default=None, min_length=8, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    item_ids: list[str] = Field(min_length=1, max_length=500)
+    target_collection_id: str | None = None
+    target_parent_id: str | None = None
+
+
+@router.post("/v1/collections/operations")
+def collection_operation(
+    body: CollectionOperationBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    from .collection_operations import operate
+    try:
+        with app.db.transaction() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
+            payload = body.model_dump(exclude={"request_id"})
+            fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+            if body.request_id:
+                previous = conn.execute(
+                    "SELECT fingerprint,result_json FROM collection_operation_receipts WHERE id=?", (body.request_id,)
+                ).fetchone()
+                if previous:
+                    if previous["fingerprint"] != fingerprint:
+                        raise HTTPException(409, "操作编号已用于不同请求")
+                    return json.loads(previous["result_json"])
+            result = operate(conn, **payload)
+            if body.request_id:
+                conn.execute(
+                    "INSERT INTO collection_operation_receipts(id,fingerprint,result_json,created_at) VALUES(?,?,?,?)",
+                    (body.request_id, fingerprint, json.dumps(result), utcnow()),
+                )
+            return result
+    except KeyError as exc:
+        raise HTTPException(404, "部分视频已不存在，请刷新") from exc
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except sqlite3.IntegrityError as exc:
+        raise HTTPException(409, "合集内容已变化，请刷新后重试") from exc
+
+
 @router.post("/v1/collections/{collection_id}/videos")
 def add_collection_videos(
     collection_id: str,
@@ -1898,8 +1957,7 @@ def add_collection_videos(
                 conflicts = conn.execute(
                     "SELECT v.id FROM videos v LEFT JOIN video_metadata vm ON vm.video_id=v.id "
                     f"WHERE v.id IN ({placeholders}) "
-                    "AND (EXISTS(SELECT 1 FROM collection_videos cv WHERE cv.video_id=v.id) OR "
-                    "coalesce(trim(vm.series),'')<>'')",
+                    "AND EXISTS(SELECT 1 FROM collection_videos cv WHERE cv.video_id=v.id)",
                     ids,
                 ).fetchall()
                 if conflicts:
@@ -1912,7 +1970,7 @@ def add_collection_videos(
                 body.video_ids,
                 body.position,
                 body.parent_id,
-                append=body.append,
+                append=True,
                 move_existing=True,
             )
     except LookupError as exc:
@@ -2021,7 +2079,8 @@ def remove_collection_video(
             (collection_id, video_id),
         ).fetchone():
             raise HTTPException(404, "视频不在当前合集中")
-        assign_videos(conn, None, [video_id])
+        from .collection_operations import detach_videos
+        detach_videos(conn, collection_id, [video_id])
     return {"collection_id": collection_id, "video_id": video_id}
 
 
@@ -3270,6 +3329,66 @@ def bulk_upload_actions(
         except (KeyError, ValueError) as exc:
             results.append({"id": upload_id, "ok": False, "error": str(exc) or "上传任务不存在"})
     return {"results": results}
+
+
+@router.get("/v1/uploads/server-directory/browse")
+def browse_server_directories(
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)], path: str = "",
+):
+    try:
+        return app.server_uploads.browse(path)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/v1/uploads/server-directory/preview")
+def preview_server_upload(
+    body: ServerDirectoryBody, app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    try:
+        return app.server_uploads.preview(body.path)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/v1/uploads/server-directory", status_code=202)
+def start_server_upload(
+    body: ServerUploadBody, app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    try:
+        return app.server_uploads.start(body.source_id, body.path)
+    except (KeyError, OSError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/v1/uploads/server-directory/batches")
+def server_upload_batches(
+    app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)],
+):
+    return app.server_uploads.batches()
+
+
+@router.get("/v1/uploads/server-directory/{batch_id}")
+def server_upload_status(
+    batch_id: str, app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    try:
+        return app.server_uploads.status(batch_id)
+    except KeyError as exc:
+        raise HTTPException(404, "上传批次不存在") from exc
+
+
+@router.post("/v1/uploads/recovery/cleanup")
+def clear_upload_recovery(
+    body: RecoveryCleanupBody,
+    app: Annotated[Services, Depends(services)],
+    _: Annotated[dict, Depends(require_auth)],
+):
+    return app.uploads.clear_recovery(dry_run=body.dry_run)
 
 
 @router.post("/v1/uploads/purge")
@@ -5054,6 +5173,7 @@ def system_resources(
     )
     app.accelerator.apply_resource_pressure(pressured)
     status["ai_gpu_profile"] = app.accelerator.gpu_profile()
+    status["accelerator"] = app.accelerator.status()
     status["gpu"] = app.accelerator.hardware_metrics()
     return {
         **status,
@@ -5078,13 +5198,17 @@ def configure_system_resources(
     _: Annotated[dict, Depends(require_auth)],
 ):
     values = body.model_dump(
-        exclude={"manual_pause", "manual_transfer_pause", "profile", "ai_gpu_mode"}, exclude_none=True
+        exclude={"manual_pause", "manual_transfer_pause", "profile", "ai_gpu_mode", "ai_gpu_device"}, exclude_none=True
     )
     try:
         if values:
             app.resources.configure(values)
         if body.profile is not None:
             app.resources.set_profile(body.profile)
+        if body.ai_gpu_device is not None:
+            if body.ai_gpu_device != "auto" and body.ai_gpu_device not in app.accelerator.devices:
+                raise ValueError("所选显卡不在当前 OpenVINO 设备列表中")
+            app.inference.select_gpu(body.ai_gpu_device, app.resources.set_gpu_device)
         if body.ai_gpu_mode is not None:
             app.resources.set_gpu_mode(body.ai_gpu_mode)
             app.accelerator.reset_gpu_profile()
@@ -5097,6 +5221,7 @@ def configure_system_resources(
             app.resources.set_manual_transfer_pause(body.manual_transfer_pause)
         status = app.resources.status()
         status["ai_gpu_profile"] = app.accelerator.gpu_profile()
+        status["accelerator"] = app.accelerator.status()
         return {
             **status,
             "remote_cache": app.remote_cache.status(),
@@ -5544,6 +5669,8 @@ def oidc_config_save(
 ):
     try:
         return app.identity.configure(body.model_dump())
+    except TLSInitializationError as exc:
+        raise HTTPException(503, str(exc)) from exc
     except (ValueError, httpx.HTTPError) as exc:
         raise HTTPException(
             400,

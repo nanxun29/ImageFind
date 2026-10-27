@@ -1,3 +1,4 @@
+import '../shared_video_inbox.dart';
 import '../overlay_sheet.dart';
 import 'dart:async';
 import 'dart:io';
@@ -31,7 +32,10 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final index = navigationShell?.currentIndex ?? previewIndex ?? 0;
-    final page = navigationShell ?? previewChild ?? const SizedBox.shrink();
+    final page = SharedVideoInbox(
+      onImport: (rows) => _startDeviceUpload(context, ref, shared: rows),
+      child: navigationShell ?? previewChild ?? const SizedBox.shrink(),
+    );
     final content = ValueListenableBuilder<bool>(
       valueListenable: ref.watch(apiProvider).networkUnavailable,
       builder: (context, offline, _) => Column(
@@ -272,6 +276,18 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
                     );
                   },
                 ),
+              if (Platform.isAndroid)
+                AppListTile(
+                  icon: Icons.photo_library_outlined,
+                  title: '相册兼容选择',
+                  subtitle: '隐私相册未显示时尝试此入口',
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    unawaited(
+                      _startDeviceUpload(context, ref, compatible: true),
+                    );
+                  },
+                ),
               if (folderSupported)
                 AppListTile(
                   icon: Icons.folder_copy_outlined,
@@ -317,17 +333,34 @@ Future<void> _startDeviceUpload(
   BuildContext context,
   WidgetRef ref, {
   bool fromFiles = false,
+  bool compatible = false,
+  List<Map<String, dynamic>>? shared,
 }) async {
   final target = await _resolveUploadTarget(context, ref);
   if (target == null || !context.mounted) return;
 
   try {
     final candidates = <UploadCandidate>[];
-    if (Platform.isAndroid) {
+    if (shared != null) {
+      candidates.addAll(
+        shared.map(
+          (row) => UploadCandidate(
+            filename: '${row['name']}',
+            sourcePath: '${row['uri']}',
+            declaredSize: (row['size'] as num?)?.toInt() ?? 0,
+          ),
+        ),
+      );
+    } else if (Platform.isAndroid) {
       final picked = await PlatformDocumentStager().pickVideos(
         fromFiles: fromFiles,
+        compatible: compatible,
       );
-      if (picked == null || picked.isEmpty || !context.mounted) return;
+      if (picked == null || !context.mounted) return;
+      if (picked.isEmpty) {
+        showMessage(context, '没有可读取的视频，请尝试相册兼容选择或重新授权');
+        return;
+      }
       candidates.addAll(
         picked.map(
           (file) => UploadCandidate(

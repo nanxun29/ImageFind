@@ -31,6 +31,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
 
     companion object {
         const val CHANNEL = "imagefind/saf"
+        private val SHARE_LOCK = Any()
         const val PICK_TREE_REQUEST = 0x1F01
         const val PICK_FILES_REQUEST = 0x1F02
         const val SAVE_FILE_REQUEST = 0x1F03
@@ -65,6 +66,30 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
 
     private val handles = ConcurrentHashMap<String, ParcelFileDescriptor>()
     private val hashes = UploadHashSessions()
+    private val shareFile get() = File(context.filesDir,"shared_imports/pending.json")
+    private fun shareBatches(): org.json.JSONArray = if(shareFile.isFile) org.json.JSONArray(shareFile.readText()) else org.json.JSONArray()
+    private fun saveShares(batches: org.json.JSONArray) {
+        shareFile.parentFile?.mkdirs()
+        val atomic=android.util.AtomicFile(shareFile)
+        val stream=atomic.startWrite()
+        try { stream.write(batches.toString().toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) }
+        catch(error: Exception) { atomic.failWrite(stream); throw error }
+    }
+    private fun enqueueShare(rows: List<Map<String,Any?>>) = synchronized(SHARE_LOCK) {
+        val batches=shareBatches(); batches.put(org.json.JSONArray(rows)); saveShares(batches)
+    }
+    private fun peekShare(): List<Map<String,Any?>>? = synchronized(SHARE_LOCK) {
+        val batches=shareBatches()
+        if(batches.length()==0) return@synchronized null
+        val batch=batches.getJSONArray(0)
+        (0 until batch.length()).map { index ->
+            val row=batch.getJSONObject(index)
+            row.keys().asSequence().associateWith { key -> row.opt(key).let { if(it==org.json.JSONObject.NULL) null else it } }
+        }
+    }
+    private fun acknowledgeShare() = synchronized(SHARE_LOCK) {
+        val batches=shareBatches(); if(batches.length()>0) batches.remove(0); saveShares(batches)
+    }
 
     fun close() {
         hashes.close()
@@ -104,9 +129,28 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
             "uploadHashPause" -> { hashes.pause(call.argument<String>("key") ?: ""); result.success(null) }
             "uploadHashDispose" -> { hashes.dispose(call.argument<String>("key") ?: ""); result.success(null) }
             "uploadHashForget" -> { hashes.forget(call.argument<String>("key") ?: ""); result.success(null) }
+            "forgetFileOperation" -> background(result) { reply ->
+                try { DocumentOperations(context).forget(requireNotNull(call.argument<String>("key"))); reply.success(null) }
+                catch(error: Exception) { reply.error("cleanup-failed",error.message,null) }
+            }
+            "browseDirectory", "copyVideo", "exportVideo" -> background(result) { reply ->
+                try {
+                    val ops = DocumentOperations(context)
+                    if (call.method == "browseDirectory") reply.success(ops.browse(requireNotNull(call.argument<String>("uri"))))
+                    else {
+                        val key = call.argument<String>("key") ?: ""
+                        try { reply.success(ops.copy(call.arguments as Map<String, Any?>) { cancelled.contains(key) }) }
+                        finally { cancelled.remove(key) }
+                    }
+                } catch (error: Exception) { reply.error("file-operation", error.message ?: "文件操作失败，请重新授权后重试", null) }
+            }
             "isSupported" -> result.success(true)
             "pickDirectory" -> pickDirectory(result)
             "pickVideos" -> pickVideos(result)
+            "pickGalleryVideos" -> pickVideos(result, gallery = true)
+            "pickCompatibleVideos" -> pickVideos(result, compatible = true)
+            "takeSharedVideos" -> result.success(peekShare())
+            "ackSharedVideos" -> { acknowledgeShare(); result.success(null) }
             "pickVideoFiles" -> pickVideos(result, fromFiles = true)
             "saveDocument" -> saveDocument(call, result)
             "openDocument" -> background(result) { openDocument(call.argument<String>("uri"), it) }
@@ -141,7 +185,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         pendingResult = result
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
                     Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
             )
@@ -149,17 +193,24 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         pickerActivity.startActivityForResult(intent, PICK_TREE_REQUEST)
     }
 
-    private fun pickVideos(result: MethodChannel.Result, fromFiles: Boolean = false) {
+    private fun pickVideos(result: MethodChannel.Result, fromFiles: Boolean = false, gallery: Boolean = false, compatible: Boolean = false) {
         val host = activity ?: run { result.error("no-activity", "请在应用中选择文件", null); return }
         if (pendingResult != null) { result.error("busy", "已有文件选择正在进行", null); return }
         pendingResult = result
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
+        val intent = Intent(when {
+            compatible -> Intent.ACTION_GET_CONTENT
+            gallery && android.os.Build.VERSION.SDK_INT >= 33 -> android.provider.MediaStore.ACTION_PICK_IMAGES
+            gallery -> Intent.ACTION_GET_CONTENT
+            else -> Intent.ACTION_OPEN_DOCUMENT
+        }).apply {
+            if (!gallery) addCategory(Intent.CATEGORY_OPENABLE)
             // Browsing all documents exposes storage folders even on OEM
             // pickers that route video/* straight into the media gallery.
             type = if (fromFiles) "*/*" else "video/*"
             putExtra(Intent.EXTRA_TITLE, if (fromFiles) "选择视频文件（可多选）" else "选择视频（可多选）")
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            if (gallery && android.os.Build.VERSION.SDK_INT >= 33)
+                putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, android.provider.MediaStore.getPickImagesMaxLimit())
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
         try { host.startActivityForResult(intent, PICK_FILES_REQUEST) }
@@ -211,8 +262,8 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         data.data?.let { uris.add(it) }
         data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
         uris.forEach { uri ->
-            try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            catch (_: SecurityException) { /* A temporary grant will use the staging fallback. */ }
+            try { context.contentResolver.takePersistableUriPermission(uri, data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) }
+            catch (_: Exception) { /* Temporary grants are staged before leaving the picker. */ }
         }
         if (requestCode == PICK_TREE_REQUEST) result.success(uris.firstOrNull()?.toString())
         else background(result) { reply ->
@@ -226,11 +277,52 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                     if (!isVideo(name) && context.contentResolver.getType(uri)?.startsWith("video/") != true) {
                         throw IOException("请选择视频文件：$name 不是支持的视频")
                     }
-                    mapOf("uri" to uri.toString(), "name" to name, "size" to size, "relativePath" to "")
+                    val readable = durableOrStage(uri, name)
+                    mapOf("uri" to readable, "name" to name, "size" to if(readable.startsWith("/")) File(readable).length() else size, "relativePath" to "")
                 })
             } catch (error: Exception) { reply.error("read-failed", error.message, null) }
         }
         return true
+    }
+
+    private fun durableOrStage(uri: Uri, name: String): String {
+        if (context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri == uri }) return uri.toString()
+        val root = File(context.filesDir, "shared_imports").apply { mkdirs() }
+        val dir = File(root, java.util.UUID.randomUUID().toString()).apply { mkdirs() }
+        val output = File(dir, File(name).name)
+        try {
+            (context.contentResolver.openInputStream(uri) ?: throw IOException("无法读取所选视频，请重新授权")).use { input ->
+                output.outputStream().use { input.copyTo(it, 1024 * 1024) }
+            }
+        } catch (error: Exception) { output.delete(); dir.delete(); throw error }
+        return output.absolutePath
+    }
+
+    @Suppress("DEPRECATION")
+    fun receiveShare(intent: Intent?) {
+        if (intent?.action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
+        val uris = linkedSetOf<Uri>()
+        if(intent?.action==Intent.ACTION_SEND) intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.add(it) }
+        if(intent?.action==Intent.ACTION_SEND_MULTIPLE) intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+        intent?.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+        intent?.action = Intent.ACTION_MAIN
+        intent?.removeExtra(Intent.EXTRA_STREAM)
+        intent?.clipData = null
+        io.execute {
+            try {
+                val rows = uris.filter { it.scheme == "content" }.map { uri ->
+                    var name = "video.mp4"
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) name = it.getString(0) ?: name
+                    }
+                    if (!isVideo(name) && context.contentResolver.getType(uri)?.startsWith("video/") != true)
+                        throw IOException("分享内容不是视频")
+                    val path = durableOrStage(uri, name)
+                    mapOf<String, Any?>("uri" to path, "name" to name, "size" to File(path).length(), "relativePath" to "")
+                }
+                if (rows.isNotEmpty()) enqueueShare(rows)
+            } catch (_: Exception) { enqueueShare(listOf(mapOf("error" to "无法读取分享的视频，请从相册重新分享或改用文件选择"))) }
+        }
     }
 
     private fun openDocument(raw: String?, result: MethodChannel.Result) {
@@ -285,7 +377,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         if (depth > 12) return // A pathological tree must not hang the UI isolate.
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
             treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri),
+            if (DocumentsContract.isDocumentUri(context, treeUri)) DocumentsContract.getDocumentId(treeUri) else DocumentsContract.getTreeDocumentId(treeUri),
         )
         // Collect first, recurse after the cursor is closed: querying a provider
         // while iterating its own cursor breaks on several Android 8-10 builds
@@ -353,7 +445,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
             }
             val target = File(directory, sanitize(filename))
             val temporary = File(directory, sanitize(filename) + ".part")
-            context.contentResolver.openInputStream(Uri.parse(uriString)).use { input ->
+            (if (uriString.startsWith("/")) File(uriString).inputStream() else context.contentResolver.openInputStream(Uri.parse(uriString))).use { input ->
                 if (input == null) throw IOException("无法打开所选文件")
                 temporary.outputStream().use { output ->
                     val buffer = ByteArray(256 * 1024)

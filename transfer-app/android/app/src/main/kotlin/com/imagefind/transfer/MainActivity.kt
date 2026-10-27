@@ -14,11 +14,13 @@ class MainActivity : FlutterActivity() {
     private var cloudLogin: CloudLogin? = null
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
+        TransferAwake.attach(this, engine.dartExecutor.binaryMessenger)
         transfers = MethodChannel(engine.dartExecutor.binaryMessenger, TransferHost.CHANNEL).also { TransferHost.attach(this, it) }
         saf = SafFolderChannel(this).also { bridge ->
             bridge.attachStagingRoot { File(filesDir, "upload_queue") }
             MethodChannel(engine.dartExecutor.binaryMessenger, SafFolderChannel.CHANNEL).setMethodCallHandler(bridge)
         }
+        saf?.receiveShare(intent)
         authLock = MethodChannel(engine.dartExecutor.binaryMessenger, "imagefind/auth_lock").also { AuthRefreshLock.attach(it) }
         CryptNames.attach(engine.dartExecutor.binaryMessenger)
         cloudLogin = CloudLogin(this)
@@ -31,10 +33,10 @@ class MainActivity : FlutterActivity() {
         }
         if (intent?.getBooleanExtra("transfers", false) == true) TransferHost.opened()
     }
-    override fun onStart() { super.onStart(); TransferHost.resumeVisible() }
-    override fun onStop() { TransferHost.pauseVisible(); super.onStop() }
-    override fun onDestroy() { authLock?.let { AuthRefreshLock.detach(it) }; authLock = null; transfers?.let { TransferHost.detach(it) }; saf?.close(); cloudLogin?.close(); super.onDestroy() }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); if (intent.getBooleanExtra("transfers", false)) TransferHost.opened() }
+    override fun onStart() { super.onStart(); TransferHost.resumeVisible(); TransferAwake.visible(true) }
+    override fun onStop() { TransferAwake.visible(false); TransferHost.pauseVisible(); super.onStop() }
+    override fun onDestroy() { authLock?.let { AuthRefreshLock.detach(it) }; authLock = null; transfers?.let { TransferHost.detach(it) }; TransferAwake.close(); saf?.close(); cloudLogin?.close(); super.onDestroy() }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); saf?.receiveShare(intent); if (intent.getBooleanExtra("transfers", false)) TransferHost.opened() }
     @Deprecated("Flutter forwards picker results here")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (saf?.handleActivityResult(requestCode, resultCode, data) == true) return

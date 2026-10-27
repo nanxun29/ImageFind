@@ -92,7 +92,12 @@ class AcceleratorService:
             self.device_names = {}
             self.gpu_device = None
 
-        if self.gpu_device:
+        requested = self.settings.ai_gpu_device
+        if requested != "auto":
+            self.gpu_device = requested if requested in self.devices else None
+        if requested != "auto" and not self.gpu_device:
+            self.unavailable_reason = f"所选显卡 {requested} 不可用，已回退 CPU"
+        elif self.gpu_device:
             self.unavailable_reason = ""
         elif not self.openvino:
             self.unavailable_reason = "OpenVINO 运行时不可用"
@@ -109,6 +114,16 @@ class AcceleratorService:
             self.gpu_device or "none",
             self.render_accessible,
         )
+
+    def select_device(self, device: str) -> None:
+        self.settings.ai_gpu_device = device
+        self.refresh()
+        for name in COMPONENTS:
+            self.reset(name)
+        with self._lock:
+            for value in self._components.values():
+                value.update(requested_device=self.gpu_device or device, actual_device=None,
+                             execution_devices=[], last_verified_at=None)
 
     def device_for(self, component: str) -> str:
         with self._lock:
@@ -382,6 +397,10 @@ class AcceleratorService:
 
     def mark_ready(self, component: str, device: str, execution_devices=None) -> None:
         actual_devices = self._normalise_execution_devices(execution_devices) or [device]
+        if device.startswith("GPU."):
+            normalised = ["GPU.0" if actual == "GPU" else actual for actual in actual_devices]
+            if any(actual != device for actual in normalised):
+                raise RuntimeError(f"OpenVINO 实际设备 {actual_devices} 与所选显卡 {device} 不一致")
         actual = " / ".join(actual_devices)
         with self._lock:
             prior_reason = self._components[component].get("fallback_reason")
@@ -542,6 +561,11 @@ class AcceleratorService:
     def status(self) -> dict:
         with self._lock:
             components = {name: dict(value) for name, value in self._components.items()}
+        if self.settings.ai_gpu_device != "auto" and not self.gpu_device:
+            for value in components.values():
+                value.update(state="fallback", requested_device=self.settings.ai_gpu_device,
+                             actual_device="CPU", device="CPU", execution_devices=["CPU"],
+                             fallback_reason=self.unavailable_reason)
         active = sorted({value["device"] for value in components.values() if value.get("device")})
         if active:
             selected = " / ".join(active)
@@ -551,6 +575,8 @@ class AcceleratorService:
             selected = "CPU（未检测到可用 Intel GPU）"
         return {
             "policy": "gpu_preferred",
+            "selected_device": self.settings.ai_gpu_device,
+            "effective_device": self.gpu_device or "CPU",
             "openvino": self.openvino,
             "devices": list(self.devices),
             "device_names": dict(self.device_names),

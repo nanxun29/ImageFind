@@ -19,6 +19,7 @@ import '../transfer_policy.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../transfer_feed.dart';
+import '../server_downloads.dart';
 import '../transfer_cover.dart';
 import '../upload_cover_cache.dart';
 import '../transfer_tile.dart';
@@ -204,6 +205,23 @@ class ManagementSectionScreen extends ConsumerStatefulWidget {
 class _ManagementSectionScreenState
     extends ConsumerState<ManagementSectionScreen> {
   late Future<dynamic> _future = _load();
+  @override
+  void initState() {
+    super.initState();
+    if (widget.section == 'transfers') {
+      Future.microtask(() {
+        if (!mounted) return;
+        unawaited(ref.read(serverDownloadsProvider.notifier).refresh());
+        unawaited(
+          ref
+              .read(offlineDownloadControllerProvider.notifier)
+              .reconcileMissingFiles()
+              .catchError((Object _) {}),
+        );
+      });
+    }
+  }
+
   _Section get spec =>
       WorkbenchScreen.sections
           .where((item) => item.id == widget.section)
@@ -218,7 +236,6 @@ class _ManagementSectionScreenState
   Future<dynamic> _load() {
     final api = ref.read(apiProvider);
     return switch (widget.section) {
-      'transfers' => _loadTransfers(api),
       'files' => api.getDynamic('files'),
       'trash' => api.getDynamic('trash'),
       'sources' => api.getDynamic('sources'),
@@ -241,47 +258,46 @@ class _ManagementSectionScreenState
     };
   }
 
-  /// Uploads come from the live [transferFeedProvider]; only the background
-  /// downloads still need a one-shot load from this screen.
-  Future<Map<String, dynamic>> _loadTransfers(ImageFindApi api) async {
-    await ref
-        .read(offlineDownloadControllerProvider.notifier)
-        .reconcileMissingFiles();
-    dynamic downloads = const <dynamic>[];
-    String? downloadError;
-    try {
-      downloads = await api.getDynamic('downloads');
-    } on ApiException catch (error) {
-      downloadError = error.message;
-    }
-    return {
-      'downloads': asJsonList(downloads),
-      'download_error': downloadError,
-    };
-  }
-
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: InlinePageHeader(title: spec.title, actions: _actions(context)),
-    body: FutureBuilder<dynamic>(
-      future: _future,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done)
-          return const Center(child: CircularProgressIndicator());
-        if (snapshot.hasError)
-          return EmptyState(
-            icon: Icons.cloud_off_outlined,
-            title: '暂时无法载入',
-            message: '${snapshot.error}',
-            action: FilledButton.tonal(
-              onPressed: _reload,
-              child: const Text('重试'),
-            ),
-          );
-        return _body(context, snapshot.data);
-      },
-    ),
+    body: widget.section == 'transfers'
+        ? _transferBody()
+        : FutureBuilder<dynamic>(
+            future: _future,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done)
+                return const Center(child: CircularProgressIndicator());
+              if (snapshot.hasError)
+                return EmptyState(
+                  icon: Icons.cloud_off_outlined,
+                  title: '暂时无法载入',
+                  message: '${snapshot.error}',
+                  action: FilledButton.tonal(
+                    onPressed: _reload,
+                    child: const Text('重试'),
+                  ),
+                );
+              return _body(context, snapshot.data);
+            },
+          ),
   );
+
+  Widget _transferBody() {
+    final snapshot = ref.watch(serverDownloadsProvider);
+    return Column(
+      children: [
+        if (snapshot.loading) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: TransferCenter(
+            serverDownloads: snapshot.items,
+            downloadError: snapshot.error,
+            onReload: _reload,
+          ),
+        ),
+      ],
+    );
+  }
 
   List<Widget> _actions(BuildContext context) => switch (widget.section) {
     'sources' => [
@@ -503,7 +519,16 @@ class _ManagementSectionScreenState
     );
   }
 
-  void _reload() => setState(() => _future = _load());
+  void _reload() {
+    if (widget.section == 'transfers') {
+      unawaited(
+        ref.read(serverDownloadsProvider.notifier).refresh(force: true),
+      );
+    } else {
+      setState(() => _future = _load());
+    }
+  }
+
   Future<void> _call(Future<dynamic> request, String success) async {
     try {
       await request;

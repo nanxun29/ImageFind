@@ -254,11 +254,8 @@ class EmbeddingService:
     def _build_models(self, model_class, backend: str, device: str, kind=None) -> None:
         image_path = self.image_path.resolve()
         text_path = self.text_path.resolve()
-        # Optimum's public examples and Intel GPU plugin use the canonical GPU
-        # alias. Core discovery may return GPU.0, which remains useful for
-        # reporting but has caused inconsistent Python-binding errors when
-        # passed through higher-level model wrappers.
-        compile_device = "GPU" if device.upper().startswith("GPU") else device
+        # Preserve the selected index through both OpenVINO model wrappers.
+        compile_device = device
 
         def load_text(path: Path):
             kwargs: dict[str, object] = {"backend": backend, "local_files_only": True, "trust_remote_code": False}
@@ -487,6 +484,7 @@ class OcrService:
             "rec_model_path": str(root / "rec.onnx"),
             "cls_model_path": str(root / "cls.onnx") if (root / "cls.onnx").exists() else None,
         }
+        sessions = []
         if device != "CPU":
             from rapidocr_onnxruntime import RapidOCR
             from rapidocr_onnxruntime.ch_ppocr_cls import text_cls
@@ -500,7 +498,9 @@ class OcrService:
             originals = [module.OrtInferSession for module in modules]
 
             def session_factory(config):
-                return _OpenVINOOrtSession(config["model_path"], device, self.accelerator.ov_config(device))
+                session = _OpenVINOOrtSession(config["model_path"], device, self.accelerator.ov_config(device))
+                sessions.append(session.compiled)
+                return session
 
             try:
                 for module in modules:
@@ -520,7 +520,11 @@ class OcrService:
                 **paths,
             )
         self._engine_device = device
-        self.accelerator.mark_ready("ocr", device)
+        actual = AcceleratorService.execution_devices_from(*sessions) if sessions else []
+        if actual:
+            self.accelerator.mark_ready("ocr", device, actual)
+        else:
+            self.accelerator.mark_ready("ocr", device)
 
     def reset(self) -> None:
         self._engine = None

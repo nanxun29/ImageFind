@@ -43,6 +43,7 @@ from .runtime import RuntimeToolManager
 from .scanner import Scanner
 from .search import SearchService
 from .security import AuthService, SecretStore
+from .server_uploads import ServerUploads
 from .sources import SourceService
 from .storage import StorageService
 from .storage_locations import StorageGate, StorageLocations
@@ -95,6 +96,8 @@ class Services:
         self.backups = BackupService(self.db, settings, self.secrets, self.jobs)
         self.uploads = UploadService(self.db, settings, self.jobs, self.storage, self.openlist_native)
         self.downloads = DownloadService(self.db, settings, self.jobs, self.storage, self.secrets)
+        self.server_uploads = ServerUploads(self)
+        self.jobs.register("server_directory_upload", self.server_uploads.handle)
         self.direct_transfers = DirectTransfers(self)
         self.storage_usage = StorageUsageService(
             self.db,
@@ -104,6 +107,8 @@ class Services:
             self.sources,
         )
         self.uploads.storage_usage = self.storage_usage
+        self.resources.gpu_mode()
+        self.resources.gpu_device()
         self.accelerator = AcceleratorService(settings)
         self.inference = InferenceSupervisor(settings, self.accelerator, governor=self.resources)
         self.embeddings = IsolatedEmbeddingService(settings, self.accelerator, self.inference)

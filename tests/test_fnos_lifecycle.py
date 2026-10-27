@@ -549,3 +549,17 @@ def test_required_runtime_failures_still_fail_and_preserve_previous_current(tmp_
     assert not list(runtime_root.glob(".current.*"))
     expected = {"install": "离线安装失败", "validate": "校验失败", "switch": "无法原子更新 current"}
     assert expected[phase] in result.stderr
+
+
+def test_runtime_cleanup_retains_generations_while_service_is_running(tmp_path: Path):
+    app_root, args_file, password_file = _mock_app(tmp_path)
+    env = _environment(tmp_path, app_root, args_file, password_file)
+    data = tmp_path / "var"
+    old = data / "runtime" / "core-old.invalid.123"
+    old.mkdir(parents=True)
+    (old / "sentinel").write_text("live resource")
+    (data / "run").mkdir()
+    (data / "run" / "imagefind.pid").write_text(str(os.getpid()))
+    result = _run("runtime_bootstrap", env)
+    assert result.returncode == 0, result.stderr
+    assert (old / "sentinel").read_text() == "live resource"

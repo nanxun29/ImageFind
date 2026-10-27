@@ -77,6 +77,8 @@ def create_app(settings=None):
 
         @app.get("/{asset_path:path}", include_in_schema=False)
         async def frontend_asset(asset_path: str, request: Request):
+            if asset_path.startswith('__direct_media/'):
+                return Response(status_code=410, headers={"Cache-Control": "no-store"})
             candidate = (frontend / asset_path).resolve()
             if frontend not in candidate.parents or not candidate.is_file():
                 candidate = frontend / "index.html"

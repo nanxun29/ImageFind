@@ -102,12 +102,18 @@ class TransferWorker {
   }
 
   bool owned(Map<String, dynamic> row) =>
+      row['kind'] == 'local' ||
       row['server'] == api.root &&
-      row['source_id'] == config['source_id'] &&
-      row['cloud_root_id'] == config['cloud_root_id'] &&
-      row['cloud_account'] == config['cloud_account'];
+          row['source_id'] == config['source_id'] &&
+          row['cloud_root_id'] == config['cloud_root_id'] &&
+          row['cloud_account'] == config['cloud_account'];
   String? blocked(Map<String, dynamic> row) {
+    if (row['kind'] == 'local') return null;
     if (api.root.isEmpty || !owned(row)) return 'login_required';
+    if (row['kind'] == 'download' &&
+        row['download_path'] != null &&
+        row['target_uri'] != null)
+      return null;
     if (!connected) return 'offline';
     if (!wifi && row['cellular'] != true) return 'waiting_wifi';
     if (!leased) return 'waiting_system';
@@ -155,8 +161,19 @@ class TransferWorker {
             'status': 'queued',
             'done': 0,
           });
-          if (config['binding_id'] == null || api.root.isEmpty)
+          if (row['kind'] != 'local' &&
+              (config['binding_id'] == null || api.root.isEmpty))
             throw StateError('请先完成库目录绑定');
+          store.put(row);
+        }
+      } else if (action == 'target') {
+        final row = store.get('${args['key']}');
+        if (row != null && !running.containsKey(row['id'])) {
+          row['target_uri'] = args['target'];
+          row['status'] = 'queued';
+          row.remove('error');
+          row['export_generation'] =
+              (row['export_generation'] as int? ?? 0) + 1;
           store.put(row);
         }
       } else if (action == 'deleteTasks') {
@@ -273,6 +290,8 @@ class TransferWorker {
         await file.rename('${retained.path}/${row['id']}-${row['name']}');
       }
     }
+    if (row['kind'] == 'local' || row['target_uri'] != null)
+      await forgetFileOperation(row);
     if (row['kind'] == 'upload') await discardLocal(row);
     if (await dir.exists()) await dir.delete(recursive: true);
     store.delete(row['id'] as String);
@@ -286,6 +305,11 @@ class TransferWorker {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     if (!owned(row)) return;
+    if (row['kind'] != 'upload') {
+      if (row['kind'] == 'local' || row['target_uri'] != null)
+        await forgetFileOperation(row);
+      return;
+    }
     final provider = await cloud(row);
     try {
       if (row['promoted'] != true &&
@@ -449,6 +473,36 @@ class TransferWorker {
     Cloud139? provider;
     Timer? heartbeat;
     try {
+      if (row['kind'] == 'local') {
+        save(row, status: 'copying');
+        await copyToTarget(row, token);
+        row['done'] = row['size'];
+        save(row, status: 'completed');
+        return;
+      }
+      if (row['kind'] == 'collection') {
+        save(row, status: 'organizing');
+        row['operation_result'] = await api.map(
+          'collections/operations',
+          method: 'POST',
+          data: {
+            ...Map<String, dynamic>.from(row['operation'] as Map),
+            'request_id': row['id'],
+          },
+        );
+        save(row, status: 'completed');
+        return;
+      }
+      if (row['kind'] == 'download' &&
+          row['download_path'] != null &&
+          await File('${row['download_path']}').exists()) {
+        if (row['target_uri'] != null) {
+          save(row, status: 'exporting');
+          await copyToTarget(row, token);
+        }
+        save(row, status: 'completed');
+        return;
+      }
       provider = await cloud(row);
       cloudClients[row['id'] as String] = provider;
       if (row['kind'] == 'download') {
@@ -652,7 +706,19 @@ class TransferWorker {
         if (token.isCancelled) throw const UploadPaused();
         if (existing == null)
           await provider.move('${session['fileId']}', target);
+        // Persist uploaded bytes before waiting for the asynchronous move.
+        // A restart retries promotion/registration, not the payload upload.
+        row['move_pending'] = true;
+        save(row, status: 'registering');
+        await provider.confirmMove(
+          target,
+          fileName,
+          '${session['fileId']}',
+          await encrypted.length(),
+          token: token,
+        );
         row['promoted'] = true;
+        row['move_pending'] = false;
         save(row, status: 'registering');
         // Empty temporary folders may be removed independently of final file registration.
         try {
@@ -698,15 +764,24 @@ class TransferWorker {
                       503,
                       504,
                     }.contains(error.response?.statusCode)));
+        final terminalRegistrationError =
+            error is DioException &&
+            {400, 403, 404, 410, 422}.contains(error.response?.statusCode);
         final retries = (row['retries'] as int? ?? 0) + 1;
         row['retries'] = retries;
-        if ((row['promoted'] == true || retryable) && retries <= 8) {
+        if (!terminalRegistrationError &&
+            (row['promoted'] == true ||
+                row['move_pending'] == true ||
+                retryable) &&
+            retries <= 8) {
           row['retry_at'] = DateTime.now()
               .add(Duration(seconds: min(300, 2 << retries)))
               .millisecondsSinceEpoch;
           save(
             row,
-            status: row['promoted'] == true ? 'registering' : 'retrying',
+            status: row['promoted'] == true || row['move_pending'] == true
+                ? 'registering'
+                : 'retrying',
           );
         } else
           save(row, status: 'failed');
@@ -728,6 +803,38 @@ class TransferWorker {
       final file = File(path);
       if (await file.exists()) await file.delete();
     }
+  }
+
+  Future<void> forgetFileOperation(Map<String, dynamic> row) async {
+    try {
+      await const MethodChannel('imagefind/saf').invokeMethod<void>(
+        'forgetFileOperation',
+        {'key': '${row['id']}_${row['export_generation'] ?? 0}'},
+      );
+    } on MissingPluginException {
+      /* Legacy host has no journal. */
+    }
+  }
+
+  Future<void> copyToTarget(
+    Map<String, dynamic> row,
+    UploadCancellationToken token,
+  ) async {
+    final key = '${row['id']}_${row['export_generation'] ?? 0}';
+    token.onCancel(() => unawaited(stager.cancel(key)));
+    final result = await const MethodChannel('imagefind/saf')
+        .invokeMapMethod<String, dynamic>('copyVideo', {
+          'key': key,
+          'uri': row['kind'] == 'local' ? row['uri'] : row['download_path'],
+          'target': row['target_uri'],
+          'name': row['name'],
+          'relativePath': row['relative_path'] ?? '',
+          'move': row['kind'] == 'local' && row['move'] == true,
+        });
+    row['export_uri'] = result?['uri'];
+    row['done'] = result?['size'] ?? row['size'];
+    row['size'] = row['done'];
+    save(row);
   }
 
   Future<void> download(
@@ -800,6 +907,10 @@ class TransferWorker {
     row['download_path'] = complete.path;
     row['done'] = row['size'];
     row['speed'] = 0;
+    if (row['target_uri'] != null) {
+      save(row, status: 'exporting');
+      await copyToTarget(row, token);
+    }
     save(row, status: 'completed');
   }
 }

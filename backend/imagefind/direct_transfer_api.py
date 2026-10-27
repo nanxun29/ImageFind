@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .api import require_auth, services
 from .container import Services
-from .direct_transfers import BindingVerificationError, DirectTransferConflict, DirectTransfers
+from .direct_transfers import BindingVerificationError, DirectTransferConflict, DirectTransfers, RegistrationPending
 
 router = APIRouter(prefix="/api/v1/direct-transfers", dependencies=[Depends(require_auth)])
 
@@ -204,7 +204,14 @@ def destination(
 
 @router.post("/{task_id}/complete")
 def complete(task_id: str, body: CompleteBody, identity: Owner, service: Annotated[DirectTransfers, Depends(control)]):
-    return call(service.complete, task_id, owner(identity), body.model_dump())
+    try:
+        return call(service.complete, task_id, owner(identity), body.model_dump())
+    except HTTPException as exc:
+        cause = exc.__cause__
+        if isinstance(cause, RegistrationPending):
+            return JSONResponse(status_code=409, content={"detail": str(cause), "code": cause.code,
+                                "retryable": True}, headers={"Cache-Control": "no-store"})
+        raise
 
 
 @router.delete("/{task_id}")

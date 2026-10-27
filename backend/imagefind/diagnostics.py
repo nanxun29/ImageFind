@@ -150,7 +150,7 @@ class ObservabilityMiddleware:
         (
             b"content-security-policy",
             b"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-            b"img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+            b"img-src 'self' data: blob:; media-src 'self' blob: https:; connect-src 'self' https:; "
             b"font-src 'self'; frame-ancestors 'self'",
         ),
     )

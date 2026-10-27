@@ -3311,7 +3311,7 @@ test("settings storage reconciles categories and reports what cleanup actually f
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({freed_bytes:0,removed:0,skipped_active:0,targets:request.targets})});
   });
   const purges:Array<Record<string,unknown>>=[];
-  await page.route("**/api/v1/uploads/purge",route=>{
+  await page.route("**/api/v1/uploads/recovery/cleanup",route=>{
     const request=route.request().postDataJSON() as {dry_run?:boolean};
     purges.push(request);
     return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({matched:12,removed:request.dry_run?0:12,skipped_active:1,freed_bytes:request.dry_run?0:gib(1.338),will_free_bytes:gib(1.338)})});
@@ -3328,16 +3328,16 @@ test("settings storage reconciles categories and reports what cleanup actually f
   // 恢复副本清理：dry-run → 确认 → 执行，并显示真实释放量。
   await page.locator(".recovery-purge").click();
   await expect(page.locator(".storage-notice").first()).toContainText("试算：将删除 12 条");
-  expect(purges[0]).toMatchObject({dry_run:true,include_recovery:true,scope:"terminal"});
+  expect(purges[0]).toMatchObject({dry_run:true});
   await page.locator(".recovery-purge").click();
   await page.getByRole("alertdialog").getByRole("button",{name:"继续"}).click();
   await expect.poll(()=>purges.length).toBe(2);
-  expect(purges[1]).toMatchObject({dry_run:false,include_recovery:true});
-  await expect(page.locator(".storage-notice.ok")).toContainText("已删除 12 条记录，实际释放 1.34 GB");
+  expect(purges[1]).toMatchObject({dry_run:false});
+  await expect(page.locator(".storage-notice.warn")).toContainText("已清理 12 个任务的副本，释放 1.34 GB");
   // 预览缓存清理：0 字节 + reclaimable_bytes=0 + 1.08 GB 的占用 ⇒ 页面必须报出矛盾。
   await page.locator(".preview-cache-cleanup").click();
   await expect.poll(()=>cleanups).toEqual([{targets:["preview_cache"]}]);
-  const notice=page.locator(".storage-notice.warn").last();
+  const notice=page.locator(".storage-notice.warn").filter({hasText:"清理没有释放任何空间"});
   await expect(notice).toContainText("清理没有释放任何空间");
   await expect(notice).toContainText("1.08 GB");
   await expect(notice).toContainText("reclaimable_bytes=0 B");

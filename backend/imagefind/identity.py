@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,9 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 import jwt
+
+from .database import utcnow
+from .tls import verified_context
 
 
 def challenge(value: str) -> str:
@@ -67,9 +71,13 @@ class IdentityService:
             raise ValueError("启用统一登录需要 Client ID 和允许的账号或用户组")
         if value.get("enabled"):
             self.discovery(value)
-        self.db.set_setting("oidc_config", value)
         # Provider/allow-list changes invalidate existing OIDC device authorization.
         with self.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+                ("oidc_config", json.dumps(value, ensure_ascii=False), utcnow()),
+            )
             conn.execute("DELETE FROM sessions WHERE auth_source='oidc'")
             conn.execute("DELETE FROM device_sessions WHERE auth_source='oidc'")
             conn.execute("DELETE FROM oidc_flows")
@@ -80,7 +88,7 @@ class IdentityService:
         config = config or self.config(True)
         if not config.get("enabled"):
             raise ValueError("统一登录尚未启用")
-        with httpx.Client(timeout=15, follow_redirects=False) as client:
+        with httpx.Client(verify=verified_context(), timeout=15, follow_redirects=False) as client:
             response = client.get(config["issuer"].rstrip("/") + "/.well-known/openid-configuration")
             response.raise_for_status()
             value = response.json()
@@ -154,7 +162,7 @@ class IdentityService:
         return self.secrets.decrypt_json(row["payload"])
 
     def _token(self, config, discovery, data):
-        with httpx.Client(timeout=20, follow_redirects=False) as client:
+        with httpx.Client(verify=verified_context(), timeout=20, follow_redirects=False) as client:
             # Standard confidential client authentication; public clients omit the secret.
             secret = config.get("client_secret")
             methods = discovery.get("token_endpoint_auth_methods_supported", ["client_secret_basic"])
@@ -172,7 +180,7 @@ class IdentityService:
             return response.json()
 
     def _claims(self, encoded, config, discovery, nonce=None):
-        with httpx.Client(timeout=15, follow_redirects=False) as client:
+        with httpx.Client(verify=verified_context(), timeout=15, follow_redirects=False) as client:
             response = client.get(discovery["jwks_uri"])
             response.raise_for_status()
             keys = response.json().get("keys", [])
@@ -330,7 +338,7 @@ class IdentityService:
                         raise ValueError("请重新使用统一登录")
                     if config["issuer"].startswith("https:") and not endpoint.startswith("https:"):
                         raise ValueError("用户信息端点不能降级到 HTTP")
-                    with httpx.Client(timeout=15, follow_redirects=False) as client:
+                    with httpx.Client(verify=verified_context(), timeout=15, follow_redirects=False) as client:
                         response = client.get(endpoint, headers={"Authorization": "Bearer " + tokens["access_token"]})
                         response.raise_for_status()
                         claims = response.json()

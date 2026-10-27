@@ -349,12 +349,12 @@ def test_visual_models_reuse_existing_openvino_exports(tmp_path: Path, monkeypat
 
     assert len(image_calls) == 1
     assert Path(image_calls[0][0]).is_absolute()
-    assert image_calls[0][1:] == ("GPU", {"PERFORMANCE_HINT": "THROUGHPUT"})
+    assert image_calls[0][1:] == ("GPU.0", {"PERFORMANCE_HINT": "THROUGHPUT"})
     assert len(text_calls) == 1
     assert Path(text_calls[0][0]).is_absolute()
     assert text_calls[0][1]["local_files_only"] is True
     assert text_calls[0][1]["model_kwargs"] == {
-        "device": "GPU",
+        "device": "GPU.0",
         "ov_config": {"PERFORMANCE_HINT": "THROUGHPUT"},
         "export": False,
         "file_name": "openvino_model.xml",
@@ -638,7 +638,7 @@ def test_visual_gpu_value_error_retries_complete_model_on_cpu(tmp_path: Path, mo
 
     class ImageModel:
         def __init__(self, _path, device, _ov_config):
-            if device == "GPU":
+            if device.startswith("GPU"):
                 raise ValueError("Intel GPU property rejected by wrapper")
 
     class TextModel:

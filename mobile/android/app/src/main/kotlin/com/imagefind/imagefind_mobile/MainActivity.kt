@@ -16,6 +16,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        TransferAwake.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/display")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -74,6 +75,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SafFolderChannel.CHANNEL)
             .setMethodCallHandler(channel)
         saf = channel
+        saf?.receiveShare(intent)
         thumbnails = ThumbnailChannel(this).also {
             MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/thumbnails")
                 .setMethodCallHandler(it)
@@ -82,24 +84,25 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         transfers?.let { TransferHost.detach(it) }
-        saf?.close()
+        TransferAwake.close(); saf?.close()
         thumbnails?.close()
         super.onDestroy()
     }
 
     override fun onStart() {
         super.onStart()
-        TransferHost.resumeVisible()
+        TransferHost.resumeVisible(); TransferAwake.visible(true)
     }
 
     override fun onStop() {
-        TransferHost.pauseVisible()
+        TransferAwake.visible(false); TransferHost.pauseVisible()
         super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         oauth?.receive(intent)
+        saf?.receiveShare(intent)
         if (intent.getBooleanExtra("transfers", false)) TransferHost.opened()
     }
 

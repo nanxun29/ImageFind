@@ -410,14 +410,18 @@ class AIDependencyManager:
         validation_environment = dict(environment)
         prior = validation_environment.get("PYTHONPATH", "")
         validation_environment["PYTHONPATH"] = str(target) + (os.pathsep + prior if prior else "")
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, "-I", "-c", f"import sys;sys.path.insert(0,{str(target)!r});{imports}"],
-            check=True,
+            check=False,
             capture_output=True,
             text=True,
             timeout=120,
             env=validation_environment,
         )
+        if result.returncode:
+            _, secrets = self._proxy_environment()
+            detail = self._redact(result.stderr or result.stdout or "导入检查失败", secrets)[-800:]
+            raise RuntimeError(f"{component} AI 依赖校验失败（退出码 {result.returncode}）：{detail}")
 
     @staticmethod
     def _install_with_heartbeat(
