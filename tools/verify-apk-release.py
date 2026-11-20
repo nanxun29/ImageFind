@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import zipfile
@@ -12,6 +13,7 @@ parser.add_argument('apk', type=Path)
 parser.add_argument('--sdk', type=Path, required=True)
 parser.add_argument('--application-id', default='com.imagefind.mobile')
 parser.add_argument('--build-tools', default='36.1.0')
+parser.add_argument('--abis', nargs='+', default=['arm64-v8a', 'armeabi-v7a', 'x86_64'])
 parser.add_argument('--previous', type=Path, required=True)
 parser.add_argument('--version-name', required=True)
 parser.add_argument('--version-code', required=True)
@@ -22,7 +24,10 @@ for sidecar in (args.apk.with_suffix('.apk.sha256'), args.apk.with_suffix('.veri
 commands = args.sdk / 'build-tools' / args.build_tools
 
 def run(name, *values):
-    return subprocess.run([str(commands/name), *map(str, values)], check=True, capture_output=True, text=True).stdout
+    executable = commands / name
+    if os.name == 'nt':
+        executable = executable.with_suffix('.bat' if name == 'apksigner' else '.exe')
+    return subprocess.run([str(executable), *map(str, values)], check=True, capture_output=True, text=True).stdout
 
 def certificate(output):
     match = re.search(r'Signer #1 certificate SHA-256 digest: ([a-f0-9]+)', output)
@@ -40,11 +45,11 @@ run('zipalign', '-c', '-P', '16', '-v', '4', args.apk)
 with zipfile.ZipFile(args.apk) as archive:
     assert archive.testzip() is None
     abis = sorted({name.split('/')[1] for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')})
-    assert abis == ['arm64-v8a', 'armeabi-v7a', 'x86_64']
+    assert abis == sorted(args.abis), f'Unexpected ABI set: {abis}'
     assert all(f'lib/{abi}/libapp.so' in archive.namelist() for abi in abis)
     assert all(f'lib/{abi}/libsqlite3.so' in archive.namelist() for abi in abis), 'SQLite native library missing from one or more ABIs'
     native_assets = json.loads(archive.read('assets/flutter_assets/NativeAssetsManifest.json'))['native-assets']
-    for native_arch in ('android_arm', 'android_arm64', 'android_x64'):
+    for native_arch in ({'armeabi-v7a': 'android_arm', 'arm64-v8a': 'android_arm64', 'x86_64': 'android_x64'}[abi] for abi in abis):
         assert native_assets.get(native_arch, {}).get('package:sqlite3/src/ffi/libsqlite3.g.dart') == ['absolute', 'libsqlite3.so'], f'SQLite native asset mapping missing for {native_arch}'
     native_libraries = {}
     for abi in abis:
@@ -59,6 +64,8 @@ with zipfile.ZipFile(args.apk) as archive:
         assert f'lib/{abi}/libsodium.so' in libraries, f'Sodium native library missing for {abi}'
         if args.application_id == 'com.imagefind.mobile':
             assert f'lib/{abi}/libmpv.so' in libraries, f'Player native library missing for {abi}'
+        if args.application_id == 'com.imagefind.transfer':
+            assert f'lib/{abi}/libarchive-jni.so' in libraries, f'Archive native library missing for {abi}'
         native_libraries[abi] = sorted(Path(name).name for name in libraries)
 checksum = hashlib.file_digest(args.apk.open('rb'), 'sha256').hexdigest()
 args.apk.with_suffix('.apk.sha256').write_text(f'{checksum}  {args.apk.name}\n')
