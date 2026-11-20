@@ -13,8 +13,16 @@ import 'package:imagefind_transfer/src/upload_api.dart';
 
 class TestSodium extends SodiumPlatform {
   @override
-  Future<Sodium> loadSodium() =>
-      ffi.SodiumInit.init(() => DynamicLibrary.open('libsodium.so.23'));
+  Future<Sodium> loadSodium() => ffi.SodiumInit.init(
+    () => DynamicLibrary.open(
+      Platform.environment['IMAGEFIND_TEST_SODIUM_LIBRARY'] ??
+          (Platform.isWindows
+              ? 'libsodium.dll'
+              : Platform.isMacOS
+              ? 'libsodium.dylib'
+              : 'libsodium.so.23'),
+    ),
+  );
   @override
   Future<SodiumSumo> loadSodiumSumo() => throw UnimplementedError();
 }

@@ -15,6 +15,25 @@ from .database import Database
 from .search_timing import measure, search_trace
 from .text import chinese_variants, normalize_text, search_tokens
 
+_RRF_CONSTANT = 60
+
+
+def _image_hash_bonus(rank: int, similarity: float) -> float:
+    # A matching hash can move a frame at most two image ranks. Keep the
+    # first vector match ahead of hash-only promotions in image-only search.
+    promoted_rank = max(1.5, rank - 2)
+    return similarity * max(
+        0.0, 1 / (_RRF_CONSTANT + promoted_rank) - 1 / (_RRF_CONSTANT + rank)
+    )
+
+
+def _short_exact_query(text: str) -> bool:
+    compact = "".join(character for character in text.strip() if character.isalnum())
+    cjk_count = sum("\u3400" <= character <= "\u9fff" for character in compact)
+    return bool(compact) and (
+        (cjk_count == len(compact) and cjk_count < 2) or (cjk_count == 0 and len(compact) < 3)
+    )
+
 
 class SearchService:
     def __init__(self, db: Database, embeddings: EmbeddingService, vectors):
@@ -22,7 +41,7 @@ class SearchService:
         self.embeddings = embeddings
         self.vectors = vectors
         self._session_guard = threading.Lock()
-        self._sessions: dict[str, tuple[float, list[dict]]] = {}
+        self._sessions: dict[str, tuple[float, str, list[dict]]] = {}
 
     @staticmethod
     def _cursor(session_id: str, offset: int) -> str:
@@ -42,7 +61,7 @@ class SearchService:
         except (ValueError, TypeError, UnicodeDecodeError, json.JSONDecodeError):
             return None
 
-    def _cached_page(self, cursor: str | None, limit: int) -> dict | None:
+    def _cached_page(self, cursor: str | None, limit: int, owner: str = "admin") -> dict | None:
         decoded = self._decode_cursor(cursor)
         if decoded is None:
             return None
@@ -53,12 +72,14 @@ class SearchService:
             if session is None or session[0] <= now:
                 self._sessions.pop(session_id, None)
                 raise ValueError("搜索结果已过期，请重新搜索")
-            items = session[1]
+            if session[1] != owner:
+                raise ValueError("搜索结果已过期，请重新搜索")
+            items = session[2]
         page = [dict(item) for item in items[offset : offset + limit]]
         next_cursor = self._cursor(session_id, offset + limit) if offset + limit < len(items) else None
         return {"items": page, "next_cursor": next_cursor, "total_candidates": len(items)}
 
-    def _store_page(self, items: list[dict], limit: int) -> dict:
+    def _store_page(self, items: list[dict], limit: int, owner: str = "admin") -> dict:
         now = time.monotonic()
         session_id = uuid.uuid4().hex
         with self._session_guard:
@@ -66,7 +87,7 @@ class SearchService:
             while len(self._sessions) >= 32:
                 oldest = min(self._sessions, key=lambda key: self._sessions[key][0])
                 self._sessions.pop(oldest, None)
-            self._sessions[session_id] = (now + 300, [dict(item) for item in items])
+            self._sessions[session_id] = (now + 300, owner, [dict(item) for item in items])
         page = [dict(item) for item in items[:limit]]
         next_cursor = self._cursor(session_id, limit) if limit < len(items) else None
         return {"items": page, "next_cursor": next_cursor, "total_candidates": len(items)}
@@ -210,7 +231,7 @@ class SearchService:
         return [row["frame_id"] for row in rows if row["frame_id"]]
 
     @staticmethod
-    def _rrf(rankings: list[list[str]], constant: int = 60) -> dict[str, float]:
+    def _rrf(rankings: list[list[str]], constant: int = _RRF_CONSTANT) -> dict[str, float]:
         scores: dict[str, float] = defaultdict(float)
         for ranking in rankings:
             seen: set[str] = set()
@@ -223,7 +244,12 @@ class SearchService:
 
     def search(self, **kwargs) -> dict:
         with search_trace():
-            return self._search(**kwargs)
+            result = self._search(**kwargs)
+        if _short_exact_query(kwargs.get("text") or ""):
+            result["query_notice"] = (
+                "关键词过短，仅进行精确人物、标签和标题匹配；搜索文字/OCR 至少输入 2 个汉字或 3 个拉丁字符。"
+            )
+        return result
 
     def _search(
         self,
@@ -240,11 +266,14 @@ class SearchService:
         limit: int,
         cursor: str | None,
         recognition_types: list[str] | None = None,
+        owner: str = "admin",
+        snapshot: bool = False,
+        media_type: str = "video",
     ) -> dict:
         if not text and not image_path:
             raise ValueError("文字和图片至少提供一项")
         if cursor:
-            cached = self._cached_page(cursor, limit)
+            cached = self._cached_page(cursor, limit, owner)
             if cached is not None:
                 return cached
         rankings: list[list[str]] = []
@@ -263,11 +292,7 @@ class SearchService:
                 match_sources[frame_id].add(name)
 
         if text:
-            compact = "".join(character for character in text.strip() if character.isalnum())
-            cjk_count = sum("\u3400" <= character <= "\u9fff" for character in compact)
-            short_exact = bool(compact) and (
-                (cjk_count == len(compact) and cjk_count < 2) or (cjk_count == 0 and len(compact) < 3)
-            )
+            short_exact = _short_exact_query(text)
             text_kinds = set()
             if "ocr" in allowed_types and not short_exact:
                 text_kinds.add("ocr")
@@ -297,6 +322,7 @@ class SearchService:
                 except ModelUnavailable:
                     pass
         query_hash = None
+        image_ranks: dict[str, int] = {}
         if image_path:
             if "visual" not in allowed_types:
                 raise ValueError("以图搜索必须启用画面语义类型")
@@ -304,10 +330,9 @@ class SearchService:
                 query_hash = difference_hash(image)
             with measure("image_encoding_ms"):
                 vector = self.embeddings.encode_image(image_path)
-            add_ranking(
-                "image",
-                [hit.id for hit in self.vectors.search("frames", vector, 800, source_ids)],
-            )
+            image_hits = self.vectors.search("frames", vector, 800, source_ids)
+            image_ranks = {hit.id: rank for rank, hit in enumerate(image_hits, 1)}
+            add_ranking("image", list(image_ranks))
         merge_started = time.perf_counter()
         scores = self._rrf(rankings)
         if not scores:
@@ -316,6 +341,11 @@ class SearchService:
         placeholders = ",".join("?" for _ in ids)
         args: list[object] = ids
         where = [f"f.id IN ({placeholders})", "v.available=1"]
+        if media_type not in {"all", "video", "image"}:
+            raise ValueError("媒体类型无效")
+        if media_type != "all":
+            where.append("v.media_type=?")
+            args.append(media_type)
         if min_duration_ms is not None:
             where.append("v.duration_ms>=?")
             args.append(min_duration_ms)
@@ -342,7 +372,8 @@ class SearchService:
                 "SELECT f.id AS frame_id,f.timestamp_ms,f.segment_start_ms,f.segment_end_ms,"
                 "f.thumbnail_path,f.perceptual_hash,v.id AS video_id,coalesce(vm.title,v.display_name) AS display_name,"
                 "vm.catalog_code,v.source_key,"
-                "v.duration_ms,v.width,v.height,v.source_id,v.updated_at,s.name AS source_name,s.kind AS source_kind "
+                "v.duration_ms,v.width,v.height,v.source_id,v.updated_at,v.media_type,"
+                "s.name AS source_name,s.kind AS source_kind "
                 "FROM frames f JOIN videos v ON v.id=f.video_id JOIN sources s ON s.id=v.source_id "
                 "LEFT JOIN video_metadata vm ON vm.video_id=v.id WHERE " + " AND ".join(where),
                 args,
@@ -351,10 +382,11 @@ class SearchService:
         for row in rows:
             item = dict(row)
             score = scores[item["frame_id"]]
-            if query_hash:
+            image_rank = image_ranks.get(item["frame_id"])
+            if query_hash and image_rank is not None:
                 similarity = hash_similarity(query_hash, item["perceptual_hash"])
                 if similarity >= 0.75:
-                    score += 0.02 * similarity
+                    score += _image_hash_bonus(image_rank, similarity)
                     item["near_duplicate"] = True
             item["score"] = score
             item["match_sources"] = sorted(match_sources[item["frame_id"]])
@@ -408,11 +440,18 @@ class SearchService:
             merged.sort(key=lambda item: item["score"], reverse=True)
         for item in merged:
             item["thumbnail_url"] = f"/api/v1/frames/{item['frame_id']}/thumbnail"
-            item["playback_url"] = f"/api/v1/videos/{item['video_id']}/stream"
+            item["preview_url"] = (
+                f"/api/v1/media/{item['video_id']}/preview" if item["media_type"] == "image" else None
+            )
+            item["playback_url"] = (
+                None if item["media_type"] == "image" else f"/api/v1/videos/{item['video_id']}/stream"
+            )
             item.pop("thumbnail_path", None)
             item.pop("perceptual_hash", None)
         from .search_timing import timings
 
         if timings.get() is not None:
             timings.get()["result_merge_ms"] = (time.perf_counter() - merge_started) * 1000
-        return self._store_page(merged, limit)
+        if snapshot:
+            return {"items": merged, "next_cursor": None, "total_candidates": len(merged)}
+        return self._store_page(merged, limit, owner)

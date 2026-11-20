@@ -71,19 +71,45 @@ class AndroidTransferHost {
     await channel.invokeMethod<void>('setDefaultCellular', allowed);
     defaultCellular = allowed;
   }
+
+  Future<void> reportPlayback(int owner, bool playing) async {
+    if (!supported) return;
+    try {
+      await channel.invokeMethod<void>('playback', {
+        'owner': owner,
+        'playing': playing,
+      });
+    } on PlatformException {
+      // Playback can continue when the transfer service is unavailable.
+    } on MissingPluginException {
+      // Desktop and test hosts may lack the Android bridge.
+    }
+  }
 }
 
 /// A shared, cancellable permit budget for uploads AND downloads. Waiting
 /// tasks do not own file handles or sockets. Only the headless engine uses it.
 class TransferPermits {
-  TransferPermits([this.limit = 2]);
-  final int limit;
+  TransferPermits([this._limit = 2]);
+  int _limit;
   int active = 0;
   final Queue<Completer<void>> _waiters = Queue();
 
+  void setLimit(int limit) {
+    _limit = limit;
+    _admit();
+  }
+
+  void _admit() {
+    while (active < _limit && _waiters.isNotEmpty) {
+      active++;
+      _waiters.removeFirst().complete();
+    }
+  }
+
   Future<void Function()> acquire(UploadCancellationToken token) async {
     if (token.isCancelled) throw const UploadPaused();
-    if (active >= limit) {
+    if (active >= _limit) {
       final waiter = Completer<void>();
       _waiters.add(waiter);
       token.onCancel(() {
@@ -99,11 +125,8 @@ class TransferPermits {
     void release() {
       if (released) return;
       released = true;
-      if (_waiters.isNotEmpty) {
-        _waiters.removeFirst().complete();
-      } else {
-        active--;
-      }
+      active--;
+      _admit();
     }
 
     if (token.isCancelled) {

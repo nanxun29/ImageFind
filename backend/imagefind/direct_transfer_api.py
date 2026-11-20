@@ -1,5 +1,7 @@
 """Authenticated metadata APIs. These endpoints never receive video bytes."""
 
+import hashlib
+from pathlib import Path
 from typing import Annotated
 
 import httpx
@@ -84,6 +86,77 @@ def owner(identity):
     return "gateway:" + identity["nas_user_id"] if identity.get("nas_user_id") else "admin"
 
 
+@router.post("/{task_id}/verify-content")
+def verify_transfer_content(task_id: str, service: Owner, identity: Annotated[dict, Depends(require_auth)]):
+    """Read the current remote plaintext; device assertions cannot authorize source removal."""
+    record = service.row(task_id, owner(identity))
+    state = service.status(task_id, owner(identity))
+    if state.get("organization_status") != "completed" or not state.get("video_id"):
+        raise HTTPException(409, "文件尚未完成登记和归属")
+    app = service.app
+    with app.db.read() as conn:
+        row = conn.execute(
+            "SELECT v.*,s.kind AS source_kind FROM videos v JOIN sources s ON s.id=v.source_id WHERE v.id=?",
+            (state["video_id"],),
+        ).fetchone()
+    video = dict(row)
+    connector = None
+
+    def current():
+        nonlocal connector
+        if video.get("storage_backend") == "openlist_native" and app.openlist_native:
+            item = app.openlist_native.verified_content_item(video["source_id"], video)
+            if item is None:
+                raise HTTPException(409, "远端对象版本不可验证")
+            return item
+        if connector is None:
+            connector = app.sources.connector(video["source_id"])
+        return connector.item(video["source_key"])
+
+    lease = None
+    try:
+        before = current().fingerprint
+        if before != video["fingerprint"]:
+            raise HTTPException(409, "远端对象已变化，请重新扫描")
+        lease = app.media.acquire_input(video)
+        digest = hashlib.sha256()
+        size = 0
+        value = lease.input
+        if value.value.startswith("http://127.0.0.1:"):
+            headers = dict(line.split(":", 1) for line in (value.headers or "").splitlines() if ":" in line)
+            with httpx.stream(
+                "GET", value.value, headers={k: v.strip() for k, v in headers.items()}, timeout=120
+            ) as response:
+                response.raise_for_status()
+                for chunk in response.iter_bytes(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+        else:
+            with Path(value.value).open("rb") as stream:
+                while chunk := stream.read(1024 * 1024):
+                    digest.update(chunk)
+                    size += len(chunk)
+        if (
+            current().fingerprint != before
+            or size != record["plaintext_size"]
+            or digest.hexdigest() != record["plaintext_sha256"]
+        ):
+            raise HTTPException(409, "远端完整内容校验失败，原压缩包保留")
+        with app.db.transaction() as conn:
+            updated = conn.execute(
+                "UPDATE videos SET content_sha256=?,content_fingerprint=? WHERE id=? AND fingerprint=?",
+                (digest.hexdigest(), before, video["id"], before),
+            )
+            if updated.rowcount != 1:
+                raise HTTPException(409, "媒体版本已变化，原压缩包保留")
+        return {"verified": True, "sha256": digest.hexdigest(), "fingerprint": before, "video_id": video["id"]}
+    finally:
+        if lease:
+            lease.close()
+        if connector and hasattr(connector, "close"):
+            connector.close()
+
+
 @router.get("/libraries")
 def libraries(response: Response, service: Annotated[DirectTransfers, Depends(control)]):
     response.headers["Cache-Control"] = "no-store"
@@ -149,10 +222,11 @@ def catalog_directory(
     q: str = "",
     offset: int = 0,
     limit: int = 50,
+    media_type: str = "video",
 ):
     from .transfer_catalog import directory
 
-    return call(directory, service, source_id, collection_id, parent_id, q, offset, limit)
+    return call(directory, service, source_id, collection_id, parent_id, q, offset, limit, media_type)
 
 
 @router.post("/catalog/directories")
@@ -187,7 +261,12 @@ def catalog_scan(body: DirectoryBody, service: Annotated[DirectTransfers, Depend
 
 @router.get("/{task_id}")
 def status(task_id: str, identity: Owner, service: Annotated[DirectTransfers, Depends(control)]):
-    return call(service.ensure_scan, task_id, owner(identity))
+    return call(service.status, task_id, owner(identity))
+
+
+@router.post("/{task_id}/organize")
+def organize(task_id: str, identity: Owner, service: Annotated[DirectTransfers, Depends(control)]):
+    return call(service.ensure_scan, task_id, owner(identity), legacy=True)
 
 
 @router.post("/{task_id}/heartbeat")
@@ -209,8 +288,11 @@ def complete(task_id: str, body: CompleteBody, identity: Owner, service: Annotat
     except HTTPException as exc:
         cause = exc.__cause__
         if isinstance(cause, RegistrationPending):
-            return JSONResponse(status_code=409, content={"detail": str(cause), "code": cause.code,
-                                "retryable": True}, headers={"Cache-Control": "no-store"})
+            return JSONResponse(
+                status_code=409,
+                content={"detail": str(cause), "code": cause.code, "retryable": True},
+                headers={"Cache-Control": "no-store"},
+            )
         raise
 
 

@@ -20,6 +20,7 @@ import httpx
 
 from .config import Settings
 from .database import Database, utcnow
+from .media_types import IMAGE_EXTENSIONS
 from .remote import AlistClient, RcloneManager, alist_webdav_url, quoted_path, safe_relative_path
 from .runtime import RuntimeToolManager
 from .security import SecretStore
@@ -44,6 +45,8 @@ VIDEO_EXTENSIONS = {
     ".wmv",
 }
 
+
+MEDIA_EXTENSIONS = VIDEO_EXTENSIONS | IMAGE_EXTENSIONS
 
 @dataclass(slots=True)
 class SourceItem:
@@ -100,7 +103,7 @@ class LocalConnector:
             ]
             for filename in filenames:
                 path = Path(current) / filename
-                if path.suffix.lower() not in VIDEO_EXTENSIONS or path.is_symlink():
+                if path.suffix.lower() not in MEDIA_EXTENSIONS or path.is_symlink():
                     continue
                 try:
                     stat = path.stat()
@@ -124,7 +127,7 @@ class LocalConnector:
         relative = safe_relative_path(key, allow_empty=False)
         path = (self.root / relative).resolve(strict=True)
         path.relative_to(self.root)
-        if not path.is_file() or path.is_symlink() or path.suffix.lower() not in VIDEO_EXTENSIONS:
+        if not path.is_file() or path.is_symlink() or path.suffix.lower() not in MEDIA_EXTENSIONS:
             raise KeyError(relative)
         stat = path.stat()
         modified = datetime.fromtimestamp(stat.st_mtime, UTC).isoformat()
@@ -277,7 +280,7 @@ class WebDavConnector:
                 if is_dir:
                     queue.append(normalized)
                     continue
-                if Path(relative).suffix.lower() not in VIDEO_EXTENSIONS:
+                if Path(relative).suffix.lower() not in MEDIA_EXTENSIONS:
                     continue
                 yield SourceItem(
                     key=relative,

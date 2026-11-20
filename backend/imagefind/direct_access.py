@@ -94,6 +94,15 @@ class DirectAccessService:
         if plain_size <= 0:
             raise DirectAccessUnavailable("视频长度无效，无法建立直连")
         content_type = mimetypes.guess_type(str(video["display_name"]))[0] or "application/octet-stream"
+        physical_size = int(video.get("physical_size_bytes") or 0)
+        upstream_size = int(access.get("size") or 0)
+        if mode == "encrypted":
+            expected = self._encrypted_size(plain_size)
+            if not native and physical_size == plain_size:
+                physical_size = 0
+            if any(size and size != expected for size in (physical_size, upstream_size)):
+                raise DirectAccessUnavailable("加密媒体密文大小与目录记录不一致，请刷新来源后重试")
+            physical_size = expected
         result = {
             "transport": "direct",
             "purpose": purpose,
@@ -103,11 +112,7 @@ class DirectAccessService:
             "file_name": PurePosixPath(str(video["display_name"])).name,
             "content_type": content_type,
             "plaintext_size": plain_size,
-            "ciphertext_size": int(
-                video.get("physical_size_bytes")
-                or access.get("size")
-                or (self._encrypted_size(plain_size) if mode == "encrypted" else plain_size)
-            ),
+            "ciphertext_size": physical_size or upstream_size or plain_size,
             "sha256": video.get("content_sha256") or None,
             "refreshable": True,
             "crypt": None,

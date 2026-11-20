@@ -1,5 +1,29 @@
+import { mockCompletedSearch } from "./fixtures/search-tasks";
 import {test,expect} from '@playwright/test';
 import {fixtures} from './fixtures/quality-support';
+
+test("automation token creation requires explicit permissions", async ({page}) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await fixtures(page);
+  await page.route("**/api/v1/tokens/automation-scopes", route => route.fulfill({json: {
+    "search:run": ["POST /v1/search-tasks"], "trash:purge": ["DELETE /v1/trash/{trash_id}"],
+  }}));
+  await page.route("**/api/v1/tokens", route => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toMatchObject({scopes: ["search:run"]});
+      return route.fulfill({status: 201, json: {token: "if_test_token"}});
+    }
+    return route.fulfill({json: []});
+  });
+  await page.goto("/#/settings/network");
+  await page.getByRole("button", {name: "管理 Token"}).click();
+  const create = page.getByRole("button", {name: "创建自动化 Token"});
+  await expect(create).toBeDisabled();
+  await expect(page.getByRole("checkbox", {name: "永久清理回收站"})).not.toBeChecked();
+  await page.getByRole("checkbox", {name: "提交和读取搜索"}).check();
+  await create.click();
+  await expect(page.getByText("if_test_token", {exact: true})).toBeVisible();
+});
 
 for(const width of [390,1440]){
   test(`organize distinguishes load and save recovery ${width}`,async({page})=>{
@@ -25,7 +49,7 @@ for(const width of [390,1440]){
   test(`search append failure preserves results and retries once ${width}`,async({page})=>{
     await page.setViewportSize({width,height:900});await fixtures(page);
     const cursors:unknown[]=[];
-    await page.route('**/api/v1/search',route=>{
+    await mockCompletedSearch(page,route=>{
       const body=route.request().postDataJSON();cursors.push(body.cursor??null);
       if(cursors.length===2)return route.fulfill({status:503,json:{detail:'追加中断'}});
       return route.fulfill({json:{items:[{frame_id:body.cursor?'f2':'f1',video_id:'v0',display_name:'测试视频 0',timestamp_ms:1000,segment_start_ms:1000,segment_end_ms:2000,match_sources:['subtitle'],score:.9,match_details:[]}],next_cursor:body.cursor?null:'next',total_candidates:2}});

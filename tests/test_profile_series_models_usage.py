@@ -646,32 +646,24 @@ def test_huggingface_downloads_ignore_inherited_proxy_when_switch_is_off_for_non
     manager = app.state.services.models
     factories = []
 
-    class Session:
-        def __init__(self):
-            self.trust_env = True
-            self.proxies = {}
-
-    monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(Session=Session))
+    monkeypatch.setattr("imagefind.models.httpx.Client", lambda **kwargs: types.SimpleNamespace(**kwargs))
     monkeypatch.setitem(
         sys.modules,
         "huggingface_hub",
-        types.SimpleNamespace(configure_http_backend=lambda *, backend_factory: factories.append(backend_factory)),
+        types.SimpleNamespace(set_client_factory=factories.append),
     )
     manager.settings.model_hf_endpoint = "https://huggingface.co"
     manager.set_proxy_config("http://proxy.example:8080", enabled=False)
     manager._configure_hf_http_backend()
     direct = factories[-1]()
     assert direct.trust_env is False
-    assert direct.proxies == {}
+    assert direct.proxy is None
 
     manager.set_proxy_config("http://proxy.example:8080", enabled=True)
     manager._configure_hf_http_backend()
     proxied = factories[-1]()
     assert proxied.trust_env is False
-    assert proxied.proxies == {
-        "http": "http://proxy.example:8080",
-        "https": "http://proxy.example:8080",
-    }
+    assert proxied.proxy == "http://proxy.example:8080"
 
 
 def test_hf_mirror_downloads_stay_direct_even_when_model_proxy_is_enabled(tmp_path: Path, monkeypatch):
@@ -679,16 +671,11 @@ def test_hf_mirror_downloads_stay_direct_even_when_model_proxy_is_enabled(tmp_pa
     manager = app.state.services.models
     factories = []
 
-    class Session:
-        def __init__(self):
-            self.trust_env = True
-            self.proxies = {}
-
-    monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(Session=Session))
+    monkeypatch.setattr("imagefind.models.httpx.Client", lambda **kwargs: types.SimpleNamespace(**kwargs))
     monkeypatch.setitem(
         sys.modules,
         "huggingface_hub",
-        types.SimpleNamespace(configure_http_backend=lambda *, backend_factory: factories.append(backend_factory)),
+        types.SimpleNamespace(set_client_factory=factories.append),
     )
     manager.set_proxy_config("http://proxy.example:8080", enabled=True)
     manager.settings.model_hf_endpoint = "https://hf-mirror.com"
@@ -697,7 +684,7 @@ def test_hf_mirror_downloads_stay_direct_even_when_model_proxy_is_enabled(tmp_pa
     manager._configure_hf_http_backend()
     direct = factories[-1]()
     assert direct.trust_env is False
-    assert direct.proxies == {}
+    assert direct.proxy is None
 
 
 def test_model_uninstall_preserves_indexes_and_reports_usage(tmp_path: Path):

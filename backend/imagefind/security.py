@@ -16,6 +16,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from cryptography.fernet import Fernet, InvalidToken
 
+from .automation import ROUTES_BY_SCOPE
 from .database import Database, utcnow
 
 
@@ -50,7 +51,7 @@ class AuthService:
     GATEWAY_MEDIA_TOKEN_HOURS = 12
     GATEWAY_MEDIA_TOKENS_PER_SESSION = 8
     AUTH_CACHE_SECONDS = 30
-    TOKEN_SCOPES = frozenset({"admin", "webdav", "media:read"})
+    TOKEN_SCOPES = frozenset({"admin", "webdav", "media:read", *ROUTES_BY_SCOPE})
     LOGIN_WINDOW_SECONDS = 300
     LOGIN_MAX_FAILURES = 5
     LOGIN_LOCK_SECONDS = 900
@@ -343,6 +344,8 @@ class AuthService:
         values = list(dict.fromkeys(str(value).strip() for value in (scopes or ["admin"])))
         if not values or any(value not in cls.TOKEN_SCOPES for value in values):
             raise ValueError("API Token 权限范围无效")
+        if set(values).intersection(ROUTES_BY_SCOPE) and set(values).difference(ROUTES_BY_SCOPE):
+            raise ValueError("自动化 Token 的权限不能与管理员、WebDAV 或媒体权限混用")
         return values
 
     def create_api_token(self, name: str, scopes=None) -> tuple[str, str]:
@@ -362,8 +365,11 @@ class AuthService:
         return token_id, secret
 
     def verify_api_token(self, token: str | None, required_scope: str = "admin") -> bool:
+        return self.authenticate_api_token(token, required_scope) is not None
+
+    def authenticate_api_token(self, token: str | None, required_scope: str | None = "admin") -> dict | None:
         if not token:
-            return False
+            return None
         digest = self._digest(token)
         monotonic_now = time.monotonic()
         with self._auth_cache_lock:
@@ -375,37 +381,37 @@ class AuthService:
                 token_info = None
         if token_info is not None:
             scopes = set(token_info["scopes"])
-            if "admin" not in scopes and required_scope not in scopes:
-                return False
+            if required_scope is not None and "admin" not in scopes and required_scope not in scopes:
+                return None
             with self._token_usage_lock:
                 self._token_usage_pending[token_info["id"]] = utcnow()
-            return True
+            return token_info
         with self.db.read() as conn:
             row = conn.execute(
                 "SELECT id,scopes_json FROM api_tokens WHERE token_hash=? AND revoked_at IS NULL", (digest,)
             ).fetchone()
         if row is None:
-            return False
+            return None
         token_id = str(row["id"])
         try:
             scopes = self._scopes(json.loads(row["scopes_json"]))
         except (TypeError, ValueError, json.JSONDecodeError):
-            scopes = ["admin"]
+            return None
         with self._auth_cache_lock:
             self._api_token_cache[digest] = (
                 monotonic_now + self.AUTH_CACHE_SECONDS,
                 {"id": token_id, "scopes": scopes},
             )
 
-        if "admin" not in scopes and required_scope not in scopes:
-            return False
+        if required_scope is not None and "admin" not in scopes and required_scope not in scopes:
+            return None
 
         # Coalesce audit metadata in memory. A DAV client can issue hundreds of
         # PUT/HEAD/PROPFIND/MOVE requests for one batch; flushing one row later
         # must never serialize every authentication check on SQLite's writer.
         with self._token_usage_lock:
             self._token_usage_pending[token_id] = utcnow()
-        return True
+        return {"id": token_id, "scopes": scopes}
 
     def flush_api_token_usage(self) -> int:
         with self._token_usage_lock:

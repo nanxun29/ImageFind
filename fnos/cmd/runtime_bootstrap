@@ -43,6 +43,22 @@ PYTHON_VERSION=$($SYSTEM_PYTHON -c 'import sys; print(f"{sys.version_info.major}
 [ "$PYTHON_VERSION" = "3.12" ] || fail "ImageFind 需要 Python 3.12，当前为 $PYTHON_VERSION。"
 
 mkdir -p "$RUNTIME_ROOT"
+
+if ! "$SYSTEM_PYTHON" -I -c 'import lzma' >/dev/null 2>&1; then
+    FALLBACK_ARCHIVE="$APP_ROOT/runtime/python312-linux-x86_64.tar.gz"
+    [ -f "$FALLBACK_ARCHIVE" ] || fail "fnOS Python 3.12 缺少 _lzma，安装包也没有备用 Python 运行时。"
+    FALLBACK_ID=$(sha256sum "$FALLBACK_ARCHIVE" | cut -c1-16)
+    FALLBACK="$RUNTIME_ROOT/python312-$FALLBACK_ID"
+    if [ ! -x "$FALLBACK/bin/python3" ]; then
+        FALLBACK_STAGE=$(mktemp -d "$RUNTIME_ROOT/.python312.XXXXXX")
+        trap 'rm -rf -- "$FALLBACK_STAGE"' EXIT
+        tar -xzf "$FALLBACK_ARCHIVE" -C "$FALLBACK_STAGE" --strip-components=1
+        "$FALLBACK_STAGE/bin/python3" -I -c 'import lzma, ssl, sys; assert sys.version_info[:2] == (3, 12)'             || fail "备用 Python 3.12 运行时校验失败。"
+        mv -T "$FALLBACK_STAGE" "$FALLBACK"
+        trap - EXIT
+    fi
+    SYSTEM_PYTHON="$FALLBACK/bin/python3"
+fi
 RUNTIME_ID=$(printf '%s' "$PACKAGE_ID" | cut -c1-16)
 TARGET="$RUNTIME_ROOT/core-$APP_VERSION-$RUNTIME_ID"
 STAGE="$RUNTIME_ROOT/.core-$APP_VERSION-$RUNTIME_ID.tmp.$$"
@@ -54,7 +70,7 @@ runtime_valid() {
     [ "$(sed -n '1p' "$1/.imagefind-package-id")" = "$PACKAGE_ID" ] || return 1
     RUNTIME_VERSION=$(
         IMAGEFIND_DATA_DIR="$DATA_ROOT/data" "$1/bin/python" -c \
-            'import imagefind; from imagefind.tls import verified_context; verified_context(); print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err"
+            'import lzma; import imagefind; from imagefind.tls import verified_context; verified_context(); print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err"
     ) || return 1
     [ "$RUNTIME_VERSION" = "$APP_VERSION" ]
 }
@@ -121,7 +137,7 @@ if ! runtime_valid "$CURRENT"; then
     if [ -x "$CURRENT/bin/python" ]; then
         ACTUAL_VERSION=$(
             IMAGEFIND_DATA_DIR="$DATA_ROOT/data" "$CURRENT/bin/python" -c \
-                'import imagefind; from imagefind.tls import verified_context; verified_context(); print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err" \
+                'import lzma; import imagefind; from imagefind.tls import verified_context; verified_context(); print(imagefind.__version__)' 2>"$RUNTIME_ROOT/version-check.err" \
                 || printf '%s' '无法读取'
         )
     else

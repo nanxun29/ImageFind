@@ -169,6 +169,7 @@ class DeviceUploadTask {
       status == 'queued' ||
       status == 'offline' ||
       status == 'waiting_wifi' ||
+      status == 'waiting_thermal' ||
       status == 'system_interrupted' ||
       status == 'waiting_system' ||
       status == 'login_required';
@@ -299,6 +300,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
       for (final row in await _store.queue()) {
         if (row.status == 'offline' ||
             row.status == 'waiting_wifi' ||
+            row.status == 'waiting_thermal' ||
             row.status == 'system_interrupted' ||
             row.status == 'waiting_system' ||
             row.status == 'schedule_failed' ||

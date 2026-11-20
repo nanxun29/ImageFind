@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect as _media_inspect
 import json
 import logging
 import math
@@ -20,11 +21,23 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Cookie, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field, HttpUrl
 
 from . import __version__
 from .ai import ModelUnavailable
+from .automation import (
+    BUSINESS_JOB_KINDS,
+    DERIVED_IMAGE_ROUTES,
+    MEDIA_DOWNLOAD_SCOPE,
+    ROUTES_BY_SCOPE,
+    SCOPES_BY_ROUTE,
+    AutomationRoute,
+    receipt,
+    require_scopes,
+    save_receipt,
+    search_owner,
+)
 from .backups import BackupError, BackupLimitError, BackupNotEmptyError, BackupStorageError
 from .collections import (
     assign_videos,
@@ -55,7 +68,7 @@ from .remote import safe_relative_path
 from .security import LoginRateLimitError
 from .tls import TLSInitializationError
 
-router = APIRouter(prefix="/api")
+router = APIRouter(prefix="/api", route_class=AutomationRoute)
 API_READ_DEADLINE_SECONDS = 2.0
 
 
@@ -135,8 +148,21 @@ def require_auth(
             "session_token": gateway_token,
         }
     token = _bearer(authorization)
-    if token and app.auth.verify_api_token(token, "admin"):
-        return {"kind": "api"}
+    if token:
+        route = request.scope["route"].path.removeprefix("/api")
+        scope = SCOPES_BY_ROUTE.get((request.method, route), "admin")
+        token_info = app.auth.authenticate_api_token(token, None)
+        if token_info:
+            auth = {
+                "kind": "api",
+                "token_id": token_info["id"],
+                "scoped": "admin" not in token_info["scopes"],
+                "scopes": token_info["scopes"],
+            }
+            request.state.automation_auth = auth
+            if auth["scoped"] and scope not in token_info["scopes"]:
+                raise HTTPException(403, "API Token 缺少此操作所需权限")
+            return auth
     session = app.auth.session(imagefind_session)
     if not session:
         raise HTTPException(401, "需要管理员登录")
@@ -192,6 +218,19 @@ def require_media_auth(
     token = _bearer(authorization)
     if token and app.auth.verify_api_token(token, "media:read"):
         return {"kind": "api"}
+    if token:
+        route = request.scope["route"].path.removeprefix("/api")
+        scope = SCOPES_BY_ROUTE.get((request.method, route))
+        if scope == MEDIA_DOWNLOAD_SCOPE:
+            token_info = app.auth.authenticate_api_token(token, None)
+            if token_info:
+                if scope not in token_info["scopes"]:
+                    raise HTTPException(403, "API Token 缺少下载视频原件的权限")
+                auth = {"kind": "api", "token_id": token_info["id"], "download_only": True}
+                request.state.automation_auth = auth
+                return auth
+        if route in DERIVED_IMAGE_ROUTES and scope and app.auth.verify_api_token(token, scope):
+            return {"kind": "api"}
     if not app.auth.session(imagefind_session):
         raise HTTPException(401, "需要管理员登录")
     return {"kind": "session"}
@@ -386,6 +425,7 @@ class VideoMetadataBody(BaseModel):
 
 
 class SearchBody(BaseModel):
+    media_type: Literal["all", "video", "image"] = "video"
     text: str | None = Field(default=None, max_length=1000)
     image_id: str | None = None
     source_ids: list[str] | None = None
@@ -398,6 +438,31 @@ class SearchBody(BaseModel):
     limit: int = Field(default=50, ge=1, le=100)
     cursor: str | None = None
     recognition_types: list[Literal["visual", "ocr", "person", "subtitle", "metadata"]] | None = None
+
+
+class SearchTaskAccepted(BaseModel):
+    id: str
+    status: Literal["queued"]
+    status_url: str
+
+
+class SearchTaskStatus(BaseModel):
+    id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    label: str
+    is_image: bool
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    pause_reason: str | None = None
+    error: str | None = None
+
+
+class SearchTaskResults(BaseModel):
+    items: list[dict]
+    next_cursor: int | None
+    total_candidates: int
+    query_notice: str | None = None
 
 
 class PersonBody(BaseModel):
@@ -416,7 +481,7 @@ class SplitFacesBody(BaseModel):
 
 class TokenBody(BaseModel):
     name: str = Field(default="API Token", max_length=100)
-    scopes: list[Literal["admin", "webdav", "media:read"]] = Field(default_factory=lambda: ["admin"])
+    scopes: list[str] = Field(default_factory=lambda: ["admin"], min_length=1, max_length=32)
 
 
 class ModelInstallBody(BaseModel):
@@ -457,7 +522,7 @@ class ResourcePolicyBody(BaseModel):
 
 
 class CacheCleanupBody(BaseModel):
-    targets: list[Literal["remote_media", "rclone_vfs"]] = Field(default_factory=lambda: ["remote_media"])
+    targets: list[Literal["remote_media", "rclone_vfs", "compile_cache"]] = Field(default_factory=lambda: ["remote_media"])
 
 
 class ProfileBody(BaseModel):
@@ -1077,8 +1142,17 @@ def change_profile_password(
 
 
 @router.get("/v1/sources")
-def list_sources(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
-    return app.sources.list_sources()
+def list_sources(app: Annotated[Services, Depends(services)], auth: Annotated[dict, Depends(require_auth)]):
+    rows = app.sources.list_sources()
+    if auth.get("scoped"):
+        return [
+            {
+                **{key: row[key] for key in ("id", "kind", "name", "enabled", "status")},
+                "writable": app.storage._writable(row),
+            }
+            for row in rows
+        ]
+    return rows
 
 
 @router.post("/v1/sources/local", status_code=201)
@@ -1203,13 +1277,22 @@ def scan_source(
     source_id: str,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     try:
         app.sources.get(source_id)
     except KeyError as exc:
         raise HTTPException(404, "数据源不存在") from exc
-    job_id = app.jobs.enqueue("scan_source", {"source_id": source_id}, dedupe_key=f"scan:{source_id}")
-    return {"job_id": job_id}
+    with app.db.transaction() as conn:
+        identity, previous = receipt(conn, _, idempotency_key, f"source:{source_id}:scan", {})
+        if previous is not None:
+            return previous
+        job_id = app.jobs.enqueue(
+            "scan_source", {"source_id": source_id}, dedupe_key=f"scan:{source_id}", connection=conn,
+        )
+        result = {"job_id": job_id}
+        save_receipt(conn, identity, result)
+        return result
 
 
 @router.delete("/v1/sources/{source_id}", status_code=204)
@@ -1244,6 +1327,7 @@ def videos(
     video_id: str | None = None,
     video_ids: str | None = None,
     person_id: str | None = None,
+    media_type: Literal["all", "video", "image"] = "video",
 ):
     return _videos(**locals())
 
@@ -1273,9 +1357,13 @@ def _videos(
     video_ids: str | None = None,
     person_id: str | None = None,
     _page: dict | None = None,
+    media_type: Literal["all", "video", "image"] = "video",
 ):
     args: list[object] = []
     filters: list[str] = ["v.available=1"]
+    if media_type != "all":
+        filters.append("v.media_type=?")
+        args.append(media_type)
     if unassigned_only:
         filters.append("NOT EXISTS(SELECT 1 FROM collection_videos own WHERE own.video_id=v.id)")
     if q and q.strip():
@@ -1330,6 +1418,7 @@ def _videos(
         filters.append("coalesce(vs.liked,0)=?")
         args.append(int(liked))
     if continue_only:
+        filters.append("v.media_type='video'")
         filters.append("coalesce(vs.progress_ms,0)>0 AND coalesce(vs.completed,0)=0")
     if played_only:
         filters.append("vs.last_played_at IS NOT NULL")
@@ -1431,7 +1520,7 @@ def _videos(
         rows = conn.execute(
             f"WITH page AS MATERIALIZED ({page_sql}) "
             "SELECT " + ",".join(f"page.page_sort_{i}" for i in range(len(page_columns))) + ","
-            "v.id,v.source_id,v.display_name,v.source_key,v.size_bytes,v.modified_at,v.duration_ms,"
+            "v.id,v.source_id,v.display_name,v.source_key,v.size_bytes,v.modified_at,v.duration_ms,v.media_type,v.mime_type,v.image_format,"
             "v.width,v.height,v.codec,v.container,v.video_bitrate_bps,v.container_bitrate_bps,v.status,v.available,v.error,v.created_at,v.updated_at,"
             "v.fingerprint,v.basic_fingerprint,v.visual_model_version,v.ocr_model_version,v.faces_model_version,"
             "(SELECT version FROM video_covers WHERE video_id=v.id) AS cover_version,s.name AS source_name,"
@@ -1489,8 +1578,9 @@ def _videos(
             if frame_id
             else None
         )
-        item["playback_url"] = f"/api/v1/videos/{item['id']}/stream"
-        item["download_url"] = f"/api/v1/videos/{item['id']}/download"
+        item["preview_url"] = f"/api/v1/media/{item['id']}/preview" if item["media_type"] == "image" else None
+        item["playback_url"] = None if item["media_type"] == "image" else f"/api/v1/videos/{item['id']}/stream"
+        item["download_url"] = f"/api/v1/media/{item['id']}/download"
         item["source_driver"] = config.get("driver", item["source_kind"])
         item["source_mode"] = config.get("mode")
         basic_ready = bool(item.pop("basic_fingerprint") == item.pop("fingerprint"))
@@ -1595,6 +1685,7 @@ def videos_page(
     video_id: str | None = None,
     video_ids: str | None = None,
     person_id: str | None = None,
+    media_type: Literal["all", "video", "image"] = "video",
 ):
     options = locals().copy()
     options.pop("cursor")
@@ -1618,13 +1709,46 @@ def videos_page(
     }
 
 
+def media_list(*args, **kwargs):
+    kwargs.setdefault("media_type", "all")
+    return videos(*args, **kwargs)
+
+
+def media_page(*args, **kwargs):
+    kwargs.setdefault("media_type", "all")
+    return videos_page(*args, **kwargs)
+
+
+for _handler, _original, _path in ((media_list, videos, "/v1/media"), (media_page, videos_page, "/v1/media/page")):
+    _signature = _media_inspect.signature(_original)
+    _handler.__signature__ = _signature.replace(parameters=[
+        p.replace(default="all") if p.name == "media_type" else p
+        for p in _signature.parameters.values()
+    ])
+    router.add_api_route(_path, _handler, methods=["GET"])
+
+
+@router.get("/v1/media/{video_id}/preview")
+def image_preview(video_id: str, app: Annotated[Services, Depends(services)],
+                  _: Annotated[dict, Depends(require_media_auth)]):
+    with app.db.read() as conn:
+        row = conn.execute("SELECT media_type,available FROM videos WHERE id=?", (video_id,)).fetchone()
+    if not row or not row["available"] or row["media_type"] != "image":
+        raise HTTPException(404, "图片不存在")
+    path = app.settings.thumbnails_dir / video_id / "image-preview.webp"
+    if not path.is_file():
+        raise HTTPException(409, "图片预览尚未就绪，请查看处理任务")
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, no-cache"})
+
+
 @router.get("/v1/videos/{video_id}")
 def video_detail(
     video_id: str,
     app: Annotated[Services, Depends(services)],
     current_user: Annotated[dict, Depends(require_auth)],
+    media_type: Literal["all", "video", "image"] = "video",
 ):
-    items = videos(app, current_user, video_id=video_id, limit=1)
+    items = videos(app, current_user, video_id=video_id, limit=1, media_type=media_type)
     if not items:
         raise HTTPException(404, "视频不存在")
     result = items[0]
@@ -1680,6 +1804,12 @@ def _read_collection(conn: sqlite3.Connection, collection_id: str) -> sqlite3.Ro
         COLLECTION_SELECT + "WHERE c.id=? GROUP BY c.id",
         (collection_id,),
     ).fetchone()
+
+
+@router.get("/v1/media/{video_id}")
+def media_detail(video_id: str, app: Annotated[Services, Depends(services)],
+                 current_user: Annotated[dict, Depends(require_auth)]):
+    return video_detail(video_id, app, current_user, media_type="all")
 
 
 @router.get("/v1/collections")
@@ -1767,22 +1897,27 @@ def add_collection(
     body: CollectionCreateBody,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "合集名称不能为空")
     try:
         with app.db.transaction() as conn:
+            identity, previous = receipt(conn, _, idempotency_key, "collection:create", body.model_dump())
+            if previous is not None:
+                return previous
             if collection_by_name(conn, name):
                 raise HTTPException(409, "已存在同名合集")
             collection_id = create_collection(conn, name, body.description)
             if body.video_ids:
                 assign_videos(conn, collection_id, body.video_ids)
             row = _read_collection(conn, collection_id)
+            result = _collection_payload(row)
+            save_receipt(conn, identity, result)
     except KeyError as exc:
         raise HTTPException(404, {"message": "部分视频不存在", "video_ids": exc.args[0]}) from exc
-    assert row is not None
-    return _collection_payload(row)
+    return result
 
 
 @router.get("/v1/collections/{collection_id}")
@@ -1791,6 +1926,7 @@ def get_collection(
     app: Annotated[Services, Depends(services)],
     auth: Annotated[dict, Depends(require_auth)],
     summary_only: bool = False,
+    media_type: Literal["all", "video", "image"] = "video",
 ):
     with app.db.read() as conn:
         row = _read_collection(conn, collection_id)
@@ -1807,6 +1943,7 @@ def get_collection(
         collection_id=collection_id,
         sort="collection",
         limit=500,
+        media_type=media_type,
     )
     for video in result["videos"]:
         video.update(item_metadata.get(str(video["id"]), {}))
@@ -1907,27 +2044,37 @@ def collection_operation(
     body: CollectionOperationBody,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     from .collection_operations import operate
     try:
         with app.db.transaction() as conn:
+            identity, replay = receipt(conn, _, idempotency_key, "collection:operate", body.model_dump())
+            if replay is not None:
+                return replay
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
             payload = body.model_dump(exclude={"request_id"})
             fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
-            if body.request_id:
+            request_id = body.request_id
+            if request_id and _.get("scoped"):
+                request_id = hashlib.sha256(f"{search_owner(_)}:{request_id}".encode()).hexdigest()
+            if request_id:
                 previous = conn.execute(
-                    "SELECT fingerprint,result_json FROM collection_operation_receipts WHERE id=?", (body.request_id,)
+                    "SELECT fingerprint,result_json FROM collection_operation_receipts WHERE id=?", (request_id,)
                 ).fetchone()
                 if previous:
                     if previous["fingerprint"] != fingerprint:
                         raise HTTPException(409, "操作编号已用于不同请求")
-                    return json.loads(previous["result_json"])
+                    result = json.loads(previous["result_json"])
+                    save_receipt(conn, identity, result)
+                    return result
             result = operate(conn, **payload)
-            if body.request_id:
+            if request_id:
                 conn.execute(
                     "INSERT INTO collection_operation_receipts(id,fingerprint,result_json,created_at) VALUES(?,?,?,?)",
-                    (body.request_id, fingerprint, json.dumps(result), utcnow()),
+                    (request_id, fingerprint, json.dumps(result), utcnow()),
                 )
+            save_receipt(conn, identity, result)
             return result
     except KeyError as exc:
         raise HTTPException(404, "部分视频已不存在，请刷新") from exc
@@ -1945,9 +2092,15 @@ def add_collection_videos(
     body: CollectionVideosBody,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     try:
         with app.db.transaction() as conn:
+            identity, previous = receipt(
+                conn, _, idempotency_key, f"collection:{collection_id}:add", body.model_dump(),
+            )
+            if previous is not None:
+                return previous
             if body.unassigned_only:
                 ids = sorted(set(body.video_ids))
                 placeholders = ",".join("?" for _ in ids)
@@ -1973,13 +2126,15 @@ def add_collection_videos(
                 append=True,
                 move_existing=True,
             )
+            result = {"collection_id": collection_id, "updated": updated}
+            save_receipt(conn, identity, result)
     except LookupError as exc:
         raise HTTPException(404, "合集不存在") from exc
     except KeyError as exc:
         raise HTTPException(404, {"message": "部分视频不存在", "video_ids": exc.args[0]}) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"collection_id": collection_id, "updated": updated}
+    return result
 
 
 @router.post("/v1/collections/{collection_id}/groups", status_code=201)
@@ -2256,11 +2411,23 @@ def _parse_job_lanes(value: str | None) -> tuple[str, ...]:
     return _parse_csv(value, _JOB_LANES, "任务通道")
 
 
+def _job_visible(kind: str, auth: dict) -> bool:
+    return kind != "search_request" and (not auth.get("scoped") or kind in BUSINESS_JOB_KINDS)
+
+
+def _assert_job_visible(app: Services, job_id: str, auth: dict) -> None:
+    with app.db.read() as conn:
+        row = conn.execute("SELECT kind FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if not row or not _job_visible(row["kind"], auth):
+        raise KeyError("后台任务不存在")
+
+
 @router.get("/v1/jobs")
 async def jobs(
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
     limit: int = 100,
+    view: Literal["history", "worklist"] = "history",
     page: int | None = None,
     page_size: int = 10,
     lane: Literal["ai", "transfer", "download", "scan"] | None = None,
@@ -2284,7 +2451,9 @@ async def jobs(
             status=status,
             statuses=selected_statuses,
             query=q,
+            worklist=view == "worklist",
             sort=sort,
+            allowed_kinds=BUSINESS_JOB_KINDS if _.get("scoped") else None,
         )
     return await _background_api(
         app.jobs.list,
@@ -2294,15 +2463,43 @@ async def jobs(
         status=status,
         statuses=selected_statuses,
         query=q,
+        worklist=view == "worklist",
         sort=sort,
+        allowed_kinds=BUSINESS_JOB_KINDS if _.get("scoped") else None,
     )
+
+
+@router.get("/v1/jobs/queue/summary")
+async def queue_summary(
+    app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)],
+):
+    if auth.get("scoped"):
+        raise HTTPException(403, "需要管理员权限")
+    def read():
+        return {
+            "queues": app.jobs.queue_counts(),
+            **app.models.pending_index_summary(),
+        }
+    return await _background_api(read)
+
+
+@router.post("/v1/jobs/queue/{lane}/clear-failed")
+def clear_queue_failures(
+    lane: Literal["ai", "scan"],
+    app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)],
+):
+    if auth.get("scoped"):
+        raise HTTPException(403, "需要管理员权限")
+    return {"removed": app.jobs.clear_queue_failures(lane)}
 
 
 @router.get("/v1/jobs/{job_id}")
 def job_status(job_id: str, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
     with app.db.read() as conn:
         row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not row:
+        if not row or not _job_visible(row["kind"], _):
             raise HTTPException(404, "任务不存在")
         return app.jobs._public(row)
 
@@ -2320,6 +2517,7 @@ def purge_jobs(
             scope=body.scope,
             older_than_days=body.older_than_days,
             dry_run=body.dry_run,
+            allowed_kinds=BUSINESS_JOB_KINDS if _.get("scoped") else None,
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -2336,6 +2534,7 @@ def bulk_job_actions(
     results = []
     for job_id in dict.fromkeys(body.job_ids):
         try:
+            _assert_job_visible(app, job_id, _)
             if body.action == "cancel":
                 app.jobs.request_cancel(job_id)
             else:
@@ -2355,6 +2554,7 @@ def delete_job(
     """删除一条终态任务；未结束的任务必须先取消（409）。"""
 
     try:
+        _assert_job_visible(app, job_id, _)
         app.jobs.delete(job_id)
     except KeyError as exc:
         raise HTTPException(404, "后台任务不存在") from exc
@@ -2370,7 +2570,10 @@ async def retry_failed_jobs(
     lanes: str | None = None,
 ):
     selected = _parse_job_lanes(lanes)
-    return await _background_api(app.jobs.retry_failed, lane=lane, lanes=selected)
+    return await _background_api(
+        app.jobs.retry_failed, lane=lane, lanes=selected,
+        allowed_kinds=BUSINESS_JOB_KINDS if _.get("scoped") else None,
+    )
 
 
 @router.post("/v1/jobs/{job_id}/retry", status_code=202)
@@ -2380,6 +2583,7 @@ def retry_job(
     _: Annotated[dict, Depends(require_auth)],
 ):
     try:
+        _assert_job_visible(app, job_id, _)
         retried_job_id = app.jobs.retry(job_id)
     except KeyError as exc:
         raise HTTPException(404, "后台任务不存在") from exc
@@ -2395,6 +2599,7 @@ def cancel_job(
     _: Annotated[dict, Depends(require_auth)],
 ):
     try:
+        _assert_job_visible(app, job_id, _)
         app.jobs.request_cancel(job_id)
     except KeyError as exc:
         raise HTTPException(404, "后台任务不存在") from exc
@@ -2466,8 +2671,8 @@ async def upload_query_image(
     try:
         with app.db.transaction() as conn:
             conn.execute(
-                "INSERT INTO query_images(id,path,content_type,expires_at,created_at) VALUES(?,?,?,?,?)",
-                (image_id, str(path), file.content_type, expires.isoformat(), utcnow()),
+                "INSERT INTO query_images(id,path,content_type,expires_at,created_at,owner) VALUES(?,?,?,?,?,?)",
+                (image_id, str(path), file.content_type, expires.isoformat(), utcnow(), search_owner(_)),
             )
     except BaseException:
         path.unlink(missing_ok=True)
@@ -2497,6 +2702,60 @@ async def events(
     )
 
 
+@router.post(
+    "/v1/search-tasks",
+    status_code=202,
+    response_model=SearchTaskAccepted,
+    responses={
+        409: {"description": "模型不可用或幂等键冲突"},
+        429: {"description": "已有五个待执行任务，请按 Retry-After 重试"},
+    },
+)
+def submit_search_task(
+    body: SearchBody,
+    response: Response,
+    app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
+):
+    """Queue a durable search and return the address to poll for status."""
+    start = time.perf_counter()
+    result = app.search_tasks.submit(auth, body.model_dump(), idempotency_key)
+    logging.getLogger(__name__).info("search_task_submit_ms=%.2f", (time.perf_counter() - start) * 1000)
+    response.headers["Location"] = result["status_url"]
+    return result
+
+
+@router.get("/v1/search-tasks", response_model=list[SearchTaskStatus])
+def list_search_tasks(app: Annotated[Services, Depends(services)], auth: Annotated[dict, Depends(require_auth)]):
+    return app.search_tasks.list(auth)
+
+
+@router.get("/v1/search-tasks/{task_id}", response_model=SearchTaskStatus)
+def search_task_status(
+    task_id: str, app: Annotated[Services, Depends(services)], auth: Annotated[dict, Depends(require_auth)],
+):
+    return app.search_tasks.status(auth, task_id)
+
+
+@router.get("/v1/search-tasks/{task_id}/results", response_model=SearchTaskResults)
+def search_task_results(
+    task_id: str,
+    app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)],
+    cursor: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 24,
+):
+    return app.search_tasks.results(auth, task_id, cursor, limit)
+
+
+@router.post("/v1/search-tasks/{task_id}/cancel", response_model=SearchTaskStatus)
+def cancel_search_task(
+    task_id: str, app: Annotated[Services, Depends(services)], auth: Annotated[dict, Depends(require_auth)],
+):
+    return app.search_tasks.cancel(auth, task_id)
+
+
 @router.post("/v1/search")
 async def search(
     body: SearchBody,
@@ -2511,7 +2770,8 @@ async def search(
             raise HTTPException(409, "以图搜图需要画面语义模型，请先在设置中安装模型包")
         with app.db.read() as conn:
             row = conn.execute(
-                "SELECT path FROM query_images WHERE id=? AND expires_at>?", (body.image_id, utcnow())
+                "SELECT path FROM query_images WHERE id=? AND owner=? AND expires_at>?",
+                (body.image_id, search_owner(_), utcnow()),
             ).fetchone()
         if not row:
             raise HTTPException(400, "查询图片不存在或已过期")
@@ -2532,6 +2792,7 @@ async def search(
     watcher = asyncio.create_task(watch_disconnect())
     try:
         kwargs = {
+            "owner": search_owner(_),
             "text": body.text,
             "image_path": image_path,
             "source_ids": body.source_ids,
@@ -2544,6 +2805,7 @@ async def search(
             "limit": body.limit,
             "cursor": body.cursor,
             "recognition_types": body.recognition_types,
+            "media_type": body.media_type,
         }
         # The deterministic hash encoder is a lightweight development/test backend.
         # Keeping its SQLite work on the request thread also supports sandboxes that
@@ -2554,12 +2816,6 @@ async def search(
             result = await asyncio.to_thread(
                 app.search.search,
                 **kwargs,
-            )
-        compact = "".join(character for character in str(body.text or "").strip() if character.isalnum())
-        cjk = sum("\u3400" <= character <= "\u9fff" for character in compact)
-        if compact and ((cjk == len(compact) and cjk < 2) or (cjk == 0 and len(compact) < 3)):
-            result["query_notice"] = (
-                "关键词过短，仅进行精确人物、标签和标题匹配；搜索文字/OCR 至少输入 2 个汉字或 3 个拉丁字符。"
             )
         return result
     except ValueError as exc:
@@ -2980,13 +3236,26 @@ async def post_direct_video_access(
     return await _direct_video_access(video_id, body.purpose, response, app)
 
 
-@router.head("/v1/videos/{video_id}/download", include_in_schema=False)
-@router.get("/v1/videos/{video_id}/download")
+@router.head("/v1/media/{video_id}/download", response_class=Response)
+@router.get("/v1/media/{video_id}/download", response_class=Response)
+@router.head("/v1/videos/{video_id}/download", response_class=Response)
+@router.get(
+    "/v1/videos/{video_id}/download",
+    response_class=Response,
+    responses={
+        200: {"description": "Video file", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+        206: {"description": "Partial video file", "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+        401: {"description": "Authentication required"},
+        403: {"description": "Download permission required"},
+        404: {"description": "Video unavailable"},
+        502: {"description": "Remote file unavailable"},
+    },
+)
 async def download_video(
     video_id: str,
     request: Request,
     app: Annotated[Services, Depends(services)],
-    _: Annotated[dict, Depends(require_media_auth)],
+    principal: Annotated[dict, Depends(require_media_auth)],
     mode: Literal["auto", "proxy"] = "auto",
 ):
     def lookup():
@@ -3000,9 +3269,10 @@ async def download_video(
     row = await asyncio.to_thread(lookup)
     if not row or not row["available"]:
         raise HTTPException(404, "视频不存在")
+    download_only = principal.get("download_only", False)
     if row["kind"] == "webdav":
         config = json.loads(row["config_json"])
-        if mode == "auto" and config.get("driver") == "alist" and config.get("mode") == "direct":
+        if not download_only and mode == "auto" and config.get("driver") == "alist" and config.get("mode") == "direct":
             try:
                 direct = await asyncio.to_thread(app.storage.direct_url, row["source_id"], row["source_key"])
                 if direct:
@@ -3013,10 +3283,23 @@ async def download_video(
                     )
             except Exception:
                 pass
-        return await _remote_response(request, app, video_id, download_name=row["display_name"])
+        if not download_only:
+            return await _remote_response(request, app, video_id, download_name=row["display_name"])
+        try:
+            response = await _remote_response(request, app, video_id, download_name=row["display_name"])
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise
+            raise HTTPException(502, "无法读取远程视频原件") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "无法读取远程视频原件") from exc
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     path = Path(row["location"])
     if not path.is_file():
         raise HTTPException(404, "视频文件不存在")
+    if download_only:
+        return FileResponse(path, filename=row["display_name"], headers={"Cache-Control": "private, no-store"})
 
     async def body():
         with path.open("rb") as handle:
@@ -3129,7 +3412,7 @@ def preview_file(
         # Query parameters on a playlist URL are not inherited by its relative
         # segment requests. Keep every HLS segment within the same scoped token.
         suffix = f"media_token={quote(media_token, safe='')}"
-        text = content.decode("utf-8")
+        text = content.decode("utf-8").replace("\r\n", "\n")
         content = "\n".join(
             line if not line or line.startswith("#") else f"{line}{'&' if '?' in line else '?'}{suffix}"
             for line in text.split("\n")
@@ -3180,6 +3463,10 @@ def create_upload(
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
 ):
+    if body.collection_id or body.collection_parent_id:
+        require_scopes(_, "collections:write")
+    if body.tag_ids:
+        require_scopes(_, "tags:write")
     try:
         return app.uploads.create(
             body.source_id,
@@ -3210,6 +3497,10 @@ def update_upload(
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
 ):
+    if {"collection_id", "collection_parent_id"} & body.model_fields_set:
+        require_scopes(_, "collections:write")
+    if "tag_ids" in body.model_fields_set:
+        require_scopes(_, "tags:write")
     try:
         return app.uploads.update_metadata(upload_id, body.model_dump(exclude_unset=True))
     except KeyError as exc:
@@ -3357,9 +3648,12 @@ def preview_server_upload(
 def start_server_upload(
     body: ServerUploadBody, app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     try:
-        return app.server_uploads.start(body.source_id, body.path)
+        return app.server_uploads.start(body.source_id, body.path, auth=_, key=idempotency_key)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
     except (KeyError, OSError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -3758,7 +4052,7 @@ def _marker_payload(row: sqlite3.Row) -> dict:
 
 
 def _validate_marker_position(conn: sqlite3.Connection, video_id: str, position_ms: int) -> None:
-    video = conn.execute("SELECT duration_ms FROM videos WHERE id=? FOR UPDATE", (video_id,)).fetchone()
+    video = conn.execute("SELECT duration_ms,media_type FROM videos WHERE id=? FOR UPDATE", (video_id,)).fetchone()
     if not video:
         raise HTTPException(404, "视频不存在")
     duration = int(video["duration_ms"] or 0)
@@ -3789,22 +4083,27 @@ def create_video_marker(
     body: MarkerCreateBody,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     marker_id = str(uuid.uuid4())
     title = (body.title or "").strip() or None
     now = utcnow()
     try:
         with app.db.transaction() as conn:
+            identity, previous = receipt(conn, _, idempotency_key, f"video:{video_id}:marker", body.model_dump())
+            if previous is not None:
+                return previous
             _validate_marker_position(conn, video_id, body.position_ms)
             conn.execute(
                 "INSERT INTO video_markers(id,video_id,position_ms,title,created_at,updated_at) VALUES(?,?,?,?,?,?)",
                 (marker_id, video_id, body.position_ms, title, now, now),
             )
             row = conn.execute("SELECT * FROM video_markers WHERE id=?", (marker_id,)).fetchone()
+            result = _marker_payload(row)
+            save_receipt(conn, identity, result)
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, "该时间点已经存在") from exc
-    assert row is not None
-    return _marker_payload(row)
+    return result
 
 
 @router.patch("/v1/videos/{video_id}/markers/{marker_id}")
@@ -3880,6 +4179,12 @@ def update_video_metadata(
     _: Annotated[dict, Depends(require_auth)],
 ):
     supplied = body.model_fields_set
+    if "series" in supplied:
+        require_scopes(_, "collections:write")
+    if "actors" in supplied:
+        require_scopes(_, "people:write")
+    if {"tag_ids", "tags"} & supplied:
+        require_scopes(_, "tags:write")
     values = body.model_dump()
     actor_names = list(dict.fromkeys(name.strip() for name in values.pop("actors") if name.strip()))
     tag_names = list(dict.fromkeys(name.strip() for name in values.pop("tags") if name.strip()))
@@ -4421,12 +4726,21 @@ def analyze_tag_suggestions(
     body: AnalyzeTagsBody,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    idempotency_key: Annotated[str | None, Header()] = None,
 ):
     try:
-        job_id = app.tag_suggestions.enqueue(body.video_ids, force=body.force, tag_ids=body.tag_ids)
+        with app.db.transaction() as conn:
+            identity, previous = receipt(conn, _, idempotency_key, "tag-analysis", body.model_dump())
+            if previous is not None:
+                return previous
+            job_id = app.tag_suggestions.enqueue(
+                body.video_ids, force=body.force, tag_ids=body.tag_ids, connection=conn,
+            )
+            result = {"job_id": job_id}
+            save_receipt(conn, identity, result)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"job_id": job_id}
+    return result
 
 
 @router.get("/v1/tag-suggestions")
@@ -4589,6 +4903,10 @@ def update_video_state(
         video = conn.execute("SELECT duration_ms FROM videos WHERE id=? FOR UPDATE", (video_id,)).fetchone()
         if not video:
             raise HTTPException(404, "视频不存在")
+        if video["media_type"] == "image" and any(
+            key in values for key in ("progress_ms", "completed", "last_played_at")
+        ):
+            raise HTTPException(422, "图片不支持播放进度")
         current = conn.execute("SELECT * FROM video_state WHERE video_id=?", (video_id,)).fetchone()
         if event_id:
             receipt = conn.execute(
@@ -4870,6 +5188,7 @@ def person_videos_page(
     user: Annotated[dict, Depends(require_auth)],
     cursor: str | None = None,
     limit: int = 30,
+    media_type: Literal["all", "video", "image"] = "video",
 ):
     limit = min(max(limit, 1), 60)
     offset = 0
@@ -4883,7 +5202,7 @@ def person_videos_page(
     with app.db.read() as conn:
         if not conn.execute("SELECT 1 FROM people WHERE id=?", (person_id,)).fetchone():
             raise HTTPException(404, "人物不存在")
-    rows = videos(app, user, person_id=person_id, limit=limit + 1, offset=offset)
+    rows = videos(app, user, person_id=person_id, limit=limit + 1, offset=offset, media_type=media_type)
     return {
         "items": rows[:limit],
         "next_cursor": encode_cursor("person-videos", [person_id, offset + limit]) if len(rows) > limit else None,
@@ -5052,8 +5371,16 @@ def tokens(
 def create_token(
     body: TokenBody, app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]
 ):
-    token_id, token = app.auth.create_api_token(body.name, body.scopes)
+    try:
+        token_id, token = app.auth.create_api_token(body.name, body.scopes)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return {"id": token_id, "token": token, "scopes": body.scopes}
+
+
+@router.get("/v1/tokens/automation-scopes")
+def automation_scopes(_: Annotated[dict, Depends(require_auth)]):
+    return ROUTES_BY_SCOPE
 
 
 @router.delete("/v1/tokens/{token_id}", status_code=204)
@@ -5175,6 +5502,7 @@ def system_resources(
     status["ai_gpu_profile"] = app.accelerator.gpu_profile()
     status["accelerator"] = app.accelerator.status()
     status["gpu"] = app.accelerator.hardware_metrics()
+    status["compile_cache"] = app.inference.compile_cache_status
     return {
         **status,
         "remote_cache": app.remote_cache.status(),
@@ -5262,11 +5590,13 @@ def cleanup_remote_cache(
     body: CacheCleanupBody | None = None,
 ):
     targets = set(body.targets if body is not None else ["remote_media"])
-    results: dict[str, dict[str, int]] = {}
+    results: dict[str, dict] = {}
     if "remote_media" in targets:
         results["remote_media"] = app.remote_cache.cleanup(force=True)
     if "rclone_vfs" in targets:
         results["rclone_vfs"] = app.sources.rclone.cleanup_vfs_cache()
+    if "compile_cache" in targets:
+        results["compile_cache"] = app.inference.cleanup_compile_cache(force=True)
     freed = sum(int(value.get("freed_bytes") or 0) for value in results.values())
     removed = sum(int(value.get("removed") or 0) for value in results.values())
     skipped = sum(int(value.get("skipped_active") or 0) for value in results.values())
@@ -5849,11 +6179,12 @@ def collection_candidates(
     q: str = "",
     limit: int = 24,
     offset: int = 0,
+    media_type: Literal["all", "video", "image"] = "video",
 ):
     with app.db.read() as conn:
         if not conn.execute("SELECT id FROM collections WHERE id=?", (collection_id,)).fetchone():
             raise HTTPException(404, "合集不存在")
-    return videos(app, user, unassigned_only=True, q=q, limit=limit, offset=offset, sort="added")
+    return videos(app, user, unassigned_only=True, q=q, limit=limit, offset=offset, sort="added", media_type=media_type)
 
 
 @router.post("/v1/duplicate-suggestions/analyze", status_code=202)

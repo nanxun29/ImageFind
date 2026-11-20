@@ -56,3 +56,42 @@ test('recovered encrypted sessions recheck the pinned nonce before new bytes',as
  const recovered=new DirectReader(m,async()=>m,fetchBytes(replaced),checkpoint);
  await expect(recovered.read(65536*9,65536*9+10)).rejects.toThrow('加密源文件已变化');recovered.close();
 });
+
+for (const crypt of [false, true]) {
+ test(`playback reuses a cached window and shares overlapping Range reads (encrypted=${crypt})`,async()=>{
+  const bytes=crypt?encrypted():plain;
+  const m={...manifest(bytes,crypt),purpose:'playback' as const};
+  const starts:number[]=[];
+  const reader=new DirectReader(m,async()=>m,fetchBytes(bytes,(response,start)=>{
+    starts.push(start);return response;
+  }));
+  const cancelled=new AbortController();
+  const old=reader.read(70000,71000,cancelled.signal);
+  const current=reader.read(70500,72000);
+  cancelled.abort();
+  await expect(old).rejects.toThrow();
+  expect(await current).toEqual(plain.slice(70500,72001));
+  const count=starts.length;
+  expect(count).toBe(crypt?2:1);
+  expect(await reader.read(70000,71000)).toEqual(plain.slice(70000,71001));
+  expect(starts).toHaveLength(count);
+  await reader.read(65536*9,65536*9+10);
+  expect(starts).toHaveLength(count+1);
+  reader.close();
+ });
+}
+
+test('playback aborts when a Range body stops sending bytes',async()=>{
+ const m={...manifest(plain,false),purpose:'playback' as const};
+ const reader=new DirectReader(m,async()=>m,async(_url,init)=>{
+  const [start,end]=new Headers(init?.headers).get('Range')!.slice(6).split('-').map(Number);
+  const body=new ReadableStream<Uint8Array>({
+   start(controller){
+    controller.enqueue(plain.slice(start,start+1));
+    init?.signal?.addEventListener('abort',()=>controller.error(init.signal?.reason),{once:true});
+   },
+  });
+  return new Response(body,{status:206,headers:{'Content-Range':`bytes ${start}-${end}/${plain.length}`}});
+ });
+ try{await expect(reader.read(0,10)).rejects.toThrow('15 秒')}finally{reader.close()}
+});

@@ -5,6 +5,7 @@ import gc
 import json
 import logging
 import shutil
+import time
 import uuid
 from pathlib import Path
 
@@ -12,10 +13,12 @@ from PIL import Image
 
 from .ai import EmbeddingService, FaceService, OcrService, difference_hash
 from .database import Database, utcnow
-from .jobs import JobCancelled, JobQueue
+from .inference import InferenceResourceBusy
+from .jobs import JobCancelled, JobQueue, JobRetry
 from .media import MediaService
 from .person_corrections import assign_identity
 from .recognition import recognition_config
+from .remote_cache import RemoteMediaSpaceUnavailable
 from .text import search_tokens
 from .vectors import normalize, pack_vector, unpack_vector
 
@@ -112,6 +115,19 @@ class Indexer:
         temporary: Path | None = None
         media_lease = None
         partial_messages: list[str] = []
+        component_labels = {"visual": "画面", "ocr": "OCR", "faces": "人物"}
+        for name, label in component_labels.items():
+            if enabled[name] and not versions[name]:
+                partial_messages.append(f"{label}分析未运行：模型或运行依赖未就绪")
+        phase = "缓存远程媒体"
+        phase_started = time.monotonic()
+
+        def stage(next_phase: str) -> None:
+            nonlocal phase, phase_started
+            now = time.monotonic()
+            logger.info("index_stage job=%s stage=%s elapsed_ms=%.1f", job_id, phase, (now - phase_started) * 1000)
+            phase, phase_started = next_phase, now
+
         try:
 
             def cache_progress(received: int, total: int) -> None:
@@ -123,14 +139,24 @@ class Indexer:
                 progress=cache_progress,
                 cancelled=lambda: self.jobs._cancel_requested(job_id),
             )
+            stage("解析视频资料")
             media_input = media_lease.input
             self.jobs.update(job_id, 0.03, "解析视频资料")
-            probe = self.media.probe(media_input)
-            subtitle_cues = self.media.extract_embedded_subtitles(media_input, probe) if enabled["ocr"] else []
-            if enabled["ocr"]:
-                subtitle_cues.extend(self.media.sidecar_subtitles(video))
-            self.jobs.update(job_id, 0.08, "提取关键帧")
-            temporary, extracted = self.media.extract_frames(media_input, probe["duration_ms"])
+            if video.get("media_type") == "image":
+                temporary, extracted, probe = self.media.extract_image(media_input, self.thumbnails_dir / video_id)
+                subtitle_cues = []
+                with self.db.critical_transaction() as conn:
+                    conn.execute("UPDATE videos SET image_format=?,mime_type=? WHERE id=?",
+                                 (probe["container"], probe["mime_type"], video_id))
+            else:
+                probe = self.media.probe(media_input)
+                subtitle_cues = self.media.extract_embedded_subtitles(media_input, probe) if enabled["ocr"] else []
+                if enabled["ocr"]:
+                    subtitle_cues.extend(self.media.sidecar_subtitles(video))
+                self.jobs.update(job_id, 0.08, "提取关键帧")
+                stage("提取关键帧")
+                temporary, extracted = self.media.extract_frames(media_input, probe["duration_ms"])
+
             if not extracted:
                 raise RuntimeError("未能从视频中提取关键帧")
 
@@ -150,13 +176,14 @@ class Indexer:
             visual_ready = enabled["visual"] and bool(versions["visual"])
             ocr_ready = enabled["ocr"] and bool(versions["ocr"])
             faces_ready = enabled["faces"] and bool(versions["faces"])
+            stage("生成封面")
             for index, frame in enumerate(extracted):
                 self.jobs.checkpoint(job_id, f"生成封面 {index + 1}/{len(extracted)}")
                 frame_id = str(uuid.uuid4())
                 target = destination / f"{frame_id}.webp"
                 with Image.open(frame.path) as opened:
                     rgb = opened.convert("RGB")
-                    rgb.thumbnail((480, 270))
+                    rgb.thumbnail((480, 480) if video.get("media_type") == "image" else (480, 270))
                     rgb.save(target, "WEBP", quality=72, method=4)
                     frame_hash = difference_hash(rgb)
                 staged_frames.append(
@@ -178,6 +205,7 @@ class Indexer:
                     f"生成封面 {index + 1}/{len(extracted)}",
                 )
 
+            stage("画面语义")
             if visual_ready:
                 try:
                     profile = self.embeddings.accelerator.gpu_profile()
@@ -196,6 +224,8 @@ class Indexer:
                             0.2 + 0.25 * completed / len(staged_frames),
                             f"画面语义 {completed}/{len(staged_frames)}",
                         )
+                except (InferenceResourceBusy, JobCancelled):
+                    raise
                 except Exception as exc:
                     logger.warning("visual indexing failed for video %s", video_id, exc_info=True)
                     visual_ready = False
@@ -204,6 +234,7 @@ class Indexer:
                     self.embeddings.reset()
                     gc.collect()
 
+            stage("OCR")
             if ocr_ready:
                 try:
                     profile = self.ocr.accelerator.gpu_profile()
@@ -231,6 +262,8 @@ class Indexer:
                             0.45 + 0.2 * completed / len(staged_frames),
                             f"OCR 文字 {completed}/{len(staged_frames)}",
                         )
+                except (InferenceResourceBusy, JobCancelled):
+                    raise
                 except Exception as exc:
                     logger.warning("OCR indexing failed for video %s", video_id, exc_info=True)
                     ocr_ready = False
@@ -239,6 +272,7 @@ class Indexer:
                     self.ocr.reset()
                     gc.collect()
 
+            stage("人物识别")
             if faces_ready:
                 try:
                     profile = self.faces.accelerator.gpu_profile()
@@ -257,6 +291,8 @@ class Indexer:
                             0.65 + 0.15 * completed / len(staged_frames),
                             f"人物识别 {completed}/{len(staged_frames)}",
                         )
+                except (InferenceResourceBusy, JobCancelled):
+                    raise
                 except Exception as exc:
                     logger.warning("face indexing failed for video %s", video_id, exc_info=True)
                     faces_ready = False
@@ -265,6 +301,7 @@ class Indexer:
                     self.faces.reset()
                     gc.collect()
 
+            stage("写入索引")
             # Replace only successful, enabled capabilities. Retained capabilities
             # keep their original frames and relationships across partial reindexing.
             replace_kinds = ["filename", "path"]
@@ -411,12 +448,15 @@ class Indexer:
                         {"video_id": video_id, "source_id": video["source_id"], "person_id": person_id},
                     )
                     self._update_person_centroid(person_id, vector)
-            if getattr(self, "covers", None) is not None:
+            if video.get("media_type") != "image" and getattr(self, "covers", None) is not None:
                 self.covers.select_automatic(video_id)
             capabilities = [
                 name for name, ready in (("画面", visual_ready), ("OCR", ocr_ready), ("人物", faces_ready)) if ready
             ]
-            suffix = f"，已完成 {'、'.join(capabilities)}分析" if capabilities else "，未启用可用的 AI 识别项目"
+            results = [f"{name}分析完成" for name in capabilities]
+            results.extend(partial_messages)
+            results.extend(f"{label}识别已关闭" for name, label in component_labels.items() if not enabled[name])
+            suffix = "；" + "；".join(results)
             self.jobs.update(job_id, 0.98, f"已解析 {len(staged_frames)} 个关键帧{suffix}")
             with self.db.read() as conn:
                 enabled_tag_methods = {
@@ -429,6 +469,11 @@ class Indexer:
                     {"video_ids": [video_id], "force": False},
                     dedupe_key=f"tag-suggestions:{video_id}",
                 )
+        except (RemoteMediaSpaceUnavailable, InferenceResourceBusy) as exc:
+            with self.db.critical_transaction() as conn:
+                conn.execute("UPDATE videos SET status=?,error=?,updated_at=? WHERE id=?",
+                             (video["status"], video.get("error"), utcnow(), video_id))
+            raise JobRetry(str(exc), delay_seconds=60) from exc
         except JobCancelled:
             raise
         except Exception as exc:
@@ -439,6 +484,7 @@ class Indexer:
                 )
             raise
         finally:
+            stage("结束")
             if temporary:
                 shutil.rmtree(temporary, ignore_errors=True)
             if media_lease is not None:

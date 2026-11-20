@@ -37,7 +37,7 @@ from .collections import (
 from .container import Services
 from .database import utcnow
 from .remote import safe_relative_path
-from .sources import VIDEO_EXTENSIONS
+from .sources import MEDIA_EXTENSIONS
 
 router = APIRouter()
 api_router = APIRouter(prefix="/api")
@@ -681,7 +681,7 @@ def _propfind(request: Request, app: Services, config: dict, parts: list[str]) -
 
 
 def _is_video(filename: str) -> bool:
-    return Path(filename).suffix.lower() in VIDEO_EXTENSIONS
+    return Path(filename).suffix.lower() in MEDIA_EXTENSIONS
 
 
 def _is_temporary(filename: str) -> bool:

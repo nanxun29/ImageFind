@@ -41,3 +41,5 @@ watchfiles==1.2.0
 websockets==16.1.1
 zhconv==1.4.1
 PyJWT==2.15.1
+
+pillow-heif==1.8.1

@@ -192,42 +192,49 @@ class ImageFindApi implements UploadApi {
   final OfflineCatalog Function()? offlineCatalogFactory;
   OfflineCatalog? get offlineCatalog =>
       _offlineCatalog ??= offlineCatalogFactory?.call();
-  bool _offlineSyncing = false;
+  bool _offlineSyncing = false, _offlineSyncAgain = false;
   String? get offlineNamespace =>
       _serverRoot == null ? null : offlineCatalog?.namespace(_serverRoot!);
 
   Future<void> flushOfflineProgress() async {
     final store = offlineCatalog, scope = offlineNamespace;
-    if (store == null || scope == null || _offlineSyncing) return;
+    if (store == null || scope == null) return;
+    if (_offlineSyncing) {
+      _offlineSyncAgain = true;
+      return;
+    }
     final generation = _sessionGeneration;
     _offlineSyncing = true;
     try {
-      for (final event in await store.pending(scope)) {
-        if (generation != _sessionGeneration) break;
-        try {
-          final result = await patchMap(
-            'videos/${event['video_id']}/state',
-            data: {
-              'progress_ms': event['position_ms'],
-              'completed': event['completed'] == 1,
-              'progress_event_id': event['event_id'],
-              'base_last_played_at': event['baseline'],
-            },
-          );
-          await store.acknowledge(scope, event, result);
-        } on ApiException catch (error) {
-          if (error.statusCode == 409) {
-            // Keep the newer server record and refresh the cached baseline.
-            final current = await getMap('videos/${event['video_id']}');
-            await store.save(scope, current);
-            await store.discard(scope, event);
-          } else if (error.statusCode == 404) {
-            await store.discard(scope, event);
-          } else {
-            break;
+      do {
+        _offlineSyncAgain = false;
+        for (final event in await store.pending(scope)) {
+          if (generation != _sessionGeneration) break;
+          try {
+            final result = await patchMap(
+              'videos/${event['video_id']}/state',
+              data: {
+                'progress_ms': event['position_ms'],
+                'completed': event['completed'] == 1,
+                'progress_event_id': event['event_id'],
+                'base_last_played_at': event['baseline'],
+              },
+            );
+            await store.acknowledge(scope, event, result);
+          } on ApiException catch (error) {
+            if (error.statusCode == 409) {
+              // Keep the newer server record and refresh the cached baseline.
+              final current = await getMap('videos/${event['video_id']}');
+              await store.save(scope, current);
+              await store.discard(scope, event);
+            } else if (error.statusCode == 404) {
+              await store.discard(scope, event);
+            } else {
+              return;
+            }
           }
         }
-      }
+      } while (_offlineSyncAgain && generation == _sessionGeneration);
     } finally {
       _offlineSyncing = false;
     }
@@ -684,7 +691,7 @@ class ImageFindApi implements UploadApi {
     if (legacyOffset == null) {
       try {
         final page = await getMap(
-          'videos/page',
+          'media/page',
           query: {...query, 'limit': 24, 'cursor': ?cursor},
         );
         return CatalogPage(
@@ -703,7 +710,7 @@ class ImageFindApi implements UploadApi {
     }
     final offset = legacyOffset ?? 0;
     final rows = await getList(
-      'videos',
+      'media',
       query: {...query, 'limit': 24, 'offset': offset},
     );
     return CatalogPage(
@@ -732,12 +739,12 @@ class ImageFindApi implements UploadApi {
     Map<String, dynamic>? query,
     bool force = false,
   }) async => (await catalogList(
-    'videos',
+    'media',
     query: query,
     force: force,
   )).map(VideoRecord.fromJson).toList();
   Future<VideoRecord> video(String videoId, {bool force = false}) async {
-    final json = await catalogMap('videos/$videoId', force: force);
+    final json = await catalogMap('media/$videoId', force: force);
     final scope = offlineNamespace;
     if (scope != null && offlineCatalog != null) {
       try {
@@ -843,6 +850,7 @@ class ImageFindApi implements UploadApi {
             data: {
               'text': text.trim().isEmpty ? null : text.trim(),
               'image_id': imageId,
+              'media_type': 'all',
               'limit': 60,
             },
             cancelToken: token,
@@ -867,7 +875,6 @@ class ImageFindApi implements UploadApi {
   }
 
   Future<String> uploadQueryImage(String path) async {
-    _requireConfigured();
     final extension = path.split('.').last.toLowerCase();
     final mime = switch (extension) {
       'png' => 'image/png',
@@ -876,16 +883,29 @@ class ImageFindApi implements UploadApi {
       'bmp' => 'image/bmp',
       _ => 'image/jpeg',
     };
+    return _uploadQueryImage(
+      await MultipartFile.fromFile(
+        path,
+        filename: path.split(Platform.pathSeparator).last,
+        contentType: DioMediaType.parse(mime),
+      ),
+    );
+  }
+
+  Future<String> uploadQueryImagePng(Uint8List png) => _uploadQueryImage(
+    MultipartFile.fromBytes(
+      png,
+      filename: 'search-image.png',
+      contentType: DioMediaType.parse('image/png'),
+    ),
+  );
+
+  Future<String> _uploadQueryImage(MultipartFile image) async {
+    _requireConfigured();
     try {
       final response = await _dio.post<Map<String, dynamic>>(
         '$_apiRoot/query-images',
-        data: FormData.fromMap({
-          'file': await MultipartFile.fromFile(
-            path,
-            filename: path.split(Platform.pathSeparator).last,
-            contentType: DioMediaType.parse(mime),
-          ),
-        }),
+        data: FormData.fromMap({'file': image}),
         options: Options(sendTimeout: const Duration(minutes: 2)),
       );
       final id = response.data?['id']?.toString();
@@ -1039,7 +1059,7 @@ class ImageFindApi implements UploadApi {
   }) async {
     _requireConfigured();
     if (cancelled?.isCancelled == true) throw const UploadPaused();
-    if (!proxy) {
+    if (!proxy && !video.isImage) {
       try {
         final manifest =
             directAccess ??
@@ -1061,7 +1081,7 @@ class ImageFindApi implements UploadApi {
     }
     final path = video.downloadUrl?.isNotEmpty == true
         ? video.downloadUrl!
-        : '/api/v1/videos/${video.id}/download';
+        : '/api/v1/${video.isImage ? 'media' : 'videos'}/${video.id}/download';
     var uri = absoluteUri(path);
     if (proxy) {
       uri = uri.replace(

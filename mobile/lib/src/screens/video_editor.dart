@@ -334,7 +334,9 @@ class _VideoCollectionScreenState extends ConsumerState<VideoCollectionScreen> {
       error = null;
     });
     try {
-      final data = await ref.read(apiProvider).getMap('collections/$id');
+      final data = await ref
+          .read(apiProvider)
+          .getMap('collections/$id', query: {'media_type': 'all'});
       final result = <Map<String, dynamic>>[];
       void walk(List<Map<String, dynamic>> items, String prefix) {
         for (final item in items) {

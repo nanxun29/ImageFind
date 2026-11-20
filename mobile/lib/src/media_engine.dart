@@ -1,9 +1,62 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:io';
 
+import 'package:media_kit/ffi/ffi.dart';
+import 'package:media_kit/generated/libmpv/bindings.dart' as mpv;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+/// Query native seekable ranges. The string getter cannot represent node maps.
+bool playbackCacheContains(NativePlayer player, Duration position) {
+  if (player.disposed || player.ctx == nullptr) return false;
+  final name = 'demuxer-cache-state'.toNativeUtf8();
+  final state = calloc<mpv.mpv_node>();
+  mpv.mpv_node? field(mpv.mpv_node node, String key) {
+    if (node.format != mpv.mpv_format.MPV_FORMAT_NODE_MAP) return null;
+    final list = node.u.list.ref;
+    for (var index = 0; index < list.num; index++) {
+      if (list.keys[index].cast<Utf8>().toDartString() == key) {
+        return list.values[index];
+      }
+    }
+    return null;
+  }
+
+  try {
+    final status = player.mpv.mpv_get_property(
+      player.ctx,
+      name.cast(),
+      mpv.mpv_format.MPV_FORMAT_NODE,
+      state.cast(),
+    );
+    if (status < 0) return false;
+    try {
+      final ranges = field(state.ref, 'seekable-ranges');
+      if (ranges?.format != mpv.mpv_format.MPV_FORMAT_NODE_ARRAY) return false;
+      final list = ranges!.u.list.ref;
+      final seconds = position.inMicroseconds / Duration.microsecondsPerSecond;
+      for (var index = 0; index < list.num; index++) {
+        final range = list.values[index];
+        final start = field(range, 'start');
+        final end = field(range, 'end');
+        if (start?.format == mpv.mpv_format.MPV_FORMAT_DOUBLE &&
+            end?.format == mpv.mpv_format.MPV_FORMAT_DOUBLE &&
+            start!.u.double_ <= seconds &&
+            end!.u.double_ > seconds) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      player.mpv.mpv_free_node_contents(state);
+    }
+  } finally {
+    calloc.free(state);
+    calloc.free(name);
+  }
+}
 
 /// Raised when the bundled native media engine cannot be started.
 class MediaEngineException implements Exception {

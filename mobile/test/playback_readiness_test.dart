@@ -4,6 +4,31 @@ import 'package:imagefind_mobile/src/playback_readiness.dart';
 
 void main() {
   test(
+    'opening at the saved position does not require a zero position event',
+    () async {
+      final positions = StreamController<Duration>.broadcast();
+      final durations = StreamController<Duration>.broadcast();
+      var ready = false;
+      final attempt = PlaybackReadiness(
+        positions: positions.stream,
+        durations: durations.stream,
+        firstFrame: Future.value(),
+        start: const Duration(seconds: 40),
+        onReady: () => ready = true,
+        onTimeout: () => fail('unexpected timeout'),
+      );
+      positions.add(const Duration(seconds: 12));
+      await Future<void>.delayed(Duration.zero);
+      expect(ready, false);
+      positions.add(const Duration(milliseconds: 40100));
+      await Future<void>.delayed(Duration.zero);
+      expect(ready, true);
+      attempt.dispose();
+      await positions.close();
+      await durations.close();
+    },
+  );
+  test(
     'cached old frame and old progress cannot finish a new attempt',
     () async {
       final positions = StreamController<Duration>.broadcast(),

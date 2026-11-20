@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'download_validation.dart';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:sodium_libs/sodium_libs.dart';
 
 class DirectMediaException implements Exception {
@@ -128,11 +129,13 @@ class RcloneCryptParameters {
 typedef DirectManifestRefresher = Future<DirectAccessManifest> Function();
 
 class DirectCloudReader {
-  DirectCloudReader(this.manifest, this.refresh)
+  DirectCloudReader(this.manifest, this.refresh, {this.playback = false})
     : _dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 15),
-          receiveTimeout: const Duration(minutes: 2),
+          receiveTimeout: playback
+              ? const Duration(seconds: 15)
+              : const Duration(minutes: 2),
           followRedirects: true,
           maxRedirects: 8,
           validateStatus: (_) => true,
@@ -140,39 +143,75 @@ class DirectCloudReader {
       );
 
   DirectAccessManifest manifest;
+  final bool playback;
+  bool _measured = false;
   final DirectManifestRefresher refresh;
   final Dio _dio;
   Future<DirectAccessManifest>? _refreshing;
-  bool _didRefresh = false;
+  DirectAccessManifest? _refreshFrom;
   String? responseEtag, responseModified;
   bool _versionObserved = false;
 
-  Future<Uint8List> read(int start, int end) =>
-      _read(start, end, mayRefresh: true);
+  Future<Uint8List> read(int start, int end, {CancelToken? cancel}) =>
+      _read(start, end, mayRefresh: true, cancel: cancel);
 
   Future<Uint8List> _read(
     int start,
     int end, {
     required bool mayRefresh,
+    CancelToken? cancel,
   }) async {
     if (start < 0 || end < start) throw const DirectMediaException('读取范围无效');
+    final requestedManifest = manifest;
     final expected = end - start + 1;
+    final clock = Stopwatch()..start();
+    final requestCancel = cancel ?? (playback ? CancelToken() : null);
     try {
-      final response = await _dio.get<ResponseBody>(
-        manifest.url,
+      final request = _dio.get<ResponseBody>(
+        requestedManifest.url,
+        cancelToken: requestCancel,
         options: Options(
           responseType: ResponseType.stream,
           headers: {
-            ...manifest.headers,
+            ...requestedManifest.headers,
             HttpHeaders.rangeHeader: 'bytes=$start-$end',
           },
         ),
       );
+      final response = playback
+          ? await request.timeout(
+              const Duration(seconds: 15),
+              onTimeout: () {
+                requestCancel?.cancel();
+                throw TimeoutException('Range response headers');
+              },
+            )
+          : await request;
+      final headersAt = clock.elapsedMilliseconds;
       final status = response.statusCode ?? 0;
+      final completeObject =
+          status == HttpStatus.ok &&
+          start == 0 &&
+          end == manifest.ciphertextSize - 1;
+      final range = response.headers.value(HttpHeaders.contentRangeHeader);
+      final match = range == null
+          ? null
+          : RegExp(
+              r'^bytes\s+(\d+)-(\d+)/(\d+)$',
+              caseSensitive: false,
+            ).firstMatch(range.trim());
+      final invalidRange =
+          status == HttpStatus.partialContent &&
+          (match == null ||
+              int.tryParse(match.group(1)!) != start ||
+              int.tryParse(match.group(2)!) != end ||
+              int.tryParse(match.group(3)!) != manifest.ciphertextSize);
       if (mayRefresh &&
-          (!_didRefresh || _refreshing != null) &&
-          {401, 403, 404, 410}.contains(status)) {
-        _didRefresh = true;
+          (_refreshFrom == null ||
+              identical(requestedManifest, _refreshFrom)) &&
+          (invalidRange || {401, 403, 404, 410, 416}.contains(status))) {
+        await response.data?.stream.listen((_) {}).cancel();
+        _refreshFrom ??= requestedManifest;
         final pending = _refreshing ??= refresh();
         final replacement = await pending;
         if (replacement.ciphertextSize != manifest.ciphertextSize ||
@@ -181,32 +220,18 @@ class DirectCloudReader {
           throw const DirectMediaException('源文件已变化，请重新下载');
         }
         manifest = replacement;
-        return _read(start, end, mayRefresh: false);
+        return _read(start, end, mayRefresh: false, cancel: cancel);
       }
-      final completeObject =
-          status == HttpStatus.ok &&
-          start == 0 &&
-          end == manifest.ciphertextSize - 1;
-      if ((!completeObject && status != HttpStatus.partialContent) ||
+      if (invalidRange ||
+          (!completeObject && status != HttpStatus.partialContent) ||
           response.data == null) {
+        await response.data?.stream.listen((_) {}).cancel();
         throw DirectMediaException(
-          '云盘不支持所需的 Range 直连（HTTP $status）',
+          invalidRange
+              ? '云盘返回了错误的 Content-Range'
+              : '云盘不支持所需的 Range 直连（HTTP $status）',
           statusCode: status,
         );
-      }
-      if (status == HttpStatus.partialContent) {
-        final contentRange = response.headers.value(
-          HttpHeaders.contentRangeHeader,
-        );
-        final match = contentRange == null
-            ? null
-            : RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(contentRange);
-        if (match == null ||
-            int.parse(match.group(1)!) != start ||
-            int.parse(match.group(2)!) != end ||
-            int.parse(match.group(3)!) != manifest.ciphertextSize) {
-          throw const DirectMediaException('云盘返回了错误的 Content-Range');
-        }
       }
       final rawEtag = response.headers.value(HttpHeaders.etagHeader);
       final etag = rawEtag?.startsWith('W/') == true ? null : rawEtag;
@@ -220,7 +245,11 @@ class DirectCloudReader {
       responseModified = modified;
       final builder = BytesBuilder(copy: false);
       var received = 0;
-      await for (final chunk in response.data!.stream) {
+      int? firstByteAt;
+      final stream = response.data!.stream;
+      await for (final chunk
+          in playback ? stream.timeout(const Duration(seconds: 15)) : stream) {
+        if (chunk.isNotEmpty) firstByteAt ??= clock.elapsedMilliseconds;
         received += chunk.length;
         if (received > expected) {
           throw const DirectMediaException('云盘返回了超出请求范围的数据');
@@ -230,7 +259,16 @@ class DirectCloudReader {
       if (received != expected) {
         throw DirectMediaException('云盘读取中断：$received / $expected 字节');
       }
+      if (playback && !_measured) {
+        _measured = true;
+        debugPrint(
+          'playback_range headers_ms=$headersAt first_byte_ms=$firstByteAt bytes=$received',
+        );
+      }
       return builder.takeBytes();
+    } on TimeoutException {
+      requestCancel?.cancel();
+      throw const DirectMediaException('云盘 15 秒未返回数据，请重试或切换中转');
     } on DioException catch (error) {
       throw DirectMediaException(
         error.message ?? '无法连接云盘直链',
@@ -258,6 +296,23 @@ Uint8List rcloneNonceForBlock(Uint8List initialNonce, int blockIndex) {
   return nonce;
 }
 
+class PlaybackReadCancellation {
+  final _events = StreamController<void>.broadcast(sync: true);
+  bool cancelled = false;
+  void cancel() {
+    if (cancelled) return;
+    cancelled = true;
+    _events.add(null);
+    unawaited(_events.close());
+  }
+}
+
+class _PendingCryptRead {
+  final token = CancelToken();
+  late final Future<Map<int, Uint8List>> result;
+  int consumers = 0;
+}
+
 class RcloneRangeDecryptor {
   RcloneRangeDecryptor._(
     this.reader,
@@ -274,7 +329,7 @@ class RcloneRangeDecryptor {
   final Uint8List _initialNonce;
   String get sourceNonce => base64Encode(_initialNonce);
   final LinkedHashMap<int, Uint8List> _cache = LinkedHashMap();
-  final Map<int, Future<Uint8List>> _pending = {};
+  final Map<int, _PendingCryptRead> _pending = {};
   static const _maxCachedBlocks = 128;
   bool _closed = false;
 
@@ -311,76 +366,104 @@ class RcloneRangeDecryptor {
     }
   }
 
-  Future<Uint8List> _block(int index) {
-    if (_closed) throw const DirectMediaException('播放会话已关闭');
+  Future<Uint8List> _block(int index, PlaybackReadCancellation? cancel) async {
+    if (_closed || cancel?.cancelled == true) {
+      throw const DirectMediaException('播放读取已取消');
+    }
     final cached = _cache.remove(index);
     if (cached != null) {
       _cache[index] = cached;
-      return Future.value(cached);
+      return Uint8List.fromList(cached);
     }
-    return _pending.putIfAbsent(index, () async {
-      try {
-        final plainStart = index * parameters.plaintextChunkBytes;
-        final plainLength = min(
-          parameters.plaintextChunkBytes,
-          plaintextSize - plainStart,
-        );
-        if (plainLength <= 0) throw const DirectMediaException('读取位置超过文件结尾');
-        final cipherStart =
-            parameters.headerBytes + index * parameters.ciphertextChunkBytes;
-        // Fetch eight adjacent crypt blocks per request. One HTTP round trip
-        // per 64 KiB block cannot sustain normal video bitrates on WAN links.
-        final lastIndex = min(
-          index + 7,
-          (plaintextSize - 1) ~/ parameters.plaintextChunkBytes,
-        );
-        final lastLength = min(
-          parameters.plaintextChunkBytes,
-          plaintextSize - lastIndex * parameters.plaintextChunkBytes,
-        );
-        final cipherEnd =
-            parameters.headerBytes +
-            lastIndex * parameters.ciphertextChunkBytes +
-            lastLength +
-            parameters.ciphertextOverheadBytes -
-            1;
-        final cipher = await reader.read(cipherStart, cipherEnd);
-        if (_closed) throw const DirectMediaException('播放会话已关闭');
-        try {
-          Uint8List? firstPlain;
-          for (var block = index; block <= lastIndex; block++) {
-            final length = min(
-              parameters.plaintextChunkBytes,
-              plaintextSize - block * parameters.plaintextChunkBytes,
-            );
-            final offset = (block - index) * parameters.ciphertextChunkBytes;
-            final plain = _sodium.crypto.secretBox.openEasy(
-              cipherText: Uint8List.sublistView(
-                cipher,
-                offset,
-                offset + length + parameters.ciphertextOverheadBytes,
-              ),
-              nonce: rcloneNonceForBlock(_initialNonce, block),
-              key: _key,
-            );
-            if (block == index) firstPlain = plain;
-            _cache[block] = plain;
-          }
-          while (_cache.length > _maxCachedBlocks) {
-            final removed = _cache.remove(_cache.keys.first);
-            removed?.fillRange(0, removed.length, 0);
-          }
-          return firstPlain!;
-        } catch (_) {
-          throw const DirectMediaException('rclone 数据块认证失败，文件或密钥可能已损坏');
-        }
-      } finally {
-        _pending.remove(index);
+    final first = index - index % 8;
+    var entry = _pending[first];
+    if (entry == null || entry.token.isCancelled) {
+      final next = _PendingCryptRead();
+      _pending[first] = next;
+      next.result = _loadWindow(first, next.token).whenComplete(() {
+        if (identical(_pending[first], next)) _pending.remove(first);
+      });
+      entry = next;
+    }
+    final shared = entry;
+    shared.consumers++;
+    StreamSubscription<void>? subscription;
+    try {
+      final interrupted = Completer<Map<int, Uint8List>>();
+      if (cancel != null) {
+        subscription = cancel._events.stream.listen((_) {
+          interrupted.completeError(const DirectMediaException('播放读取已取消'));
+        });
       }
-    });
+      final blocks = subscription == null
+          ? await shared.result
+          : await Future.any([shared.result, interrupted.future]);
+      return Uint8List.fromList(blocks[index]!);
+    } finally {
+      unawaited(subscription?.cancel());
+      shared.consumers--;
+      if (shared.consumers == 0 && identical(_pending[first], shared))
+        shared.token.cancel();
+    }
   }
 
-  Future<Uint8List> read(int start, int end) async {
+  Future<Map<int, Uint8List>> _loadWindow(int first, CancelToken cancel) async {
+    final chunk = parameters.plaintextChunkBytes;
+    final last = min(first + 7, (plaintextSize - 1) ~/ chunk);
+    final cipherStart =
+        parameters.headerBytes + first * parameters.ciphertextChunkBytes;
+    final cipherEnd =
+        parameters.headerBytes +
+        last * parameters.ciphertextChunkBytes +
+        min(chunk, plaintextSize - last * chunk) +
+        parameters.ciphertextOverheadBytes -
+        1;
+    final cipher = await reader.read(
+      cipherStart,
+      cipherEnd.toInt(),
+      cancel: cancel,
+    );
+    if (_closed || cancel.isCancelled)
+      throw const DirectMediaException('播放读取已取消');
+    final blocks = <int, Uint8List>{};
+    try {
+      for (var block = first; block <= last; block++) {
+        final offset = (block - first) * parameters.ciphertextChunkBytes;
+        final length = min(chunk, plaintextSize - block * chunk);
+        blocks[block] = _sodium.crypto.secretBox.openEasy(
+          cipherText: Uint8List.sublistView(
+            cipher,
+            offset,
+            offset + length + parameters.ciphertextOverheadBytes,
+          ),
+          nonce: rcloneNonceForBlock(_initialNonce, block),
+          key: _key,
+        );
+      }
+    } catch (_) {
+      for (final block in blocks.values) {
+        block.fillRange(0, block.length, 0);
+      }
+      throw const DirectMediaException('rclone 数据块认证失败，文件或密钥可能已损坏');
+    }
+    // Keep separate ownership for in-flight consumers and the evictable cache.
+    for (final entry in blocks.entries) {
+      final replaced = _cache.remove(entry.key);
+      replaced?.fillRange(0, replaced.length, 0);
+      _cache[entry.key] = Uint8List.fromList(entry.value);
+    }
+    while (_cache.length > _maxCachedBlocks) {
+      final removed = _cache.remove(_cache.keys.first);
+      removed?.fillRange(0, removed.length, 0);
+    }
+    return blocks;
+  }
+
+  Future<Uint8List> read(
+    int start,
+    int end, {
+    PlaybackReadCancellation? cancel,
+  }) async {
     if (start < 0 || end < start || end >= plaintextSize) {
       throw const DirectMediaException('明文读取范围无效');
     }
@@ -388,7 +471,7 @@ class RcloneRangeDecryptor {
     final first = start ~/ parameters.plaintextChunkBytes;
     final last = end ~/ parameters.plaintextChunkBytes;
     for (var index = first; index <= last; index++) {
-      final block = await _block(index);
+      final block = await _block(index, cancel);
       final blockStart = index * parameters.plaintextChunkBytes;
       final left = max(0, start - blockStart);
       final right = min(block.length, end - blockStart + 1);
@@ -407,6 +490,10 @@ class RcloneRangeDecryptor {
       block.fillRange(0, block.length, 0);
     }
     _cache.clear();
+    for (final pending in _pending.values) {
+      pending.token.cancel();
+    }
+    _pending.clear();
     _initialNonce.fillRange(0, _initialNonce.length, 0);
     _key.dispose();
     reader.close();
@@ -561,7 +648,7 @@ class _LocalPlaybackSession {
     required DirectManifestRefresher refresh,
     required Sodium sodium,
   }) async {
-    final reader = DirectCloudReader(manifest, refresh);
+    final reader = DirectCloudReader(manifest, refresh, playback: true);
     final decryptor = await RcloneRangeDecryptor.create(
       reader,
       sodiumInstance: sodium,
@@ -658,6 +745,7 @@ class _LocalPlaybackSession {
       await response.close();
       return;
     }
+    final cancel = PlaybackReadCancellation();
     try {
       const window = 512 * 1024;
       var cursor = start;
@@ -666,21 +754,25 @@ class _LocalPlaybackSession {
         response.done.then<void>(
           (_) {
             disconnected = true;
+            cancel.cancel();
           },
           onError: (Object _) {
             disconnected = true;
+            cancel.cancel();
           },
         ),
       );
       while (!_closed && !disconnected && cursor <= end) {
         final windowEnd = min(end, cursor + window - 1);
-        response.add(await _decryptor.read(cursor, windowEnd));
+        response.add(await _decryptor.read(cursor, windowEnd, cancel: cancel));
         await response.flush();
         cursor = windowEnd + 1;
       }
     } catch (_) {
       await response.close();
       return;
+    } finally {
+      cancel.cancel();
     }
     await response.close();
   }

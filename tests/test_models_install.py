@@ -149,7 +149,7 @@ def test_default_model_install_uses_official_repositories(tmp_path: Path, monkey
         return str(target)
 
     hub_module.snapshot_download = snapshot_download
-    hub_module.configure_http_backend = lambda **_: None
+    hub_module.set_client_factory = lambda _: None
     requests_module.Session = Session
     monkeypatch.setitem(sys.modules, "rapidocr_onnxruntime", rapid_module)
     monkeypatch.setitem(sys.modules, "huggingface_hub", hub_module)

@@ -59,6 +59,8 @@ command -v npm >/dev/null 2>&1 || { printf 'npm is required.\n' >&2; exit 1; }
 for artifact in libOpenCL.so.1; do
     require_file "$PROJECT_ROOT/vendor/$artifact"
 done
+PYTHON_FALLBACK="${IMAGEFIND_PYTHON_FALLBACK:-$PROJECT_ROOT/vendor/python312-linux-x86_64.tar.gz}"
+require_file "$PYTHON_FALLBACK"
 require_file "$PROJECT_ROOT/requirements/runtime-core.txt"
 require_file "$PROJECT_ROOT/requirements/runtime-ai/constraints-cp312.txt"
 [ -d "$WHEEL_CACHE" ] || { printf 'missing Python 3.12 core wheelhouse: %s\n' "$WHEEL_CACHE" >&2; exit 1; }
@@ -75,6 +77,7 @@ cp -R "$PROJECT_ROOT/fnos/." "$STAGE/"
 sed -i -E "s/^version[[:space:]]*=.*/version=${PACKAGE_VERSION}/" "$STAGE/manifest"
 cp -R "$PROJECT_ROOT/frontend/dist/." "$STAGE/app/frontend/"
 cp -p "$PROJECT_ROOT/vendor/libOpenCL.so.1" "$STAGE/app/bin/libOpenCL.so.1"
+cp -p "$PYTHON_FALLBACK" "$STAGE/app/runtime/python312-linux-x86_64.tar.gz"
 cp -p "$PROJECT_ROOT/requirements/runtime-core.txt" "$STAGE/app/runtime/runtime-core.txt"
 cp -p "$PROJECT_ROOT/requirements/runtime-ai/"*.txt "$STAGE/app/runtime/ai/"
 "$PYTHON_BIN" - "$PROJECT_ROOT/requirements/runtime-core.txt" "$WHEEL_CACHE" "$STAGE/app/runtime/wheels" <<'PYWHEELS'

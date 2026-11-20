@@ -7,6 +7,7 @@ import uuid
 from .collections import apply_video_tags, assign_videos
 from .database import Database, utcnow
 from .jobs import JobQueue
+from .media_types import content_type, media_type
 from .metadata import ensure_inferred_metadata
 from .openlist_native import OpenListNativeService
 from .sources import SourceService, WebDavConnector
@@ -156,7 +157,10 @@ class Scanner:
                         "UPDATE videos SET content_fingerprint=? WHERE id=? AND content_sha256=? AND fingerprint=?",
                         (fingerprint, video_id, digest, fingerprint),
                     )
-                ensure_inferred_metadata(conn, video_id, item.display_name)
+                conn.execute("UPDATE videos SET media_type=?,mime_type=? WHERE id=?",
+                             (media_type(item.display_name), content_type(item.display_name), video_id))
+                if media_type(item.display_name) == "video":
+                    ensure_inferred_metadata(conn, video_id, item.display_name)
 
     async def handle(self, job_id: str, payload: dict) -> None:
         await asyncio.to_thread(self.scan, job_id, payload["source_id"])
@@ -170,6 +174,7 @@ class Scanner:
             payload.get("upload_id"),
             payload.get("restored_native"),
             payload.get("transfer_destination"),
+            payload.get("transfer_registration_id"),
         )
 
     @staticmethod
@@ -199,6 +204,7 @@ class Scanner:
         upload_id: str | None = None,
         restored_native: dict | None = None,
         transfer_destination: dict | None = None,
+        transfer_registration_id: str | None = None,
     ) -> None:
         connector: WebDavConnector | None = None
         upload_row = None
@@ -224,6 +230,20 @@ class Scanner:
                 item = connector.item(key)
             now = utcnow()
             with self.db.transaction() as conn:
+                if not transfer_registration_id and transfer_destination:
+                    registration = conn.execute(
+                        "SELECT id FROM direct_transfer_records WHERE source_id=? AND target_key=? "
+                        "AND payload_json::jsonb->>'job_id'=?",
+                        (source_id, item.key, job_id),
+                    ).fetchone()
+                    if registration:
+                        transfer_registration_id = registration["id"]
+                        transfer_destination = None
+                if transfer_registration_id:
+                    conn.execute(
+                        "SELECT id FROM direct_transfer_records WHERE id=? FOR UPDATE",
+                        (transfer_registration_id,),
+                    )
                 upload = upload_row
                 # refresh_path is only used after an explicit user operation
                 # such as upload/restore/move, so it deliberately revives the
@@ -262,7 +282,7 @@ class Scanner:
                             native_catalog_record["external_target_path"] if native_catalog else item.key,
                             int(native_catalog_record["external_size_bytes"] or item.size_bytes)
                             if native_catalog
-                            else item.size_bytes,
+                            else None,
                             now,
                             video_id,
                         ),
@@ -290,11 +310,15 @@ class Scanner:
                             native_catalog_record["external_target_path"] if native_catalog else item.key,
                             int(native_catalog_record["external_size_bytes"] or item.size_bytes)
                             if native_catalog
-                            else item.size_bytes,
+                            else None,
                             now,
                             now,
                         ),
                     )
+                if transfer_registration_id:
+                    from .transfer_catalog import apply_registration_destination
+
+                    apply_registration_destination(conn, transfer_registration_id, video_id)
                 if transfer_destination and transfer_destination.get("detach_all"):
                     assign_videos(conn, None, [video_id])
                 if transfer_destination and transfer_destination.get("collection_id"):
@@ -315,7 +339,10 @@ class Scanner:
                             append=True,
                             move_existing=True,
                         )
-                ensure_inferred_metadata(conn, video_id, item.display_name)
+                conn.execute("UPDATE videos SET media_type=?,mime_type=? WHERE id=?",
+                             (media_type(item.display_name), content_type(item.display_name), video_id))
+                if media_type(item.display_name) == "video":
+                    ensure_inferred_metadata(conn, video_id, item.display_name)
                 if not (existing and preserve_index):
                     self.jobs.enqueue(
                         "index_video",

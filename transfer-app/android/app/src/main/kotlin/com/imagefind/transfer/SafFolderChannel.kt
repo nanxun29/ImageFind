@@ -42,7 +42,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         )
 
         private fun isVideo(name: String): Boolean =
-            name.substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
+            FileKinds.isMedia(name)
     }
 
     private val context = context.applicationContext
@@ -144,7 +144,51 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                     }
                 } catch (error: Exception) { reply.error("file-operation", error.message ?: "文件操作失败，请重新授权后重试", null) }
             }
+            "archiveClearCache" -> background(result) { reply ->
+                try { reply.success(ArchiveOperations(context).clearCache(call.argument<List<String>>("keep").orEmpty().toSet())) }
+                catch(error: Exception) { reply.error("archive-cache", error.message, null) }
+            }
+            "imagePreview" -> background(result) { reply ->
+                try { reply.success(MediaPreview(context).image(requireNotNull(call.argument<String>("uri")))) }
+                catch(error: Exception) { reply.error("image-preview", error.message, null) }
+            }
+            "mediaOpen" -> {
+                try {
+                    val raw = requireNotNull(call.argument<String>("uri"))
+                    val name = requireNotNull(call.argument<String>("name"))
+                    require(FileKinds.isMedia(name)) { "仅允许打开图片或视频" }
+                    val uri = if (raw.startsWith("content://")) Uri.parse(raw) else {
+                        val file = File(raw).canonicalFile
+                        require(file.path.startsWith(File(context.filesDir, "archives").canonicalPath + File.separator))
+                        androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".archivefiles", file)
+                    }
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "video/*"
+                    val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    (activity ?: throw IOException("请在应用前台打开预览")).startActivity(intent)
+                    result.success(null)
+                } catch(error: Exception) { result.error("media-preview", error.message, null) }
+            }
+            "archiveOpen", "archiveList", "archiveInspect", "archiveExtract", "archiveCommit" -> background(result) { reply ->
+                val key = call.argument<String>("key").orEmpty()
+                try {
+                    val ops = ArchiveOperations(context)
+                    @Suppress("UNCHECKED_CAST") val args = call.arguments as Map<String, Any?>
+                    val check = { cancelled.contains(key) }
+                    reply.success(when(call.method) {
+                        "archiveOpen" -> ops.open(args, check)
+                        "archiveList" -> ops.list(args, check)
+                        "archiveInspect" -> ops.inspect(args, check)
+                        "archiveExtract" -> ops.extract(args, check)
+                        else -> ops.commit(args, check)
+                    })
+                } catch(error: Exception) { reply.error("archive-operation", error.message ?: "压缩包操作失败", null) }
+                finally { cancelled.remove(key) }
+            }
             "isSupported" -> result.success(true)
+            "createLocalDirectory" -> background(result) { reply ->
+                try { reply.success(DocumentOperations(context).directory(requireNotNull(call.argument<String>("target")), call.argument<String>("path").orEmpty())) }
+                catch(error: Exception) { reply.error("directory-operation", error.message, null) }
+            }
             "pickDirectory" -> pickDirectory(result)
             "pickVideos" -> pickVideos(result)
             "pickGalleryVideos" -> pickVideos(result, gallery = true)
@@ -206,8 +250,9 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
             if (!gallery) addCategory(Intent.CATEGORY_OPENABLE)
             // Browsing all documents exposes storage folders even on OEM
             // pickers that route video/* straight into the media gallery.
-            type = if (fromFiles) "*/*" else "video/*"
-            putExtra(Intent.EXTRA_TITLE, if (fromFiles) "选择视频文件（可多选）" else "选择视频（可多选）")
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*"))
+            putExtra(Intent.EXTRA_TITLE, if (fromFiles) "选择图片和视频（可多选）" else "选择图片和视频（可多选）")
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             if (gallery && android.os.Build.VERSION.SDK_INT >= 33)
                 putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX, android.provider.MediaStore.getPickImagesMaxLimit())
@@ -228,7 +273,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         exportSource = source
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = call.argument<String>("mime") ?: "video/mp4"
+            type = call.argument<String>("mime") ?: "application/octet-stream"
             putExtra(Intent.EXTRA_TITLE, call.argument<String>("filename") ?: source.name)
         }
         try { host.startActivityForResult(intent, SAVE_FILE_REQUEST) }
@@ -316,7 +361,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                         if (it.moveToFirst()) name = it.getString(0) ?: name
                     }
                     if (!isVideo(name) && context.contentResolver.getType(uri)?.startsWith("video/") != true)
-                        throw IOException("分享内容不是视频")
+                        throw IOException("分享内容不是支持的图片或视频")
                     val path = durableOrStage(uri, name)
                     mapOf<String, Any?>("uri" to path, "name" to name, "size" to File(path).length(), "relativePath" to "")
                 }

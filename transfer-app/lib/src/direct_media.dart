@@ -143,7 +143,7 @@ class DirectCloudReader {
   final DirectManifestRefresher refresh;
   final Dio _dio;
   Future<DirectAccessManifest>? _refreshing;
-  bool _didRefresh = false;
+  DirectAccessManifest? _refreshFrom;
   String? responseEtag, responseModified;
   bool _versionObserved = false;
 
@@ -156,21 +156,43 @@ class DirectCloudReader {
     required bool mayRefresh,
   }) async {
     if (start < 0 || end < start) throw const DirectMediaException('读取范围无效');
+    final requestedManifest = manifest;
     final expected = end - start + 1;
     try {
       final response = await _dio.get<ResponseBody>(
-        manifest.url,
+        requestedManifest.url,
         options: Options(
           responseType: ResponseType.stream,
           headers: {
-            ...manifest.headers,
+            ...requestedManifest.headers,
             HttpHeaders.rangeHeader: 'bytes=$start-$end',
           },
         ),
       );
       final status = response.statusCode ?? 0;
-      if (mayRefresh && !_didRefresh && {401, 403, 404, 410}.contains(status)) {
-        _didRefresh = true;
+      final completeObject =
+          status == HttpStatus.ok &&
+          start == 0 &&
+          end == manifest.ciphertextSize - 1;
+      final range = response.headers.value(HttpHeaders.contentRangeHeader);
+      final match = range == null
+          ? null
+          : RegExp(
+              r'^bytes\s+(\d+)-(\d+)/(\d+)$',
+              caseSensitive: false,
+            ).firstMatch(range.trim());
+      final invalidRange =
+          status == HttpStatus.partialContent &&
+          (match == null ||
+              int.tryParse(match.group(1)!) != start ||
+              int.tryParse(match.group(2)!) != end ||
+              int.tryParse(match.group(3)!) != manifest.ciphertextSize);
+      if (mayRefresh &&
+          (_refreshFrom == null ||
+              identical(requestedManifest, _refreshFrom)) &&
+          (invalidRange || {401, 403, 404, 410, 416}.contains(status))) {
+        await response.data?.stream.listen((_) {}).cancel();
+        _refreshFrom ??= requestedManifest;
         final pending = _refreshing ??= refresh();
         final replacement = await pending;
         if (replacement.ciphertextSize != manifest.ciphertextSize ||
@@ -181,30 +203,16 @@ class DirectCloudReader {
         manifest = replacement;
         return _read(start, end, mayRefresh: false);
       }
-      final completeObject =
-          status == HttpStatus.ok &&
-          start == 0 &&
-          end == manifest.ciphertextSize - 1;
-      if ((!completeObject && status != HttpStatus.partialContent) ||
+      if (invalidRange ||
+          (!completeObject && status != HttpStatus.partialContent) ||
           response.data == null) {
+        await response.data?.stream.listen((_) {}).cancel();
         throw DirectMediaException(
-          '云盘不支持所需的 Range 直连（HTTP $status）',
+          invalidRange
+              ? '云盘返回了错误的 Content-Range'
+              : '云盘不支持所需的 Range 直连（HTTP $status）',
           statusCode: status,
         );
-      }
-      if (status == HttpStatus.partialContent) {
-        final contentRange = response.headers.value(
-          HttpHeaders.contentRangeHeader,
-        );
-        final match = contentRange == null
-            ? null
-            : RegExp(r'^bytes (\d+)-(\d+)/(\d+)$').firstMatch(contentRange);
-        if (match == null ||
-            int.parse(match.group(1)!) != start ||
-            int.parse(match.group(2)!) != end ||
-            int.parse(match.group(3)!) != manifest.ciphertextSize) {
-          throw const DirectMediaException('云盘返回了错误的 Content-Range');
-        }
       }
       final rawEtag = response.headers.value(HttpHeaders.etagHeader);
       final etag = rawEtag?.startsWith('W/') == true ? null : rawEtag;

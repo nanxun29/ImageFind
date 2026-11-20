@@ -36,6 +36,9 @@ class PlayerSurface extends StatefulWidget {
     this.knownDurationMs = 0,
     this.positionOffsetMs = 0,
     this.onSeek,
+    this.waitingForMedia = false,
+    this.seeking = false,
+    this.cachedSeek = false,
     this.qualityLabel = '原画',
     this.qualityOptions = const ['original'],
     this.onQuality,
@@ -71,6 +74,7 @@ class PlayerSurface extends StatefulWidget {
   final VideoController controller;
   final String title;
   final bool loading, fullscreen;
+  final bool waitingForMedia, seeking, cachedSeek;
   final int knownDurationMs;
   final String? error;
   final Widget Function(BoxFit fit)? frameBuilder;
@@ -109,11 +113,31 @@ class _PlayerSurfaceState extends State<PlayerSurface>
   }
 
   StreamSubscription<bool>? _bufferingSubscription;
+  Timer? _bufferingDelay;
+  bool _showBuffering = false;
+
   void _listenBuffering() {
     _bufferingSubscription?.cancel();
-    _bufferingSubscription = widget.player.stream.buffering.listen((_) {
-      if (mounted) setState(() {});
-    });
+    _bufferingDelay?.cancel();
+    _showBuffering = false;
+    void update(bool buffering) {
+      _bufferingDelay?.cancel();
+      if (!mounted) return;
+      if (!buffering) {
+        if (_showBuffering) setState(() => _showBuffering = false);
+        return;
+      }
+      _bufferingDelay = Timer(
+        Duration(milliseconds: widget.cachedSeek ? 300 : 150),
+        () {
+          if (mounted && widget.player.state.buffering)
+            setState(() => _showBuffering = true);
+        },
+      );
+    }
+
+    _bufferingSubscription = widget.player.stream.buffering.listen(update);
+    update(widget.player.state.buffering);
   }
 
   Timer? _hide;
@@ -188,6 +212,7 @@ class _PlayerSurfaceState extends State<PlayerSurface>
     _hide?.cancel();
     if (_brightnessReady) unawaited(_restoreBrightness());
     _bufferingSubscription?.cancel();
+    _bufferingDelay?.cancel();
     _hintTimer?.cancel();
     if (_boost) unawaited(widget.player.setRate(_restoreRate));
     super.dispose();
@@ -380,7 +405,10 @@ class _PlayerSurfaceState extends State<PlayerSurface>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const ListTile(title: Text('播放线路')),
+            ListTile(
+              title: Text('当前线路：${widget.routeLabel}'),
+              subtitle: const Text('优先线路'),
+            ),
             for (final route in ['direct', 'proxy'])
               ListTile(
                 title: Text(route == 'direct' ? '直连' : '服务端中转'),
@@ -709,64 +737,62 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                 ),
               ),
             ),
-          StreamBuilder<bool>(
-            stream: widget.player.stream.buffering,
-            initialData: widget.player.state.buffering,
-            builder: (context, snapshot) =>
-                widget.error == null &&
-                    (widget.loading ||
-                        widget.qualityBusy ||
-                        snapshot.data == true)
-                ? IgnorePointer(
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox(
-                              width: 26,
-                              height: 26,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              widget.qualityBusy
-                                  ? '正在准备画质'
-                                  : widget.loading
-                                  ? '正在加载视频'
-                                  : '正在缓冲',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                              ),
-                            ),
-                            StreamBuilder<Duration>(
-                              stream: sampleLatest(
-                                widget.player.stream.buffer,
-                                const Duration(seconds: 1),
-                              ),
-                              initialData: widget.player.state.buffer,
-                              builder: (_, buffered) => Text(
-                                widget.qualityBusy
-                                    ? '等待画质准备完成'
-                                    : '缓冲 ${playbackBufferPercent(widget.player.state.position, widget.player.state.duration, buffered.data ?? Duration.zero)}%',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
+          if (widget.error == null &&
+              (widget.loading ||
+                  widget.waitingForMedia ||
+                  widget.qualityBusy ||
+                  _showBuffering ||
+                  (widget.seeking && !widget.cachedSeek)))
+            IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
                         ),
                       ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
+                      const SizedBox(height: 6),
+                      Text(
+                        widget.qualityBusy
+                            ? '正在准备画质'
+                            : widget.loading || widget.waitingForMedia
+                            ? (widget.waitingForMedia ? '等待媒体响应' : '正在连接直链')
+                            : widget.seeking
+                            ? '正在跳转'
+                            : '正在缓冲',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                        ),
+                      ),
+                      StreamBuilder<Duration>(
+                        stream: sampleLatest(
+                          widget.player.stream.buffer,
+                          const Duration(seconds: 1),
+                        ),
+                        initialData: widget.player.state.buffer,
+                        builder: (_, buffered) => Text(
+                          widget.qualityBusy
+                              ? '等待画质准备完成'
+                              : '缓冲 ${playbackBufferPercent(widget.player.state.position, widget.player.state.duration, buffered.data ?? Duration.zero)}%',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (!_locked && widget.error != null)
             Center(
               child: Container(

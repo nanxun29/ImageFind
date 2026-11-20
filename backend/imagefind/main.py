@@ -62,6 +62,23 @@ def create_app(settings=None):
     app.include_router(direct_transfer_router)
     app.include_router(webdav_api_router)
     app.include_router(webdav_router)
+    default_openapi = app.openapi
+
+    def openapi_with_automation():
+        from .automation import SCOPES_BY_ROUTE
+
+        schema = default_openapi()
+        schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
+        schemes.setdefault("AutomationBearer", {"type": "http", "scheme": "bearer"})
+        for (method, route), scope in SCOPES_BY_ROUTE.items():
+            operation = schema["paths"].get(f"/api{route}", {}).get(method.lower())
+            if operation is not None:
+                operation["x-automation-scope"] = scope
+                operation["security"] = [{"AutomationBearer": []}, {}]
+                operation["responses"].setdefault("403", {"description": "令牌缺少此操作所需权限"})
+        return schema
+
+    app.openapi = openapi_with_automation
     app.add_middleware(StorageGateMiddleware, gate=services.storage_gate)
     app.add_middleware(AuthenticationBodyLimitMiddleware)
     app.add_middleware(

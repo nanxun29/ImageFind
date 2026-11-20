@@ -6,6 +6,7 @@ import 'video_picker.dart';
 import '../scroll_to_top.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,8 +14,10 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../api.dart';
+import '../recent_searches.dart';
 import '../bulk_cover.dart';
 import 'catalog_actions.dart';
+import 'search_image_crop.dart';
 import '../models.dart';
 import '../paged_catalog.dart';
 import '../state.dart';
@@ -228,7 +231,8 @@ class _HomeChannels extends StatelessWidget {
 }
 
 class SearchScreen extends ConsumerStatefulWidget {
-  const SearchScreen({super.key});
+  const SearchScreen({super.key, this.taskId});
+  final String? taskId;
   @override
   ConsumerState<SearchScreen> createState() => _SearchScreenState();
 }
@@ -240,28 +244,38 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   String? _error;
   String _submittedText = '', _resultLabel = '';
   String? _submittedImagePath, _submittedImageId;
+  Uint8List? _submittedImagePng;
   List<SearchHit> _hits = const [];
   String _type = 'all';
   int _searchSequence = 0;
-  ImageFindApi? _searchApi;
-  final _searchOwner = Object();
-  bool _searchVisible = true;
+  String? _pendingTask;
+  String? _resultTask;
+  int? _nextCursor;
+  bool _loadingMore = false;
+
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final visible = TickerMode.valuesOf(context).enabled;
-    if (!visible && _searchVisible) {
-      _searchSequence++;
-      _searchApi?.cancelSearch(owner: _searchOwner);
-      _loading = false;
-    }
-    _searchVisible = visible;
+  void initState() {
+    super.initState();
+    _openRequestedTask();
+  }
+
+  @override
+  void didUpdateWidget(covariant SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.taskId != widget.taskId) _openRequestedTask();
+  }
+
+  void _openRequestedTask() {
+    final id = widget.taskId;
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && id == widget.taskId) unawaited(_showTask(id));
+    });
   }
 
   @override
   void dispose() {
     _searchSequence++;
-    _searchApi?.cancelSearch(owner: _searchOwner);
     _query.dispose();
     super.dispose();
   }
@@ -269,12 +283,32 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final api = ref.watch(apiProvider);
+    ref.listen(recentSearchesProvider, (_, next) {
+      final taskId = _pendingTask;
+      if (taskId == null) return;
+      for (final task in next.asData?.value ?? <Map<String, dynamic>>[]) {
+        if (task['id'] != taskId || searchTaskActive(task)) continue;
+        if (task['status'] == 'completed') {
+          unawaited(_showTask(taskId, label: task['label'] as String?));
+        } else {
+          setState(() {
+            _pendingTask = null;
+            _loading = false;
+            if (task['status'] == 'failed') _error = '搜索失败，请重试';
+          });
+        }
+        break;
+      }
+    });
     final filtered = _type == 'all'
         ? _hits
         : _hits
               .where(
-                (hit) =>
-                    _type == 'videos' ? hit.positionMs == 0 : hit.kind == _type,
+                (hit) => _type == 'images'
+                    ? hit.video.isImage
+                    : _type == 'videos'
+                    ? !hit.video.isImage && hit.positionMs == 0
+                    : hit.kind == _type,
               )
               .toList();
     final searchPane = Column(
@@ -304,6 +338,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 ),
                 const SizedBox(width: 4),
                 TextButton(onPressed: _search, child: const Text('搜索')),
+                IconButton(
+                  onPressed: () => showRecentSearches(context),
+                  tooltip: '近期搜索',
+                  icon: const Icon(Icons.history),
+                ),
               ],
             ),
           ),
@@ -317,6 +356,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               for (final item in const [
                 ('all', '综合'),
                 ('videos', '视频'),
+                ('images', '图片'),
                 ('visual', '画面'),
                 ('ocr', '文字'),
                 ('person', '人物'),
@@ -332,6 +372,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ],
           ),
         ),
+        if (_pendingTask != null) const Text("搜索正在后台进行，可以离开此页"),
         if (_hits.isNotEmpty && (_loading || _error != null))
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -381,6 +422,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
         ),
+        if (_nextCursor != null && !_loading)
+          TextButton(
+            onPressed: _loadingMore ? null : _loadMore,
+            child: const Text('加载更多'),
+          ),
       ],
     );
     if (MediaQuery.sizeOf(context).width < 840 || filtered.isEmpty)
@@ -432,7 +478,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   );
 
   Future<void> _retrySearch() async {
-    if (_submittedImagePath != null && _submittedImageId == null) {
+    if (_resultTask case final id?) {
+      await _showTask(id);
+    } else if (_submittedImagePath != null && _submittedImageId == null) {
       await _uploadSearchImage(_submittedImagePath!, _submittedText);
     } else {
       await _search(
@@ -455,28 +503,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (!retry && sequence == null) {
       _submittedText = query;
       _submittedImagePath = null;
+      _submittedImagePng = null;
       _submittedImageId = imageId;
     }
     final ticket = sequence ?? ++_searchSequence;
     if (ticket != _searchSequence || !mounted) return;
     setState(() {
       _loading = true;
+      _pendingTask = null;
+      _resultTask = null;
+      _nextCursor = null;
       _error = null;
     });
     try {
-      _searchApi = ref.read(apiProvider);
-      final results = await _searchApi!.search(
-        query,
-        imageId: imageId,
-        owner: _searchOwner,
+      final api = ref.read(apiProvider);
+      final recent = ref.read(recentSearchesProvider.notifier);
+      final task = await api.postMap(
+        'search-tasks',
+        data: {
+          'text': query.isEmpty ? null : query,
+          'image_id': imageId,
+          'media_type': 'all',
+        },
       );
-      if (mounted && ticket == _searchSequence)
-        setState(() {
-          _resultLabel = imageId != null ? '图片搜索' : query;
-          _hits = results;
-          _searched = true;
-          _loading = false;
-        });
+      final id = task['id'] as String;
+      if (mounted && ticket == _searchSequence) {
+        setState(() => _pendingTask = id);
+      }
+      recent.submitted(id, imageId == null ? query : '图片搜索');
+      await recent.refresh();
     } catch (error) {
       if (mounted && ticket == _searchSequence)
         setState(() {
@@ -484,6 +539,62 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           _loading = false;
           _searched = true;
         });
+    }
+  }
+
+  Future<void> _showTask(String id, {String? label}) async {
+    final api = ref.read(apiProvider);
+    final ticket = ++_searchSequence;
+    setState(() {
+      _pendingTask = null;
+      _resultTask = id;
+      _nextCursor = null;
+      _loading = true;
+      _error = null;
+    });
+    try {
+      label ??= (await api.getMap('search-tasks/$id'))['label'] as String?;
+      final page = await api.getMap('search-tasks/$id/results');
+      if (!mounted || ticket != _searchSequence) return;
+      setState(() {
+        _resultLabel = label ?? '';
+        _hits = asJsonList(page['items']).map(SearchHit.fromJson).toList();
+        _nextCursor = page['next_cursor'] as int?;
+        _searched = true;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted || ticket != _searchSequence) return;
+      setState(() {
+        _error = error is ApiException ? error.message : '无法读取搜索结果';
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    final id = _resultTask;
+    final cursor = _nextCursor;
+    if (id == null || cursor == null || _loadingMore) return;
+    final ticket = _searchSequence;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await ref
+          .read(apiProvider)
+          .getMap('search-tasks/$id/results', query: {'cursor': cursor});
+      if (!mounted || ticket != _searchSequence) return;
+      setState(() {
+        _hits = [
+          ..._hits,
+          ...asJsonList(page['items']).map(SearchHit.fromJson),
+        ];
+        _nextCursor = page['next_cursor'] as int?;
+      });
+    } catch (_) {
+      if (mounted && ticket == _searchSequence)
+        showMessage(context, '加载更多结果失败，请重试');
+    } finally {
+      if (mounted) setState(() => _loadingMore = false);
     }
   }
 
@@ -515,35 +626,44 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     if (source == null) return;
     XFile? image;
     try {
-      image = await ImagePicker().pickImage(
-        source: source,
-        maxWidth: 2048,
-        imageQuality: 92,
-      );
+      image = await ImagePicker().pickImage(source: source);
     } catch (_) {
       if (mounted) showMessage(context, '无法打开相机或相册，请检查权限后重试', error: true);
       return;
     }
     if (image == null || !mounted) return;
+    final selection = await Navigator.of(context, rootNavigator: true)
+        .push<SearchImageSelection>(
+          MaterialPageRoute(builder: (_) => SearchImageCrop(file: image!)),
+        );
+    if (selection == null || !mounted) return;
     _submittedText = _query.text.trim();
     _submittedImagePath = image.path;
+    _submittedImagePng = selection.png;
     _submittedImageId = null;
     await _uploadSearchImage(image.path, _submittedText);
   }
 
   Future<void> _uploadSearchImage(String path, String query) async {
-    _searchApi?.cancelSearch(owner: _searchOwner);
     final ticket = ++_searchSequence;
     setState(() {
+      _resultTask = null;
       _loading = true;
       _error = null;
     });
     try {
-      if (!File(path).existsSync()) throw const ApiException('图片已不可用，请重新选择');
+      final png = _submittedImagePng;
+      if (png == null && !File(path).existsSync()) {
+        throw const ApiException('图片已不可用，请重新选择');
+      }
       if (!mounted || ticket != _searchSequence) return;
-      final imageId = await ref.read(apiProvider).uploadQueryImage(path);
+      final api = ref.read(apiProvider);
+      final imageId = png == null
+          ? await api.uploadQueryImage(path)
+          : await api.uploadQueryImagePng(png);
       if (!mounted || ticket != _searchSequence) return;
       _submittedImageId = imageId;
+      _submittedImagePng = null;
       await _search(imageId: imageId, sequence: ticket, text: query);
     } catch (error) {
       if (!mounted || ticket != _searchSequence) return;
@@ -554,6 +674,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       });
     }
   }
+}
+
+void _playSearchHit(BuildContext context, SearchHit hit) {
+  final id = hit.video.id.trim();
+  if (id.isEmpty) {
+    showMessage(context, '这条搜索结果缺少影片编号，无法播放', error: true);
+    return;
+  }
+  context.push(
+    '/player/${Uri.encodeComponent(id)}?t=${hit.positionMs}',
+    extra: hit.video,
+  );
 }
 
 class _SearchHitCard extends StatelessWidget {
@@ -572,10 +704,7 @@ class _SearchHitCard extends StatelessWidget {
     child: InkWell(
       borderRadius: BorderRadius.circular(14),
       onLongPress: onLongPress,
-      onTap: () => context.push(
-        '/player/${hit.video.id}?t=${hit.positionMs}',
-        extra: hit.video,
-      ),
+      onTap: () => _playSearchHit(context, hit),
       child: Padding(
         padding: const EdgeInsets.all(8),
         child: Row(
@@ -589,7 +718,9 @@ class _SearchHitCard extends StatelessWidget {
                   api: api,
                   url: hit.thumbnailUrl,
                   treatment: hit.video.id.hashCode.isEven ? 0 : 1,
-                  duration: formatDuration(hit.positionMs),
+                  duration: hit.video.isImage
+                      ? null
+                      : formatDuration(hit.positionMs),
                 ),
               ),
             ),
@@ -668,7 +799,9 @@ class _SearchPreview extends StatelessWidget {
                   api: api,
                   url: hit.thumbnailUrl,
                   treatment: 0,
-                  duration: formatDuration(hit.positionMs),
+                  duration: hit.video.isImage
+                      ? null
+                      : formatDuration(hit.positionMs),
                   borderRadius: 18,
                 ),
               ),
@@ -685,12 +818,13 @@ class _SearchPreview extends StatelessWidget {
               ],
               const SizedBox(height: 18),
               FilledButton.icon(
-                onPressed: () => context.push(
-                  '/player/${hit.video.id}?t=${hit.positionMs}',
-                  extra: hit.video,
-                ),
+                onPressed: () => _playSearchHit(context, hit),
                 icon: const Icon(Icons.play_arrow_rounded),
-                label: Text('从 ${formatDuration(hit.positionMs)} 播放'),
+                label: Text(
+                  hit.video.isImage
+                      ? '查看图片'
+                      : '从 ${formatDuration(hit.positionMs)} 播放',
+                ),
               ),
             ],
           ),
@@ -715,7 +849,7 @@ class FavoritesScreen extends ConsumerWidget {
     appBar: AppBar(title: const Text('我的收藏')),
     body: _VideoCatalog(
       api: ref.watch(apiProvider),
-      emptyTitle: '还没有收藏的视频',
+      emptyTitle: '还没有收藏的媒体',
       showMenu: false,
       query: const {'favorite': true, 'sort': 'favorited'},
     ),
@@ -888,7 +1022,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   ),
                   children: [
                     for (final item in const [
-                      ('videos', '视频'),
+                      ('videos', '媒体'),
                       ('collections', '合集'),
                       ('series', '系列'),
                       ('people', '人物'),
@@ -1024,6 +1158,11 @@ class ProfileScreen extends ConsumerWidget {
                           ),
                         ],
                       ),
+                    ),
+                    IconButton(
+                      onPressed: () => showRecentSearches(context),
+                      tooltip: '近期搜索',
+                      icon: const Icon(Icons.manage_search),
                     ),
                     IconButton(
                       onPressed: () => _themeSheet(context, ref, themeMode),
@@ -1440,6 +1579,7 @@ class _VideoCatalog extends ConsumerStatefulWidget {
 }
 
 class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
+  String _mediaType = 'all';
   String? _sort;
   bool _selecting = false, _busy = false;
   String? _coverProgress;
@@ -1599,13 +1739,36 @@ class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
   @override
   Widget build(BuildContext context) {
     final api = widget.api;
-    final query = {...widget.query, if (_sort != null) 'sort': _sort};
+    final query = {
+      ...widget.query,
+      'media_type': _mediaType,
+      if (_sort != null) 'sort': _sort,
+    };
     final cacheKey = 'video-page:${api.catalogKey('videos', query)}';
     return PagedCatalog<VideoRecord>(
       key: ValueKey('${api.serverRoot}:$cacheKey'),
       memory: api.catalogMemory,
       cacheKey: cacheKey,
-      header: widget.header,
+      header: Column(
+        children: [
+          if (widget.header != null) widget.header!,
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'all', label: Text('全部')),
+                ButtonSegment(value: 'video', label: Text('视频')),
+                ButtonSegment(value: 'image', label: Text('图片')),
+              ],
+              selected: {_mediaType},
+              onSelectionChanged: (value) => setState(() {
+                _mediaType = value.first;
+                _selected.clear();
+              }),
+            ),
+          ),
+        ],
+      ),
       toolbar: (context, items) {
         _loaded = items;
         return Padding(
@@ -1875,10 +2038,10 @@ class CollectionDetailScreen extends ConsumerWidget {
       body: CatalogFutureBuilder<Map<String, dynamic>>(
         api: api,
         path: 'collections/$id',
-        query: const {'summary_only': true},
+        query: const {'summary_only': true, 'media_type': 'all'},
         load: (force) => api.catalogMap(
           'collections/$id',
-          query: {'summary_only': true},
+          query: {'summary_only': true, 'media_type': 'all'},
           force: force,
         ),
         builder: (context, snapshot) {
@@ -1912,7 +2075,7 @@ class CollectionDetailScreen extends ConsumerWidget {
                       onPressed: () => api
                           .catalogMap(
                             'collections/$id',
-                            query: {'summary_only': true},
+                            query: {'summary_only': true, 'media_type': 'all'},
                             force: true,
                           )
                           .catchError((Object error) {

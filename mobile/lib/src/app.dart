@@ -4,12 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'models.dart';
+import 'recent_searches.dart';
 import 'screens/auth_screens.dart';
 import 'screens/offline_screen.dart';
 import 'screens/offline_catalog_screen.dart';
 import 'screens/duplicate_suggestions.dart';
 import 'screens/core_screens.dart';
 import 'screens/player_screen.dart';
+import 'screens/media_screen.dart';
 import 'screens/shell.dart';
 import 'screens/workbench_screens.dart';
 import 'state.dart';
@@ -77,8 +79,9 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
       GoRoute(path: '/connect', builder: (_, _) => const ConnectScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       StatefulShellRoute.indexedStack(
-        builder: (_, _, navigationShell) =>
-            AppShell(navigationShell: navigationShell),
+        builder: (_, _, navigationShell) => SearchTaskMonitor(
+          child: AppShell(navigationShell: navigationShell),
+        ),
         branches: [
           StatefulShellBranch(
             routes: [
@@ -87,7 +90,11 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
           ),
           StatefulShellBranch(
             routes: [
-              GoRoute(path: '/search', builder: (_, _) => const SearchScreen()),
+              GoRoute(
+                path: '/search',
+                builder: (_, state) =>
+                    SearchScreen(taskId: state.uri.queryParameters['task']),
+              ),
             ],
           ),
           StatefulShellBranch(
@@ -111,7 +118,7 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
       ),
       GoRoute(
         path: '/player/:id',
-        builder: (_, state) => PlayerScreen(
+        builder: (_, state) => MediaScreen(
           key: ValueKey(state.uri.toString()),
           collectionId: state.uri.queryParameters['collection'],
           videoId: state.pathParameters['id']!,

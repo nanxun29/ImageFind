@@ -60,6 +60,22 @@ def test_supported_encoder_config_and_modules_remain_valid(tmp_path):
     validate_sentence_transformer_root(tmp_path)
 
 
+def test_official_multilingual_clip_distilbert_encoder_is_supported(tmp_path):
+    tree(tmp_path, architectures=["DistilBertModel"], model_type="distilbert")
+    validate_sentence_transformer_root(tmp_path)
+
+
+def test_clip_nested_config_can_omit_architectures(tmp_path):
+    tree(
+        tmp_path,
+        architectures=["CLIPModel"],
+        model_type="clip",
+        text_config={"architectures": None, "model_type": "clip_text_model"},
+        vision_config={"architectures": None, "model_type": "clip_vision_model"},
+    )
+    validate_sentence_transformer_root(tmp_path)
+
+
 def test_sentence_transformer_wrapper_type_is_limited_to_wrapper_config(tmp_path):
     tree(tmp_path)
     (tmp_path / "config_sentence_transformers.json").write_text('{"model_type":"SentenceTransformer"}')

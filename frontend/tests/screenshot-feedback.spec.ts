@@ -1,3 +1,4 @@
+import { mockCompletedSearch } from "./fixtures/search-tasks";
 import {test,expect} from '@playwright/test';
 import {fixtures} from './fixtures/quality-support';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
@@ -89,7 +90,7 @@ test('collection management gives video information its own width',async({page})
 });
 test('search error places retry alongside readable details',async({page})=>{
  await page.setViewportSize({width:1024,height:900});await fixtures(page);
- await page.route('**/api/v1/search',route=>route.fulfill({status:503,json:{detail:'可用内存不足，请稍后重试'}}));
+ await mockCompletedSearch(page,route=>route.fulfill({status:503,json:{detail:'可用内存不足，请稍后重试'}}));
  await page.goto('/');await page.locator('.nav-item-2').click();
  const input=page.getByRole('textbox',{name:'描述你想找的画面'});await input.fill('测试');await input.press('Enter');
  const alert=page.locator('.error.banner');await expect(alert).toContainText('搜索失败');await alert.locator('summary').click();

@@ -1,3 +1,4 @@
+import { mockCompletedSearch } from "./fixtures/search-tasks";
 import { expect, Page, test } from "@playwright/test";
 import { installRedesignFixtures } from "./redesign-fixtures";
 import { mkdir, readFile } from "node:fs/promises";
@@ -1379,7 +1380,7 @@ test("mobile controls meet touch sizing and video cards support keyboard activat
 test("source, search and recommendation cards support keyboard activation",async({page})=>{
   await page.setViewportSize({width:1440,height:900});
   await mockApi(page);
-  await page.route("**/api/v1/search",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({items:[{
+  await mockCompletedSearch(page,route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({items:[{
     frame_id:"keyboard-result",video_id:"video-0",display_name:videos[0].display_name,source_name:source.name,source_kind:"local",timestamp_ms:65000,segment_start_ms:65000,segment_end_ms:68000,thumbnail_url:"",playback_url:videos[0].playback_url,score:.91,match_sources:["metadata"],
   }]})}));
   await page.goto("/");
@@ -2149,7 +2150,7 @@ test("search supports five recognition types, timed subtitle excerpts and image 
   await mockApi(page);
   const searchBodies:unknown[]=[];
   await page.route("**/api/v1/query-images",route=>route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({id:"query-image"})}));
-  await page.route("**/api/v1/search",async route=>{
+  await mockCompletedSearch(page,async route=>{
     searchBodies.push(route.request().postDataJSON());
     await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({items:[{
       frame_id:"subtitle-video-0-65000",video_id:"video-0",display_name:videos[0].title,source_name:source.name,source_kind:"local",
@@ -2780,7 +2781,7 @@ test("writes a complete light and dark UI audit for desktop and mobile",async({p
     {id:"review-upload-2",filename:"森林漫步.mp4",source_id:source.id,status:"failed",progress:.2,size_bytes:1000000,bytes_received:200000,error:"媒体来源暂时不可用",can_retry:true,can_discard:true},
     {id:"review-upload-3",filename:"城市夜景.mp4",source_id:source.id,status:"completed",progress:1,size_bytes:1000000,bytes_received:1000000,can_discard:true}
   ])}));
-  await page.route("**/api/v1/search",route=>route.fulfill({contentType:"application/json",body:JSON.stringify({items:[{frame_id:"review-search",video_id:"video-1",display_name:"森林漫步",thumbnail_url:auditVideos[1].thumbnail_url,timestamp_ms:42000,segment_start_ms:42000,segment_end_ms:48000,source_name:source.name,match_sources:["subtitle","semantic"],score:.91,match_details:[{type:"subtitle",text:"在森林里慢下来",start_ms:42000,end_ms:48000}]}],next_cursor:null,total_candidates:1})}));
+  await mockCompletedSearch(page,route=>route.fulfill({contentType:"application/json",body:JSON.stringify({items:[{frame_id:"review-search",video_id:"video-1",display_name:"森林漫步",thumbnail_url:auditVideos[1].thumbnail_url,timestamp_ms:42000,segment_start_ms:42000,segment_end_ms:48000,source_name:source.name,match_sources:["subtitle","semantic"],score:.91,match_details:[{type:"subtitle",text:"在森林里慢下来",start_ms:42000,end_ms:48000}]}],next_cursor:null,total_candidates:1})}));
   const auditJobs=[
     {id:"audit-job-1",kind:"index_video",status:"running",progress:.46,message:"正在解析视频资料",attempts:1,created_at:"2026-07-28T10:00:00Z"},
     {id:"audit-job-2",kind:"suggest_tags",status:"completed",progress:1,message:"标签建议已完成",attempts:1,created_at:"2026-07-28T09:00:00Z"},
@@ -3421,7 +3422,7 @@ test("redesigned library uses real filters, keeps independent views and reports 
 
 test("search results outside the initial page open and restore their real video",async({page})=>{
   await page.setViewportSize({width:390,height:844});await mockApi(page);const distant={...videos[0],id:"video-distant",title:"另一页的视频",playback_url:"/api/v1/videos/video-distant/stream"};let detailCalls=0;
-  await page.route("**/api/v1/search",route=>route.fulfill({contentType:"application/json",body:JSON.stringify({items:[{frame_id:"distant-frame",video_id:distant.id,display_name:distant.title,timestamp_ms:45000,segment_start_ms:42000,segment_end_ms:48000,match_sources:["subtitle"],score:.9,match_details:[{type:"subtitle",text:"森林",start_ms:42000,end_ms:48000}]}],next_cursor:null,total_candidates:1})}));
+  await mockCompletedSearch(page,route=>route.fulfill({contentType:"application/json",body:JSON.stringify({items:[{frame_id:"distant-frame",video_id:distant.id,display_name:distant.title,timestamp_ms:45000,segment_start_ms:42000,segment_end_ms:48000,match_sources:["subtitle"],score:.9,match_details:[{type:"subtitle",text:"森林",start_ms:42000,end_ms:48000}]}],next_cursor:null,total_candidates:1})}));
   await page.route("**/api/v1/videos/video-distant",route=>{detailCalls++;return route.fulfill({contentType:"application/json",body:JSON.stringify(distant)})});
   await page.goto("/");await page.getByRole("button",{name:"搜索",exact:true}).click();const input=page.getByRole("textbox",{name:"搜索影片、人物、文字或字幕"});await input.fill("森林");await input.press("Enter");await page.getByRole("button",{name:/播放 另一页的视频/}).click();await expect(page.locator(".player-title h1")).toHaveText(distant.title);await page.reload();await expect(page.locator(".player-title h1")).toHaveText(distant.title);expect(detailCalls).toBeGreaterThanOrEqual(2);await page.goBack();await expect(input).toHaveValue("森林");await expect(page.locator(".mobile-result-row")).toHaveCount(1);
 });

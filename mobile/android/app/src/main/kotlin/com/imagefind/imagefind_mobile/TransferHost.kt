@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -64,6 +65,13 @@ object TransferHost {
     private var ready = false
     private val queue = ArrayList<() -> Unit>()
     private val clients = mutableSetOf<MethodChannel>()
+    private val playing = mutableMapOf<MethodChannel, MutableSet<Int>>()
+    private var thermalLevel = 0
+    private var appliedThermalLevel = 0
+    private val thermalRecovery = Runnable {
+        appliedThermalLevel = thermalLevel
+        refreshTransferBudget()
+    }
     private val leases = mutableMapOf<String, (Boolean) -> Unit>()
     private var snapshot: Map<String, Any?> = emptyMap()
     private var pendingCommands = 0
@@ -87,6 +95,22 @@ object TransferHost {
         if (initialized) return
         initialized = true
         context = caller.applicationContext
+        if (Build.VERSION.SDK_INT >= 29) {
+            val power = context.getSystemService(PowerManager::class.java)
+            thermalLevel = power.currentThermalStatus
+            appliedThermalLevel = thermalLevel
+            power.addThermalStatusListener(context.mainExecutor) { level ->
+                thermalLevel = level
+                main.removeCallbacks(thermalRecovery)
+                if (level >= appliedThermalLevel) {
+                    appliedThermalLevel = level
+                    refreshTransferBudget()
+                } else if (appliedThermalLevel < PowerManager.THERMAL_STATUS_SEVERE ||
+                    level < PowerManager.THERMAL_STATUS_MODERATE) {
+                    main.postDelayed(thermalRecovery, 30_000)
+                }
+            }
+        }
         for ((cellular, record) in records) {
             val saved = preferences().getString("schedule_$cellular", null) ?: continue
             runCatching {
@@ -149,6 +173,14 @@ object TransferHost {
                         result.success(null)
                     }
                     "bind" -> invoke("bind", call.arguments, result) { schedule() }
+                    "playback" -> {
+                        val owner = call.argument<Int>("owner") ?: error("Missing playback owner")
+                        val owners = playing.getOrPut(channel) { mutableSetOf() }
+                        val changed = if (call.argument<Boolean>("playing") == true) owners.add(owner) else owners.remove(owner)
+                        if (owners.isEmpty()) playing.remove(channel)
+                        if (changed) sendNetwork()
+                        result.success(null)
+                    }
                     "command" -> invoke("command", call.arguments, result)
                     "schedule" -> schedule(result)
                     else -> result.notImplemented()
@@ -173,7 +205,10 @@ object TransferHost {
         if (initialized) sendNetwork()
     }
 
-    fun detach(channel: MethodChannel) { clients.remove(channel) }
+    fun detach(channel: MethodChannel) {
+        clients.remove(channel)
+        if (playing.remove(channel) != null) sendNetwork()
+    }
     private fun preferences() = context.getSharedPreferences("transfer_host", Context.MODE_PRIVATE)
 
     private fun ensureEngine() {
@@ -433,6 +468,17 @@ object TransferHost {
         sendNetwork()
     }
 
+    private fun transferBudget() = when {
+        appliedThermalLevel >= PowerManager.THERMAL_STATUS_SEVERE -> 0
+        appliedThermalLevel >= PowerManager.THERMAL_STATUS_MODERATE || playing.isNotEmpty() -> 1
+        else -> 2
+    }
+
+    private fun refreshTransferBudget() {
+        sendNetwork()
+        if (transferBudget() > 0 && number("wifiPending") + number("cellularPending") > 0L) schedule()
+    }
+
     private fun sendNetwork() {
         if (engine == null || shuttingDown) return
         val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -461,6 +507,7 @@ object TransferHost {
         manager.bindProcessToNetwork(if (route.bindLan) lan else null)
         networkEpoch++
         invoke("network", mapOf("epoch" to networkEpoch, "wifi" to route.wifi, "connected" to route.connected,
+            "transferBudget" to transferBudget(),
             "leased" to transferExecutionAllowed(visible, leases.isNotEmpty()), "reasons" to mapOf(
                 "wifi" to records.getValue(false).blockingReason(),
                 "cellular" to records.getValue(true).blockingReason())))
@@ -469,6 +516,7 @@ object TransferHost {
     private fun finishIfIdle() {
         if (!ready || scheduling || pendingCommands > 0 || !transferSnapshotSettled(number("networkEpoch"), networkEpoch) || number("active") > 0L || number("runnable") > 0L) return
         val pendingNetwork = number("wifiPending") + number("cellularPending") > 0
+        if (pendingNetwork && transferBudget() == 0 && leases.isNotEmpty()) return
         if (leases.isNotEmpty()) android.util.Log.i("ImageFindTransfer", "idle: active=${number("active")} runnable=${number("runnable")}")
         manageLegacyWakeups()
         // A runnable snapshot from before lease acquisition must never finish

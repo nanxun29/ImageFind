@@ -19,7 +19,7 @@ from .database import Database, DatabaseTransientError, utcnow
 from .jobs import JobCancelled, JobQueue, JobRetry
 from .openlist_native import OpenListNativeService, normalize_task_state
 from .remote import PermanentTransferError, crypt_safe_key, safe_relative_path
-from .sources import VIDEO_EXTENSIONS
+from .sources import MEDIA_EXTENSIONS
 from .storage import StorageService, TransferCancelled
 from .transfer_metrics import TransferRates, public_metrics
 from .upload_layout import upload_directory
@@ -451,7 +451,7 @@ class UploadService:
         source = self.storage.require_writable(source_id)
         relative_path = safe_relative_path(relative_path)
         filename = safe_relative_path(filename, allow_empty=False)
-        if "/" in filename or Path(filename).suffix.lower() not in VIDEO_EXTENSIONS:
+        if "/" in filename or Path(filename).suffix.lower() not in MEDIA_EXTENSIONS:
             raise ValueError("只允许上传受支持的视频文件")
         if size_bytes <= 0:
             raise ValueError("文件大小必须大于 0")

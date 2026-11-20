@@ -265,6 +265,7 @@ PACKAGE_VERSION=0.5.5000000 ./scripts/build-fnos.sh
 ## API
 
 登录后在“设置”创建独立 API Token。请求使用 `Authorization: Bearer <token>`。
+外部脚本可使用按业务授权的自动化 Token，参见 [日常业务 API 指南](docs/automation-api.md)。
 OpenAPI 文档位于 `/api/docs`，主要入口是：
 
 - `POST /api/v1/query-images`
@@ -291,3 +292,5 @@ OpenAPI 文档位于 `/api/docs`，主要入口是：
 - WebDAV 凭据通过应用主密钥加密；主密钥文件权限为 `0600`。
 - 首版只支持管理员；fnOS 提供稳定的用户身份 API 后再接入系统多用户 ACL。
 - 支持文本字幕和烧录在画面内的文字；不包含 PGS/VobSub 图片字幕。
+
+图片媒体接口与独立传输 App 压缩包操作的实现、迁移和验收边界见 [图片媒体与压缩包](docs/image-media-and-archives.md)。

@@ -55,7 +55,7 @@ Future<void> showCollectionActions(
     if (action == 'edit') {
       final data = await api.catalogMap(
         'collections/$id',
-        query: {'summary_only': true},
+        query: {'summary_only': true, 'media_type': 'all'},
         force: true,
       );
       if (!context.mounted) return;

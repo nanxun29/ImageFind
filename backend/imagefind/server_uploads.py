@@ -10,10 +10,11 @@ import shutil
 import uuid
 from pathlib import Path
 
+from .automation import receipt, save_receipt
 from .collections import create_collection, create_group
 from .database import utcnow
 from .jobs import JobCancelled
-from .sources import VIDEO_EXTENSIONS
+from .sources import MEDIA_EXTENSIONS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS server_upload_batches (
@@ -101,7 +102,7 @@ class ServerUploads:
             )
             for name in sorted(names):
                 path = Path(current, name)
-                if path.suffix.lower() not in VIDEO_EXTENSIONS:
+                if path.suffix.lower() not in MEDIA_EXTENSIONS:
                     continue
                 if path.is_symlink() or not self.allowed(path):
                     skipped.append({"path": str(path.relative_to(root)), "error": "已跳过链接或系统文件"})
@@ -134,13 +135,16 @@ class ServerUploads:
             "skipped": skipped[:100],
         }
 
-    def start(self, source_id: str, value: str) -> dict:
-        self.app.storage.require_writable(source_id)
-        root, files, skipped = self.scan(value)
-        if not files:
-            raise ValueError("目录中没有可上传的视频")
-        batch = str(uuid.uuid4())
+    def start(self, source_id: str, value: str, *, auth=None, key: str | None = None) -> dict:
         with self.app.db.transaction() as conn:
+            identity, replay = receipt(conn, auth, key, "server-upload", {"source_id": source_id, "path": value})
+            if replay is not None:
+                return replay
+            self.app.storage.require_writable(source_id)
+            root, files, skipped = self.scan(value)
+            if not files:
+                raise ValueError("目录中没有可上传的视频")
+            batch = str(uuid.uuid4())
             conn.execute(
                 "INSERT INTO server_upload_batches(id,source_id,root,created_at) VALUES(?,?,?,?)",
                 (batch, source_id, str(root), utcnow()),
@@ -157,7 +161,9 @@ class ServerUploads:
                 connection=conn,
             )
             conn.execute("UPDATE server_upload_batches SET job_id=? WHERE id=?", (job, batch))
-        return {"id": batch, "job_id": job, "count": len(files), "skipped": skipped[:100]}
+            result = {"id": batch, "job_id": job, "count": len(files), "skipped": skipped[:100]}
+            save_receipt(conn, identity, result)
+        return result
 
     def batches(self) -> list[dict]:
         with self.app.db.read() as conn:

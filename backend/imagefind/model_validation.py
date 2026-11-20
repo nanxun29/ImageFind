@@ -43,6 +43,7 @@ ALLOWED_ARCHITECTURES = {
     "XLMRobertaForMaskedLM",
     "BertModel",
     "BertForMaskedLM",
+    "DistilBertModel",
 }
 
 
@@ -67,6 +68,7 @@ def validate_safe_model_tree(root: Path) -> None:
                     and child
                     not in {
                         "bert",
+                        "distilbert",
                         "xlm-roberta",
                         "clip",
                         "clip_text_model",
@@ -74,7 +76,7 @@ def validate_safe_model_tree(root: Path) -> None:
                     }
                 ):
                     raise ValueError("模型类型不在受支持的编码器范围内")
-                if key == "architectures" and (
+                if key == "architectures" and child is not None and (
                     not isinstance(child, list) or any(name not in ALLOWED_ARCHITECTURES for name in child)
                 ):
                     raise ValueError("模型架构不在受支持的编码器范围内")

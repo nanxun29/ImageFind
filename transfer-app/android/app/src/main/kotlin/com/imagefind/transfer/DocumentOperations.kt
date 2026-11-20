@@ -24,9 +24,8 @@ class DocumentOperations(private val context: Context) {
         cursor.use { c -> while(c.moveToNext()) {
             val name = c.getString(1) ?: continue
             val folder = c.getString(2) == Docs.Document.MIME_TYPE_DIR
-            if (folder || name.substringAfterLast('.', "").lowercase() in extensions || c.getString(2)?.startsWith("video/") == true)
-                rows.add(mapOf("uri" to Docs.buildDocumentUriUsingTree(tree,c.getString(0)).toString(), "name" to name,
-                    "kind" to if(folder) "folder" else "video", "size" to if(c.isNull(3)) 0L else c.getLong(3)))
+            rows.add(mapOf("uri" to Docs.buildDocumentUriUsingTree(tree,c.getString(0)).toString(), "name" to name,
+                "kind" to if(folder) "folder" else FileKinds.kind(name), "size" to if(c.isNull(3)) 0L else c.getLong(3)))
         } }
         return rows.sortedWith(compareBy<Map<String, Any?>> { it["kind"] != "folder" }.thenBy { it["name"].toString().lowercase() })
     }
@@ -40,6 +39,17 @@ class DocumentOperations(private val context: Context) {
     private fun clean(name: String): String {
         require(name.isNotBlank() && name !in setOf(".","..") && !name.contains('/') && !name.contains('\\') && !name.contains('\u0000')) { "无效文件名" }
         return name
+    }
+    fun directory(target: String, relative: String): String {
+        var parent = document(Uri.parse(target))
+        for (part in relative.split('/').filter { it.isNotEmpty() }) {
+            clean(part)
+            parent = child(parent, part) ?: Docs.createDocument(resolver, parent, Docs.Document.MIME_TYPE_DIR, part)
+                ?: throw IOException("无法创建目标目录")
+            val mime = resolver.getType(parent)
+            require(mime == Docs.Document.MIME_TYPE_DIR) { "目标存在同名文件，无法创建目录" }
+        }
+        return parent.toString()
     }
     private fun input(raw: String): InputStream {
         if (raw.startsWith("content://")) return resolver.openInputStream(Uri.parse(raw)) ?: throw IOException("无法读取视频，请重新授权")
@@ -85,6 +95,8 @@ class DocumentOperations(private val context: Context) {
                 parent=child(parent,part) ?: Docs.createDocument(resolver,parent,Docs.Document.MIME_TYPE_DIR,part) ?: throw IOException("无法创建目标目录")
             }
             var chosen=name; var n=2
+            if (args["conflict"] == "skip" && child(parent, name) != null)
+                return mapOf("skipped" to true, "size" to 0L)
             while(child(parent,chosen)!=null) { val ext=name.substringAfterLast('.',""); val stem=if(ext.isEmpty()) name else name.dropLast(ext.length+1); chosen=if(ext.isEmpty()) "$stem ($n)" else "$stem ($n).$ext"; n++ }
             val mime=android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
             val destination=Docs.createDocument(resolver,parent,mime,chosen) ?: throw IOException("目标目录不可写，请重新授权")

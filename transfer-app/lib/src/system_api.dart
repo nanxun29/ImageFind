@@ -182,7 +182,13 @@ class TransferApi {
           '$root/api/v1/$path',
           data: data,
           queryParameters: query,
-          options: Options(method: method, headers: headers),
+          options: Options(
+            method: method,
+            headers: headers,
+            receiveTimeout: path.endsWith('/verify-content')
+                ? const Duration(minutes: 30)
+                : null,
+          ),
         )).data,
       );
     } on DioException catch (e) {

@@ -21,7 +21,7 @@ import httpx
 from .database import Database, utcnow
 from .jobs import JobCancelled, JobQueue
 from .remote import safe_relative_path
-from .sources import VIDEO_EXTENSIONS
+from .sources import MEDIA_EXTENSIONS
 from .storage import StorageService
 from .transfer_metrics import TransferRates, public_metrics
 
@@ -408,7 +408,7 @@ class DownloadService:
             completed += path.stat().st_size
             if key:
                 transferred.append(key)
-                if Path(key).suffix.lower() in VIDEO_EXTENSIONS:
+                if Path(key).suffix.lower() in MEDIA_EXTENSIONS:
                     self.jobs.enqueue(
                         "refresh_path",
                         {"source_id": row["source_id"], "key": key},

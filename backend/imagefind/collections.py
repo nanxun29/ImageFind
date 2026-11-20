@@ -185,13 +185,16 @@ def _flatten_item_rows(conn: sqlite3.Connection, collection_id: str) -> list[sql
 
 
 def _sync_flat_projection(conn: sqlite3.Connection, collection_id: str) -> list[str]:
-    videos = [row for row in _flatten_item_rows(conn, collection_id) if row["kind"] == "video"]
+    videos = {}
+    for row in _flatten_item_rows(conn, collection_id):
+        if row["kind"] == "video":
+            videos.setdefault(str(row["video_id"]), row)
     conn.execute("DELETE FROM collection_videos WHERE collection_id=?", (collection_id,))
     conn.executemany(
         "INSERT INTO collection_videos(collection_id,video_id,position,added_at) VALUES(?,?,?,?)",
-        ((collection_id, row["video_id"], position, row["created_at"]) for position, row in enumerate(videos)),
+        ((collection_id, row["video_id"], position, row["created_at"]) for position, row in enumerate(videos.values())),
     )
-    return [str(row["video_id"]) for row in videos]
+    return list(videos)
 
 
 def _ordered_video_ids(conn: sqlite3.Connection, collection_id: str) -> list[str]:

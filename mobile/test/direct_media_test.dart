@@ -18,57 +18,77 @@ DirectAccessManifest _manifest(Uri uri, int size) {
 }
 
 void main() {
-  test('cloud reader refreshes an expired link exactly once', () async {
-    final bytes = Uint8List.fromList(List<int>.generate(64, (index) => index));
-    var currentRequests = 0;
-    var refreshedRequests = 0;
-    String? receivedCookie;
-    final current = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final refreshed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    unawaited(() async {
-      await for (final request in current) {
-        currentRequests++;
-        request.response.statusCode = HttpStatus.forbidden;
-        await request.response.close();
-      }
-    }());
-    unawaited(() async {
-      await for (final request in refreshed) {
-        refreshedRequests++;
-        receivedCookie = request.headers.value(HttpHeaders.cookieHeader);
-        expect(request.headers.value(HttpHeaders.rangeHeader), 'bytes=4-11');
-        request.response
-          ..statusCode = HttpStatus.partialContent
-          ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 4-11/64')
-          ..add(Uint8List.sublistView(bytes, 4, 12));
-        await request.response.close();
-      }
-    }());
-    final initial = _manifest(
-      Uri.parse('http://127.0.0.1:${current.port}/expired'),
-      bytes.length,
+  for (final invalidRange in [false, true]) {
+    test(
+      'cloud reader refreshes once (invalid range: $invalidRange)',
+      () async {
+        final bytes = Uint8List.fromList(
+          List<int>.generate(64, (index) => index),
+        );
+        var currentRequests = 0;
+        var refreshedRequests = 0;
+        String? receivedCookie;
+        final current = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final refreshed = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        unawaited(() async {
+          await for (final request in current) {
+            currentRequests++;
+            if (invalidRange) {
+              request.response
+                ..statusCode = HttpStatus.partialContent
+                ..headers.set(HttpHeaders.contentRangeHeader, 'bytes 0-7/64')
+                ..add(bytes.sublist(0, 8));
+            } else {
+              request.response.statusCode = HttpStatus.forbidden;
+            }
+            await request.response.close();
+          }
+        }());
+        unawaited(() async {
+          await for (final request in refreshed) {
+            refreshedRequests++;
+            receivedCookie = request.headers.value(HttpHeaders.cookieHeader);
+            expect(
+              request.headers.value(HttpHeaders.rangeHeader),
+              'bytes=4-11',
+            );
+            request.response
+              ..statusCode = HttpStatus.partialContent
+              ..headers.set(HttpHeaders.contentRangeHeader, 'Bytes 4-11/64')
+              ..add(Uint8List.sublistView(bytes, 4, 12));
+            await request.response.close();
+          }
+        }());
+        final initial = _manifest(
+          Uri.parse('http://127.0.0.1:${current.port}/expired'),
+          bytes.length,
+        );
+        final renewed = _manifest(
+          Uri.parse('http://127.0.0.1:${refreshed.port}/fresh'),
+          bytes.length,
+        );
+        var refreshes = 0;
+        final reader = DirectCloudReader(initial, () async {
+          refreshes++;
+          return renewed;
+        });
+        try {
+          expect(await reader.read(4, 11), bytes.sublist(4, 12));
+          expect(currentRequests, 1);
+          expect(refreshedRequests, 1);
+          expect(refreshes, 1);
+          expect(receivedCookie, isNull);
+        } finally {
+          reader.close();
+          await current.close(force: true);
+          await refreshed.close(force: true);
+        }
+      },
     );
-    final renewed = _manifest(
-      Uri.parse('http://127.0.0.1:${refreshed.port}/fresh'),
-      bytes.length,
-    );
-    var refreshes = 0;
-    final reader = DirectCloudReader(initial, () async {
-      refreshes++;
-      return renewed;
-    });
-    try {
-      expect(await reader.read(4, 11), bytes.sublist(4, 12));
-      expect(currentRequests, 1);
-      expect(refreshedRequests, 1);
-      expect(refreshes, 1);
-      expect(receivedCookie, isNull);
-    } finally {
-      reader.close();
-      await current.close(force: true);
-      await refreshed.close(force: true);
-    }
-  });
+  }
 
   test('cloud reader accepts HTTP 200 only for a complete object', () async {
     final bytes = Uint8List.fromList(List<int>.generate(32, (index) => index));

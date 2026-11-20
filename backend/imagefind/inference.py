@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import os
 import multiprocessing
 import threading
 import time
@@ -20,6 +21,14 @@ logger = logging.getLogger(__name__)
 
 
 class InferenceBusy(RuntimeError):
+    pass
+
+
+class InferenceResourceBusy(InferenceBusy):
+    pass
+
+
+class InferenceComponentError(RuntimeError):
     pass
 
 
@@ -156,6 +165,8 @@ class InferenceSupervisor:
         self.settings = settings
         self.governor = governor
         self._cooldown_until = 0.0
+        self.compile_cache_status: dict[str, Any] = {}
+        self._component_cooldown: dict[str, float] = {}
         self._loaded = set()
         self._snapshot = {"phase": "idle"}
         self.accelerator = accelerator
@@ -243,9 +254,14 @@ class InferenceSupervisor:
         component = (
             "text" if operation == "encode_text" else "image" if operation.startswith("encode_image") else operation
         )
+        scope = {"image": "visual", "text": "visual", "verify_visual": "visual",
+                 "recognize": "ocr", "recognize_batch": "ocr",
+                 "detect_faces": "faces", "detect_faces_batch": "faces"}.get(component)
+        if scope and time.monotonic() < self._component_cooldown.get(scope, 0):
+            raise InferenceComponentError(f"{scope} 推理正在冷却，请稍后重试")
         cold = not self._process or not self._process.is_alive() or component not in self._loaded
         if not self._memory_ok(cold=cold):
-            raise InferenceBusy("可用内存不足，请稍后主动重试")
+            raise InferenceResourceBusy("可用内存不足，请稍后主动重试")
         request_id, started = uuid.uuid4().hex, time.monotonic()
         self._snapshot = {"phase": "loading" if cold else "inference", "request_id": request_id, "operation": operation}
         deadline = started + (min(120.0, self.response_timeout) if cold else min(30.0, self.response_timeout))
@@ -273,7 +289,7 @@ class InferenceSupervisor:
                     low_samples = low_samples + 1 if not self._memory_ok() else 0
                     next_sample = now + max(1.0, getattr(self.settings, "resource_sample_seconds", 1.0))
                     if low_samples >= 2:
-                        raise InferenceBusy("推理期间可用内存不足，已停止推理")
+                        raise InferenceResourceBusy("推理期间可用内存不足，已停止推理")
             response = connection.recv()
             if response.get("id") != request_id:
                 raise OSError("invalid inference response")
@@ -286,9 +302,13 @@ class InferenceSupervisor:
                 else:
                     self._loaded.add(component)
                 return response.get("result")
+            if scope:
+                self._component_cooldown[scope] = time.monotonic() + 60
+                logger.warning("inference_component_failed component=%s error_type=%s",
+                               scope, response.get("error_type"))
             if response.get("error_type") == "ModelUnavailable":
                 raise ModelUnavailable(str(response.get("error") or "模型不可用"))
-            raise RuntimeError("AI 推理失败，请查看服务日志")
+            raise InferenceComponentError("AI 推理失败，请查看服务日志")
         except (
             TimeoutError,
             EOFError,
@@ -296,9 +316,9 @@ class InferenceSupervisor:
             OSError,
             InferenceBusy,
             InferenceCancelled,
-            RuntimeError,
         ) as exc:
-            self._cooldown_until = time.monotonic() + 60
+            if not isinstance(exc, InferenceCancelled):
+                self._cooldown_until = time.monotonic() + 60
             self._discard()
             if isinstance(exc, (EOFError, BrokenPipeError, OSError)) and not isinstance(exc, TimeoutError):
                 raise InferenceBusy("AI 推理进程意外退出，请稍后主动重试") from None
@@ -325,6 +345,46 @@ class InferenceSupervisor:
             persist(device)
             self.settings.ai_gpu_device = device
             self.accelerator.select_device(device)
+
+    def cleanup_compile_cache(self, *, force: bool = False) -> dict:
+        with self._guard:
+            if self._process and self._process.is_alive():
+                return {"skipped_active": 1, "freed_bytes": 0, "removed": 0}
+            freed = removed = 0
+            usage = {}
+            for root, budget in (
+                (self.settings.runtime_dir / "openvino-cache", 2 * 1024**3),
+                (self.settings.runtime_dir.parent / "cache" / "neo_compiler_cache", 1024**3),
+            ):
+                files = []
+                if root.is_dir() and root.resolve() == root.absolute():
+                    for directory, _, names in os.walk(root, followlinks=False):
+                        for name in names:
+                            path = Path(directory) / name
+                            if path.suffix not in {".blob", ".cl_cache"} or path.is_symlink() or not path.is_file():
+                                continue
+                            try:
+                                info = path.stat()
+                            except FileNotFoundError:
+                                continue
+                            files.append((max(info.st_atime, info.st_mtime), path, info.st_size))
+                total = sum(size for _, _, size in files)
+                for _, path, size in sorted(files):
+                    if total <= (0 if force else budget):
+                        break
+                    try:
+                        path.unlink()
+                    except FileNotFoundError:
+                        continue
+                    total -= size
+                    freed += size
+                    removed += 1
+                usage[root.name] = {"used_bytes": total, "limit_bytes": budget}
+            self.compile_cache_status = {
+                "usage": usage, "freed_bytes": freed, "removed": removed,
+                "skipped_active": 0, "checked_at": time.time(),
+            }
+            return dict(self.compile_cache_status)
 
     def close(self) -> None:
         with self._guard:

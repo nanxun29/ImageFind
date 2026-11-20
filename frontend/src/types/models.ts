@@ -14,6 +14,7 @@ export type Source = {
 };
 
 export type Video = {
+ media_type?: "image"|"video"; mime_type?:string; image_format?:string; preview_url?:string;
   id: string; source_id: string; display_name: string; title: string; source_key: string;
   source_name: string; source_kind: string; source_driver: string; source_mode?: string;
   size_bytes: number; modified_at?: string; duration_ms?: number; width?: number; height?: number;
@@ -32,11 +33,12 @@ export type Video = {
   collection_id?: string; collection_name?: string; collection_position?: number;
   collection_item_id?: string; collection_parent_id?: string | null; collection_path?: string[];
   tag_items: TagItem[]; liked: boolean; favorited: boolean; favorited_at?: string|null; progress_ms: number; completed: boolean;
-  last_played_at?: string; created_at?: string; updated_at?: string;
+  last_played_at?: string|null; created_at?: string; updated_at?: string;
   thumbnail_url?: string; cover_version?:string; playback_url: string; download_url: string;
 };
 
 export type Result = {
+ media_type?: "image"|"video"; preview_url?:string;
   frame_id: string; video_id: string; display_name: string; source_name: string; source_kind: string;
   timestamp_ms: number; segment_start_ms: number; segment_end_ms: number; thumbnail_url: string;
   playback_url: string; score: number; near_duplicate?: boolean; match_sources: string[];

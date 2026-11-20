@@ -149,6 +149,10 @@ class Services:
         )
         self.indexer.covers = self.covers
         self.search = SearchService(self.db, self.embeddings, self.vectors)
+        from .search_tasks import KIND, SearchTasks
+
+        self.search_tasks = SearchTasks(self.db, self.jobs, self.search, self.embeddings)
+        self.jobs.register(KIND, self.search_tasks.handle)
         self.tag_suggestions = TagSuggestionService(
             self.db,
             self.embeddings,
@@ -328,8 +332,6 @@ class Services:
             for component in self.db.setting("recognition_manual_pending", []):
                 if component in versions:
                     versions[component] = None
-        if not any(versions.values()):
-            return []
         with self.db.read() as conn:
             transient_index_video_ids: set[str] = set()
             for failed in conn.execute(
@@ -353,7 +355,7 @@ class Services:
         queued: list[str] = []
         for row in rows:
             basic_ready = row["basic_fingerprint"] == row["fingerprint"]
-            if row["status"] == "pending" or not row["basic_fingerprint"]:
+            if not basic_ready or not row["basic_fingerprint"]:
                 queued.append(
                     self.jobs.enqueue(
                         "index_video",
@@ -365,8 +367,6 @@ class Services:
             recovering_transient_index = (
                 row["id"] in transient_index_video_ids and row["indexed_fingerprint"] != row["fingerprint"]
             )
-            if not basic_ready and not recovering_transient_index:
-                continue
             frame_missing = recovering_transient_index or any(
                 versions[name] and row[f"{name}_model_version"] != versions[name] for name in ("visual", "ocr", "faces")
             )
@@ -411,6 +411,7 @@ class Services:
             asyncio.create_task(self.jobs.run(lane="download"), name="imagefind-download-worker"),
             asyncio.create_task(self.jobs.run(lane="scan"), name="imagefind-scan-worker"),
             asyncio.create_task(self.jobs.run(lane="cover"), name="imagefind-cover-worker"),
+            asyncio.create_task(self.jobs.run(lane="search"), name="imagefind-search-worker"),
             asyncio.create_task(self._recover_uploads(), name="imagefind-upload-recovery"),
             asyncio.create_task(self._scheduled_scans(), name="imagefind-periodic-scanner"),
             asyncio.create_task(self._watch_manager(), name="imagefind-watch-manager"),
@@ -528,6 +529,7 @@ class Services:
             except Exception:
                 logger.exception("periodic lifecycle cleanup failed")
             try:
+                await asyncio.to_thread(self.inference.cleanup_compile_cache)
                 await asyncio.to_thread(self.sources.rclone.reconcile_orphans)
             except Exception:
                 logger.exception("periodic rclone reconciliation failed")
@@ -539,7 +541,12 @@ class Services:
     def _cleanup_expired_state(self) -> None:
         now = utcnow()
         with self.db.transaction() as conn:
-            rows = conn.execute("DELETE FROM query_images WHERE expires_at<? RETURNING path", (now,)).fetchall()
+            self.search_tasks.cleanup(conn, now)
+            rows = conn.execute(
+                "DELETE FROM query_images i WHERE i.expires_at<? "
+                "AND NOT EXISTS (SELECT 1 FROM search_tasks s WHERE s.image_id=i.id) RETURNING i.path",
+                (now,),
+            ).fetchall()
             conn.execute("DELETE FROM gateway_media_tokens WHERE expires_at<?", (now,))
             conn.execute("DELETE FROM sessions WHERE expires_at<?", (now,))
         for row in rows:

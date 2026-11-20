@@ -223,7 +223,19 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
       releasePermit = await acquirePermit?.call(token);
       final directory = await _offlineDirectory();
       await directory.create(recursive: true);
-      final extension = _extension(video.downloadUrl ?? video.playbackUrl);
+      final imageExtension = video.imageFormat.toLowerCase().replaceAll(
+        RegExp(r'[^a-z0-9]'),
+        '',
+      );
+      final extension = video.isImage
+          ? '.${imageExtension.isNotEmpty
+                ? imageExtension
+                : video.mimeType.split('/').last == 'jpeg'
+                ? 'jpg'
+                : video.mimeType.startsWith('image/')
+                ? video.mimeType.split('/').last
+                : 'img'}'
+          : _extension(video.downloadUrl ?? video.playbackUrl);
       final base = _safeName(video.title).isEmpty
           ? video.id
           : _safeName(video.title);
@@ -436,9 +448,14 @@ final offlineDownloadsProvider = StreamProvider<List<OfflineEntry>>((ref) {
   final database = ref.watch(offlineDatabaseProvider);
   if (!AndroidTransferHost.supported) return database.watchDownloads();
   // Drift watchers are isolate-local; the headless engine owns all writes.
-  return Stream.periodic(
-    const Duration(seconds: 1),
-  ).asyncMap((_) => database.watchDownloads().first);
+  Stream<List<OfflineEntry>> pollLocalDownloads() async* {
+    yield await database.watchDownloads().first;
+    yield* Stream.periodic(
+      const Duration(seconds: 1),
+    ).asyncMap((_) => database.watchDownloads().first);
+  }
+
+  return pollLocalDownloads();
 });
 
 final hiddenDownloadHistoryProvider = StreamProvider<Set<String>>(

@@ -46,6 +46,26 @@ class TestApi extends TransferApi {
 }
 
 void main() {
+  test('upload uses the selected cloud pane and its complete group path', () {
+    final state = DualPaneBrowserState();
+    final left = state.panes[0], right = state.panes[1];
+    right.restore({
+      'local': false,
+      'collection_id': 'travel',
+      'parent_id': 'beach',
+      'label': '海边',
+      'path_label': '旅行 / 海边',
+    });
+    expect(state.uploadDestination['parent_id'], 'beach');
+    expect(state.uploadDestination['label'], '旅行 / 海边');
+    left.restore({'local': false, 'collection_id': 'family', 'label': '家庭'});
+    expect(state.uploadDestination['collection_id'], 'family');
+    state.active = 1;
+    expect(state.uploadDestination['collection_id'], 'travel');
+    for (final pane in state.panes) {
+      pane.scroll.dispose();
+    }
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     final font = Platform.environment['IMAGEFIND_TEST_FONT'];
@@ -111,7 +131,7 @@ void main() {
       expect(find.text('云端视频.mp4'), findsOneWidget);
       await tester.tap(find.text('本机视频.mp4'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('上传到另一栏'));
+      await tester.tap(find.textContaining('上传到另一栏 ·'));
       await tester.pumpAndSettle();
       expect(chosen!.single['uri'], 'content://local/v');
       expect(destination!['collection_id'], 'a');

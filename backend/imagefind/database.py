@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 34
+SCHEMA_VERSION = 35
 DEFAULT_TAG_GROUP_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -715,6 +715,10 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS video_state_favorited_time ON "
                 "video_state(favorited_at DESC,video_id) WHERE favorited=1"
             )
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS media_type TEXT NOT NULL DEFAULT 'video'")
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS mime_type TEXT")
+            conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS image_format TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_videos_media_type ON videos(media_type,available)")
             conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS video_bitrate_bps BIGINT")
             conn.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS container_bitrate_bps BIGINT")
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS storage_layout TEXT NOT NULL DEFAULT 'legacy'")
@@ -870,6 +874,7 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_text_entries_raw_text_trgm "
                 "ON text_entries USING GIN(lower(raw_text) gin_trgm_ops)"
             )
+            conn.execute("ALTER TABLE query_images ADD COLUMN IF NOT EXISTS owner TEXT NOT NULL DEFAULT 'admin'")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_query_images_expiry ON query_images(expires_at)")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_videos_available_updated ON videos(available,updated_at DESC,id)"
@@ -1161,6 +1166,7 @@ CREATE TABLE IF NOT EXISTS text_entries (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_text_video ON text_entries(video_id, start_ms);
+CREATE INDEX IF NOT EXISTS idx_text_entries_frame_id ON text_entries(frame_id);
 CREATE TABLE IF NOT EXISTS text_fts (
     entry_id TEXT PRIMARY KEY,
     tokens TEXT NOT NULL
@@ -1243,6 +1249,22 @@ CREATE TABLE IF NOT EXISTS query_images (
     content_type TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS search_tasks (
+    job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL,
+    image_id TEXT REFERENCES query_images(id) ON DELETE RESTRICT,
+    input_json TEXT NOT NULL,
+    result_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_search_tasks_owner ON search_tasks(owner);
+CREATE TABLE IF NOT EXISTS automation_receipts (
+    owner TEXT NOT NULL,
+    key TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    PRIMARY KEY(owner,key)
 );
 CREATE TABLE IF NOT EXISTS backup_exports (
     id TEXT PRIMARY KEY,

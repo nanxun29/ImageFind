@@ -37,7 +37,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         const val SAVE_FILE_REQUEST = 0x1F03
 
         private val VIDEO_EXTENSIONS = setOf(
-            "3gp", "asf", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg",
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif", "tiff", "heic", "heif", "3gp", "asf", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg",
             "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv",
         )
 
@@ -198,7 +198,8 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
             if (!gallery) addCategory(Intent.CATEGORY_OPENABLE)
             // Browsing all documents exposes storage folders even on OEM
             // pickers that route video/* straight into the media gallery.
-            type = if (fromFiles) "*/*" else "video/*"
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/*"))
             putExtra(Intent.EXTRA_TITLE, if (fromFiles) "选择视频文件（可多选）" else "选择视频（可多选）")
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             if (gallery && android.os.Build.VERSION.SDK_INT >= 33)
@@ -266,7 +267,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
                         if (it.moveToFirst()) { name = it.getString(0) ?: name; if (!it.isNull(1)) size = it.getLong(1) }
                     }
-                    if (!isVideo(name) && context.contentResolver.getType(uri)?.startsWith("video/") != true) {
+                    if (!isVideo(name) && context.contentResolver.getType(uri)?.let { it.startsWith("video/") || it.startsWith("image/") } != true) {
                         throw IOException("请选择视频文件：$name 不是支持的视频")
                     }
                     val readable = durableOrStage(uri, name)
@@ -307,7 +308,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                         if (it.moveToFirst()) name = it.getString(0) ?: name
                     }
-                    if (!isVideo(name) && context.contentResolver.getType(uri)?.startsWith("video/") != true)
+                    if (!isVideo(name) && context.contentResolver.getType(uri)?.let { it.startsWith("video/") || it.startsWith("image/") } != true)
                         throw IOException("分享内容不是视频")
                     val path = durableOrStage(uri, name)
                     mapOf<String, Any?>("uri" to path, "name" to name, "size" to File(path).length(), "relativePath" to "")

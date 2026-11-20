@@ -61,6 +61,32 @@ void main() {
     expect(pool.active, 0);
   });
 
+  test(
+    'playback and thermal budgets drain and resume the shared queue',
+    () async {
+      final pool = TransferPermits();
+      final first = await pool.acquire(UploadCancellationToken());
+      final second = await pool.acquire(UploadCancellationToken());
+      pool.setLimit(1);
+      var started = false;
+      final queued = pool.acquire(UploadCancellationToken()).then((release) {
+        started = true;
+        return release;
+      });
+      first();
+      await Future<void>.delayed(Duration.zero);
+      expect(started, isFalse);
+      pool.setLimit(0);
+      second();
+      await Future<void>.delayed(Duration.zero);
+      expect(started, isFalse);
+      expect(pool.active, 0);
+      pool.setLimit(1);
+      (await queued)();
+      expect(pool.active, 0);
+    },
+  );
+
   test('server ownership cannot be overwritten by re-enqueue', () async {
     final db = OfflineDatabase(NativeDatabase.memory());
     addTearDown(db.close);

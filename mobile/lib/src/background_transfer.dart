@@ -44,6 +44,7 @@ class BackgroundTransfers {
   late final OfflineDownloadController downloads;
   final Set<String> _downloadRuns = {};
   bool _leased = false, _wifi = false, _connected = false;
+  bool _thermalPause = false;
   bool _authenticated = false, _closed = false, _engineAuthenticated = false;
   Map<String, dynamic> _scheduleReasons = const {};
   Timer? _tick, _progress;
@@ -102,12 +103,11 @@ class BackgroundTransfers {
       _downloadStates = states;
       unawaited(_publish(force: true));
     });
-    _tick = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => _enqueue(_reconcile),
-    );
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!_thermalPause) unawaited(_enqueue(_reconcile));
+    });
     _progress = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (!_closed) unawaited(_publish());
+      if (!_closed && !_thermalPause) unawaited(_publish());
     });
   }
 
@@ -146,6 +146,13 @@ class BackgroundTransfers {
           _leased = args['leased'] == true;
           _wifi = args['wifi'] == true;
           _connected = args['connected'] == true;
+          final budget = (args['transferBudget'] as num?)?.toInt() ?? 2;
+          _thermalPause = budget == 0;
+          permits.setLimit(budget);
+          if (budget == 1 && permits.active > 1) {
+            uploads.eligibleKeys = {};
+            await _stopRunning('waiting_system');
+          }
           _scheduleReasons = Map<String, dynamic>.from(
             args['reasons'] as Map? ?? {},
           );
@@ -269,7 +276,7 @@ class BackgroundTransfers {
     if (context != null && context['scheduler_id'] != schedulerId) {
       await database.updateTransfer(kind, key, schedulerId: schedulerId);
     }
-    return transferBlockingReason(
+    final reason = transferBlockingReason(
       authenticated:
           _authenticated &&
           context?['server'] == api.serverRoot &&
@@ -281,16 +288,26 @@ class BackgroundTransfers {
       schedulerReason:
           '${_scheduleReasons[context?['cellular'] == 1 ? 'cellular' : 'wifi'] ?? 'waiting_system'}',
     );
+    if (_thermalPause && (reason == null || reason == 'waiting_system')) {
+      return 'waiting_thermal';
+    }
+    return reason;
   }
 
   Future<void> _stopRunning(String reason) async {
     for (final key in uploads.runningKeys.toList()) {
+      if (!uploads.runningKeys.contains(key)) continue;
       await uploads.pauseAndWait(key);
+      final current = await database.uploadFor(key);
+      if (current?.status != 'paused') continue;
       await _uploadStatus(key, reason);
       await database.updateTransfer('upload', key, interruption: reason);
     }
     for (final key in _downloadRuns.toList()) {
+      if (!_downloadRuns.contains(key)) continue;
       await downloads.pause(key);
+      final current = await database.downloadFor(key);
+      if (current?.status != 'paused') continue;
       await database.setDownloadStatus(key, reason, error: _message(reason));
       await database.updateTransfer('download', key, interruption: reason);
     }
@@ -311,8 +328,14 @@ class BackgroundTransfers {
       if (!_pending(row.status)) continue;
       final reason = await _blocked('upload', row.key);
       if (reason != null) {
-        if (uploads.runningKeys.contains(row.key))
+        if (uploads.runningKeys.contains(row.key)) {
           await uploads.pauseAndWait(row.key);
+          final current = await database.uploadFor(row.key);
+          if (current == null ||
+              (!_pending(current.status) && current.status != 'paused')) {
+            continue;
+          }
+        }
         if (row.status != reason) {
           await _uploadStatus(row.key, reason);
           await database.updateTransfer(
@@ -340,8 +363,14 @@ class BackgroundTransfers {
       if (!_pending(row.status)) continue;
       final reason = await _blocked('download', row.videoId);
       if (reason != null) {
-        if (_downloadRuns.contains(row.videoId))
+        if (_downloadRuns.contains(row.videoId)) {
           await downloads.pause(row.videoId);
+          final current = await database.downloadFor(row.videoId);
+          if (current == null ||
+              (!_pending(current.status) && current.status != 'paused')) {
+            continue;
+          }
+        }
         if (row.status != reason) {
           await database.setDownloadStatus(
             row.videoId,
@@ -442,6 +471,7 @@ class BackgroundTransfers {
     'login_required' => '请连接任务所属服务器并登录',
     'system_interrupted' => '系统中断，已保留进度',
     'waiting_system' => '等待系统调度',
+    'waiting_thermal' => '设备温度较高，降温后继续',
     'schedule_failed' => '系统调度失败，请查看详情后重试',
     _ => null,
   };
@@ -458,6 +488,7 @@ class BackgroundTransfers {
     'waiting_wifi',
     'system_interrupted',
     'waiting_system',
+    'waiting_thermal',
     'schedule_failed',
     'login_required',
   }.contains(s);

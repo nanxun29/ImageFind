@@ -76,7 +76,8 @@ def test_encrypted_native_direct_access_uses_physical_object_and_hides_password(
     assert "password" not in serialized
 
 
-def test_legacy_encrypted_direct_access_encodes_path_under_effective_root(monkeypatch):
+@pytest.mark.parametrize("reported_size", [None, 52, 53])
+def test_legacy_encrypted_direct_access_encodes_path_under_effective_root(monkeypatch, reported_size):
     video = {
         "id": "video",
         "source_id": "source",
@@ -84,7 +85,8 @@ def test_legacy_encrypted_direct_access_encodes_path_under_effective_root(monkey
         "display_name": "movie.mp4",
         "size_bytes": 4,
         "available": 1,
-        "storage_backend": "rclone",
+        "storage_backend": "legacy_webdav",
+        "physical_size_bytes": 4,
     }
     source = {
         "id": "source",
@@ -102,7 +104,7 @@ def test_legacy_encrypted_direct_access_encodes_path_under_effective_root(monkey
     class Client:
         def raw_access(self, path):
             seen["path"] = path
-            return {"url": "https://provider.example/signed", "headers": {}, "size": 52}
+            return {"url": "https://provider.example/signed", "headers": {}, "size": reported_size}
 
         def close(self):
             seen["closed"] = "yes"
@@ -124,8 +126,12 @@ def test_legacy_encrypted_direct_access_encodes_path_under_effective_root(monkey
         SimpleNamespace(),
     )
 
+    if reported_size == 53:
+        with pytest.raises(DirectAccessUnavailable, match="密文大小"):
+            service.resolve("video", "download")
+        return
     result = service.resolve("video", "download")
-
+    assert result["ciphertext_size"] == 52
     assert result["encoding"] == "rclone-crypt-v1"
     assert seen == {"root": "encrypted-root", "path": "encoded/object", "closed": "yes"}
 
@@ -259,7 +265,7 @@ def test_direct_access_api_is_authenticated_and_not_cacheable():
         }
     )
     auth = SimpleNamespace(
-        verify_api_token=lambda value, scope: value == token and scope == "admin",
+        authenticate_api_token=lambda value, _scope: {"id": "test", "scopes": ["admin"]} if value == token else None,
         session=lambda _value: None,
     )
     app = FastAPI()
@@ -364,7 +370,7 @@ def test_video_detail_matches_list_record_and_requires_authentication():
             return Result([row] if requested_id in {None, "video"} else [])
 
     auth = SimpleNamespace(
-        verify_api_token=lambda value, scope: value == token and scope == "admin",
+        authenticate_api_token=lambda value, _scope: {"id": "test", "scopes": ["admin"]} if value == token else None,
         session=lambda _value: None,
     )
     services = SimpleNamespace(

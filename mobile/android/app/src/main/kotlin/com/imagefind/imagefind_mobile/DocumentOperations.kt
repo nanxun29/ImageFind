@@ -11,7 +11,7 @@ import org.json.JSONObject
 
 class DocumentOperations(private val context: Context) {
     private val resolver get() = context.contentResolver
-    private val extensions = setOf("mp4","mkv","mov","avi","webm","m4v","3gp","mpeg","mpg","ts","mts","m2ts","wmv","flv","vob","ogv","asf")
+    private val extensions = setOf("jpg","jpeg","png","webp","gif","bmp","tif","tiff","heic","heif","mp4","mkv","mov","avi","webm","m4v","3gp","mpeg","mpg","ts","mts","m2ts","wmv","flv","vob","ogv","asf")
     private fun id(uri: Uri) = if (Docs.isDocumentUri(context, uri)) Docs.getDocumentId(uri) else Docs.getTreeDocumentId(uri)
     private fun document(uri: Uri) = Docs.buildDocumentUriUsingTree(uri, id(uri))
     fun browse(raw: String): List<Map<String, Any?>> {
@@ -24,7 +24,7 @@ class DocumentOperations(private val context: Context) {
         cursor.use { c -> while(c.moveToNext()) {
             val name = c.getString(1) ?: continue
             val folder = c.getString(2) == Docs.Document.MIME_TYPE_DIR
-            if (folder || name.substringAfterLast('.', "").lowercase() in extensions || c.getString(2)?.startsWith("video/") == true)
+            if (folder || name.substringAfterLast('.', "").lowercase() in extensions || c.getString(2)?.let { it.startsWith("video/") || it.startsWith("image/") } == true)
                 rows.add(mapOf("uri" to Docs.buildDocumentUriUsingTree(tree,c.getString(0)).toString(), "name" to name,
                     "kind" to if(folder) "folder" else "video", "size" to if(c.isNull(3)) 0L else c.getLong(3)))
         } }

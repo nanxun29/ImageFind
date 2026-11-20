@@ -285,17 +285,10 @@ class _ManagementSectionScreenState
 
   Widget _transferBody() {
     final snapshot = ref.watch(serverDownloadsProvider);
-    return Column(
-      children: [
-        if (snapshot.loading) const LinearProgressIndicator(minHeight: 2),
-        Expanded(
-          child: TransferCenter(
-            serverDownloads: snapshot.items,
-            downloadError: snapshot.error,
-            onReload: _reload,
-          ),
-        ),
-      ],
+    return TransferCenter(
+      serverDownloads: snapshot.items,
+      downloadError: snapshot.error,
+      onReload: _reload,
     );
   }
 
@@ -1516,6 +1509,7 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
       'running',
       'downloading',
       'waiting_wifi',
+      'waiting_thermal',
       'offline',
       'system_interrupted',
       'waiting_system',
@@ -1827,7 +1821,38 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     if (_picking) return;
     setState(() => _picking = true);
     try {
-      final files = await FilePicker.pickFiles(type: FileType.video);
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: [
+          'mp4',
+          'mkv',
+          'mov',
+          'avi',
+          'webm',
+          'm4v',
+          '3gp',
+          'mpeg',
+          'mpg',
+          'ts',
+          'mts',
+          'm2ts',
+          'wmv',
+          'flv',
+          'vob',
+          'ogv',
+          'asf',
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
+          'gif',
+          'bmp',
+          'tif',
+          'tiff',
+          'heic',
+          'heif',
+        ],
+      );
       final errors = await ref
           .read(deviceUploadProvider.notifier)
           .reselectFiles(files);
@@ -1848,7 +1873,38 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     if (_picking) return;
     setState(() => _picking = true);
     try {
-      final picked = await FilePicker.pickFile(type: FileType.video);
+      final picked = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: [
+          'mp4',
+          'mkv',
+          'mov',
+          'avi',
+          'webm',
+          'm4v',
+          '3gp',
+          'mpeg',
+          'mpg',
+          'ts',
+          'mts',
+          'm2ts',
+          'wmv',
+          'flv',
+          'vob',
+          'ogv',
+          'asf',
+          'jpg',
+          'jpeg',
+          'png',
+          'webp',
+          'gif',
+          'bmp',
+          'tif',
+          'tiff',
+          'heic',
+          'heif',
+        ],
+      );
       if (picked == null || !mounted) return;
       await ref.read(deviceUploadProvider.notifier).reselect(deviceKey, picked);
       if (mounted) showMessage(context, '已重新选择文件，继续上传');
@@ -2293,6 +2349,7 @@ String _uploadStatusLabel(UploadRow row) => row.deduplicated
         'checking-session' => '核对续传会话',
         'offline' => '等待联网',
         'waiting_wifi' => '等待 Wi-Fi',
+        'waiting_thermal' => '等待设备降温',
         'system_interrupted' => '系统中断',
         'waiting_system' => '等待系统调度',
         'schedule_failed' => '调度失败',
@@ -2365,6 +2422,7 @@ String _emptyTitle(String section) => switch (section) {
 };
 String _statusLabel(String value) => switch (value) {
   'waiting_wifi' => '等待 Wi-Fi',
+  'waiting_thermal' => '等待设备降温',
   'offline' => '等待联网',
   'system_interrupted' => '系统中断',
   'waiting_system' => '等待系统调度',

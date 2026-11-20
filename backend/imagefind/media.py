@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -87,9 +88,12 @@ class MediaService:
             raise RuntimeError(f"缺少媒体工具：{command[0]}") from exc
         except subprocess.CalledProcessError as exc:
             lines = exc.stderr.decode("utf-8", errors="replace").splitlines()
-            failures = [line for line in lines if re.search(
-                r"error|failed|invalid|corrupt|denied|no space|not found", line, re.IGNORECASE
-            ) and "Parsed_showinfo" not in line]
+            failures = [
+                line
+                for line in lines
+                if re.search(r"error|failed|invalid|corrupt|denied|no space|not found", line, re.IGNORECASE)
+                and "Parsed_showinfo" not in line
+            ]
             detail = self._redact_media_error("\n".join(failures or lines[-8:]))[-800:]
             raise RuntimeError(f"媒体处理失败（退出码 {exc.returncode}）：{detail}") from exc
         except subprocess.TimeoutExpired as exc:
@@ -125,6 +129,75 @@ class MediaService:
             "codec": video_stream.get("codec_name"),
             "container": payload.get("format", {}).get("format_name"),
         }
+
+    def extract_image(self, media: MediaInput, destination: Path):
+        """Decode one still, preserving the original and publishing preview atomically."""
+        from PIL import Image, ImageOps
+
+        try:
+            import pillow_heif
+
+            pillow_heif.register_heif_opener()
+        except ImportError:
+            pass  # Other formats still work if an installation needs repair.
+        temporary = Path(tempfile.mkdtemp(prefix="imagefind-image-"))
+        try:
+            # acquire_input normally supplies a local lease. The loopback fallback
+            # is bounded and authenticated; never hand remote URLs to Pillow.
+            source = Path(media.value)
+            if media.value.startswith("http://127.0.0.1:"):
+                import httpx
+
+                source = temporary / "original"
+                headers = {}
+                for line in (media.headers or "").splitlines():
+                    if ":" in line:
+                        key, value = line.split(":", 1)
+                        headers[key] = value.strip()
+                with httpx.stream("GET", media.value, headers=headers, timeout=120) as response:
+                    response.raise_for_status()
+                    total = 0
+                    with source.open("wb") as output:
+                        for chunk in response.iter_bytes(1024 * 1024):
+                            total += len(chunk)
+                            if total > 1024**3:
+                                raise ValueError("图片原件超过 1 GiB 解码限制")
+                            output.write(chunk)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(source) as opened:
+                    if opened.width * opened.height > 100_000_000:
+                        raise ValueError("图片超过 1 亿像素解码限制")
+                    image_format = opened.format
+                    mime = Image.MIME.get(
+                        image_format, "image/heif" if image_format == "HEIF" else "application/octet-stream"
+                    )
+                    opened.seek(0)
+                    image = ImageOps.exif_transpose(opened).convert("RGBA")
+                    width, height = image.size
+                    image.thumbnail((2560, 2560))
+                    destination.mkdir(parents=True, exist_ok=True)
+                    preview = destination / "image-preview.webp"
+                    pending = destination / "image-preview.pending.webp"
+                    image.save(pending, "WEBP", quality=88)
+                    os.replace(pending, preview)
+                    frame = temporary / "image.png"
+                    image.save(frame, "PNG")
+            return (
+                temporary,
+                [ExtractedFrame(frame, 0, 0, 0)],
+                {
+                    "duration_ms": None,
+                    "width": width,
+                    "height": height,
+                    "codec": image_format,
+                    "container": image_format,
+                    "mime_type": mime,
+                },
+            )
+        except Exception:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
 
     def extract_frames(self, media: MediaInput, duration_ms: int) -> tuple[Path, list[ExtractedFrame]]:
         temporary = Path(tempfile.mkdtemp(prefix="imagefind-frames-"))

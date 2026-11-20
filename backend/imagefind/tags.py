@@ -28,7 +28,8 @@ class TagSuggestionService:
             payload.get("tag_ids"),
         )
 
-    def enqueue(self, video_ids: list[str], *, force: bool = False, tag_ids: list[str] | None = None) -> str:
+    def enqueue(self, video_ids: list[str], *, force: bool = False, tag_ids: list[str] | None = None,
+                connection=None) -> str:
         ids = list(dict.fromkeys(video_ids))
         if not ids:
             raise ValueError("至少选择一部影片")
@@ -41,6 +42,7 @@ class TagSuggestionService:
             "suggest_tags",
             {"video_ids": ids, "force": force, "tag_ids": tag_ids},
             dedupe_key=key,
+            connection=connection,
         )
 
     def _video(self, video_id: str) -> dict | None:

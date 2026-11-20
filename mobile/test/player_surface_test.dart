@@ -75,6 +75,8 @@ void main() {
       buffering.add(true);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('正在缓冲'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('正在缓冲'), findsOneWidget);
       expect(find.byTooltip('后退 10 秒'), findsNothing);
       expect(find.byTooltip('快进 10 秒'), findsNothing);
@@ -240,6 +242,7 @@ void main() {
         ),
       );
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
       expect(find.text('缓冲 99%'), findsOneWidget);
       await tester.tap(find.byTooltip('更多'));
       await tester.pump();

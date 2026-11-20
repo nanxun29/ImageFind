@@ -479,7 +479,38 @@ Future<List<PlatformFile>?> _pickVideos(BuildContext context) async {
     ),
   );
   try {
-    final files = await FilePicker.pickFiles(type: FileType.video);
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: [
+        'mp4',
+        'mkv',
+        'mov',
+        'avi',
+        'webm',
+        'm4v',
+        '3gp',
+        'mpeg',
+        'mpg',
+        'ts',
+        'mts',
+        'm2ts',
+        'wmv',
+        'flv',
+        'vob',
+        'ogv',
+        'asf',
+        'jpg',
+        'jpeg',
+        'png',
+        'webp',
+        'gif',
+        'bmp',
+        'tif',
+        'tiff',
+        'heic',
+        'heif',
+      ],
+    );
     settled = true;
     return files.isEmpty ? null : files;
   } on Object catch (error) {

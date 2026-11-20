@@ -22,6 +22,10 @@ class VideoRecord {
     required this.id,
     required this.title,
     required this.durationMs,
+    this.mediaType = "video",
+    this.mimeType = "",
+    this.imageFormat = "",
+    this.previewUrl,
     this.sizeBytes = 0,
     this.videoBitrate = 0,
     this.containerBitrate = 0,
@@ -42,6 +46,9 @@ class VideoRecord {
     this.collectionNames = const [],
   });
 
+  final String mediaType, mimeType, imageFormat;
+  final String? previewUrl;
+  bool get isImage => mediaType == "image";
   final String id;
   final String title;
   final int durationMs;
@@ -71,6 +78,10 @@ class VideoRecord {
       id: '${json['id'] ?? ''}',
       title:
           '${json['title'] ?? metadata['title'] ?? json['display_name'] ?? '未命名视频'}',
+      mediaType: '${json['media_type'] ?? 'video'}',
+      mimeType: '${json['mime_type'] ?? ''}',
+      imageFormat: '${json['image_format'] ?? ''}',
+      previewUrl: json['preview_url']?.toString(),
       durationMs: _asInt(json['duration_ms']),
       sizeBytes: _asInt(json['size_bytes']),
       videoBitrate: _asInt(json['video_bitrate_bps']),
@@ -112,7 +123,11 @@ class VideoRecord {
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
-    'duration_ms': durationMs,
+    'media_type': mediaType,
+    'mime_type': mimeType,
+    'image_format': imageFormat,
+    'preview_url': previewUrl,
+    'duration_ms': isImage ? null : durationMs,
     'size_bytes': sizeBytes,
     'video_bitrate_bps': videoBitrate,
     'container_bitrate_bps': containerBitrate,
@@ -146,6 +161,10 @@ class VideoRecord {
       VideoRecord(
         id: id,
         title: title,
+        mediaType: mediaType,
+        mimeType: mimeType,
+        imageFormat: imageFormat,
+        previewUrl: previewUrl,
         durationMs: durationMs,
         sizeBytes: sizeBytes,
         videoBitrate: videoBitrate,
@@ -228,9 +247,17 @@ class SearchHit {
   final String? thumbnailUrl;
 
   factory SearchHit.fromJson(Map<String, dynamic> json) {
-    final videoJson = json['video'] is Map
+    final nestedVideo = json['video'] is Map
         ? Map<String, dynamic>.from(json['video'] as Map)
-        : json;
+        : const <String, dynamic>{};
+    final videoId = nestedVideo['id']?.toString().trim();
+    final videoJson = {
+      ...json,
+      ...nestedVideo,
+      'id': videoId != null && videoId.isNotEmpty
+          ? videoId
+          : json['video_id'] ?? json['id'],
+    };
     return SearchHit(
       video: VideoRecord.fromJson(videoJson),
       positionMs: _asInt(
@@ -240,8 +267,12 @@ class SearchHit {
           '${json['evidence'] ?? json['text'] ?? json['raw_text'] ?? json['matched_text'] ?? ''}',
       kind:
           '${json['recognition_type'] ?? json['kind'] ?? json['match_type'] ?? 'metadata'}',
-      thumbnailUrl: (json['thumbnail_url'] ?? videoJson['thumbnail_url'])
-          ?.toString(),
+      thumbnailUrl:
+          (json['preview_url'] ??
+                  json['thumbnail_url'] ??
+                  videoJson['preview_url'] ??
+                  videoJson['thumbnail_url'])
+              ?.toString(),
     );
   }
 }
@@ -291,7 +322,7 @@ class HomeFeed {
       recent: items(json['recent']).map(VideoRecord.fromJson).toList(),
       continueWatching: items(
         json['continue_watching'] ?? json['continue'],
-      ).map(VideoRecord.fromJson).toList(),
+      ).map(VideoRecord.fromJson).where((item) => !item.isImage).toList(),
       collections: items(
         json['collections'],
       ).map(CollectionRecord.fromJson).toList(),

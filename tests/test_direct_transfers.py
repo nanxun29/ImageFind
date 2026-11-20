@@ -98,11 +98,13 @@ def test_registration_is_idempotent_and_device_hash_never_promoted(direct):
             == 0
         )
     duplicate = d.service.prepare("admin", dict(d.body, client_id="device-test-client-002", directory="elsewhere"))
+    registration = duplicate.pop("registration_id")
     assert duplicate == {
         "status": "deduplicated",
         "target_key": plan["target_key"],
         "hash_origin": "authenticated_device",
     }
+    assert d.service.status(registration, "admin")["organization_status"] == "pending"
     d.observed["modified"] = "replaced"
     assert d.service.prepare("admin", dict(d.body, client_id="device-test-client-003"))["status"] == "reserved"
 
@@ -392,6 +394,41 @@ def test_task_destination_recovery_preserves_physical_file(direct):
     assert repaired["organization_status"] == "completed"
     assert repaired["physical_key"] == plan["physical_key"]
     assert repaired["target_key"] == plan["target_key"]
+
+
+def test_registration_status_does_not_restore_old_collection(direct):
+    from imagefind.collections import assign_videos, create_collection, create_group
+    from imagefind.database import utcnow
+    from imagefind.transfer_catalog import apply_registration_destination
+
+    d = direct
+    with d.services.db.transaction() as conn:
+        collection = create_collection(conn, "旅行")
+        group = create_group(conn, collection, "原分组")
+        next_group = create_group(conn, collection, "新分组")
+    reservation = d.service.prepare("admin", dict(d.body, collection_id=collection, collection_parent_id=group))
+    registration = reservation["id"]
+    receipt = d.service.complete(registration, "admin", {"cloud_file_id": "file", "ciphertext_sha256": "a" * 64})
+    assert receipt["organization_status"] == "pending"
+    d.service.set_destination(registration, "admin", {"collection_id": collection, "parent_id": next_group})
+    with d.services.db.transaction() as conn:
+        now = utcnow()
+        conn.execute(
+            "INSERT INTO videos(id,source_id,source_key,display_name,location,size_bytes,fingerprint,status,"
+            "created_at,updated_at) VALUES('new',?,?,'video.mp4','',12,'fp','pending',?,?)",
+            (d.body["source_id"], reservation["target_key"], now, now),
+        )
+        apply_registration_destination(conn, registration, "new")
+        assert conn.execute(
+            "SELECT parent_id FROM collection_items WHERE video_id='new'"
+        ).fetchone()["parent_id"] == next_group
+        assign_videos(conn, collection, ["new"], parent_id=group, append=True, move_existing=True)
+    assert d.service.status(registration, "admin")["organization_status"] == "completed"
+    d.service.ensure_scan(registration, "admin", legacy=True)
+    with d.services.db.read() as conn:
+        assert conn.execute(
+            "SELECT parent_id FROM collection_items WHERE video_id='new'"
+        ).fetchone()["parent_id"] == group
 
 
 def test_download_proxy_api_applies_to_links_and_torrents(direct, monkeypatch):

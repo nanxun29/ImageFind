@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from .database import Database
-from .search_timing import measure
+from .search_timing import measure, timings
 
 Collection = Literal["frames", "faces"]
 
@@ -97,6 +97,10 @@ class PgVectorStore:
                 (f"idx_{table}_embedding_hnsw_{dimensions}",),
             ).fetchone()
             indexed = bool(index and index["indisvalid"] and not exact)
+            trace = timings.get()
+            if trace is not None:
+                path = "vector_ann_queries" if indexed else "vector_exact_queries"
+                trace[path] = trace.get(path, 0) + 1
             try:
                 if indexed:
                     conn.execute("SET hnsw.ef_search = 1000")
@@ -109,6 +113,8 @@ class PgVectorStore:
                     args,
                 ).fetchall()
                 if indexed and len(rows) < limit:
+                    if trace is not None:
+                        trace["vector_exact_fallbacks"] = trace.get("vector_exact_fallbacks", 0) + 1
                     rows = conn.execute(
                         f"SELECT t.id,t.video_id,1 - ({distance}) AS score "
                         f"FROM {table} t JOIN videos v ON v.id=t.video_id WHERE {where} "
@@ -118,6 +124,8 @@ class PgVectorStore:
             finally:
                 if indexed:
                     conn.execute("RESET hnsw.ef_search")
+            if trace is not None:
+                trace["vector_candidates"] = trace.get("vector_candidates", 0) + len(rows)
         return [VectorHit(row["id"], float(row["score"] or 0), {"video_id": row["video_id"]}) for row in rows]
 
 

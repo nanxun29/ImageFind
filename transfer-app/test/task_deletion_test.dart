@@ -77,4 +77,70 @@ void main() {
       expect(store.get('task'), isNull);
     },
   );
+
+  test(
+    'clear history preserves active work and keeps successful downloads',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(workerChannel, (_) async => null);
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(workerChannel, null),
+      );
+      final directory = await store.directory('done');
+      final file = File('${directory.path}/video.mp4');
+      await file.writeAsString('finished');
+      store.put({
+        'id': 'done',
+        'kind': 'download',
+        'status': 'completed',
+        'name': 'video.mp4',
+        'download_path': file.path,
+      });
+      store.put({'id': 'paused', 'kind': 'download', 'status': 'paused'});
+      store.put({'id': 'indexing', 'kind': 'upload', 'status': 'registered'});
+      store.put({
+        'id': 'failed',
+        'kind': 'upload',
+        'status': 'failed',
+        'server': 'another-server',
+      });
+      final result = await worker.handle('command', {
+        'action': 'clearHistory',
+        'keys': ['done', 'paused', 'indexing', 'failed'],
+      });
+      expect(result, {'cleared': 1, 'pending': 1});
+      expect(store.get('paused')!['status'], 'paused');
+      expect(store.get('indexing')!['status'], 'registered');
+      expect(store.get('failed')!['history_hidden'], true);
+      expect(
+        await File('${temp.path}/downloads/done-video.mp4').readAsString(),
+        'finished',
+      );
+    },
+  );
+
+  test(
+    'successful retry clears transfer error and keeps organization failure',
+    () {
+      final row = <String, dynamic>{
+        'id': 'upload',
+        'status': 'registering',
+        'error': 'old network failure',
+        'retries': 2,
+        'retry_at': 1,
+        'organization_error': 'target removed',
+      };
+      store.put(row);
+      worker.save(row, status: 'registered');
+      expect(store.get('upload'), {
+        'id': 'upload',
+        'status': 'registered',
+        'organization_error': 'target removed',
+        'speed': null,
+        'speed_sample_at': null,
+        'cellular': null,
+      });
+    },
+  );
 }

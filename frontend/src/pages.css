@@ -997,6 +997,12 @@ body { font-family: var(--font-sans); }
 .activity-list article strong { font-size:14px; }
 .activity-list article p,.activity-list article small { margin:5px 0; color:var(--muted); font-size:12px; }
 .activity-list > button { margin-top:20px; }
+.automation-token-form { display:grid; gap:12px; margin-bottom:16px; }
+.automation-token-form > label { display:grid; gap:6px; }
+.automation-token-form fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:6px 12px; border:1px solid var(--line); padding:10px; }
+.automation-token-form fieldset label { display:flex; gap:8px; align-items:center; min-height:32px; }
+.automation-token-form input[type=checkbox] { width:16px; height:16px; flex:none; accent-color:var(--brand); }
+.automation-token-form > button { justify-self:start; }
 .profile-edit-sheet .profile-forms { display:block; }
 .profile-edit-sheet .panel { padding:0; margin:0 0 20px; border:0; background:transparent; box-shadow:none; }
 .profile-edit-sheet .panel h2 { margin:0 0 14px; font-size:15px; }
@@ -1222,3 +1228,9 @@ body { font-family: var(--font-sans); }
 
 /* The hero title remains readable when its cover has not been set. */
 .app-shell .continue-layout .feature .thumb-placeholder.missing > :is(svg,small){visibility:hidden}
+
+.task-queue-cards{grid-template-columns:repeat(2,minmax(0,1fr));margin-block:16px}
+.task-queue-cards article{padding:16px}
+.task-queue-cards article p{font-size:14px}
+.task-queue-cards article button.secondary{margin:8px 8px 0 0}
+@media(max-width:480px){.task-queue-cards{grid-template-columns:1fr}}

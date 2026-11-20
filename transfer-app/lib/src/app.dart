@@ -1,3 +1,5 @@
+import 'media_types.dart';
+import 'worker.dart' show clearableTransferHistory;
 import 'dual_pane.dart';
 import 'task_order.dart';
 import 'transfer_awake.dart';
@@ -41,8 +43,11 @@ String bytes(num size) {
 }
 
 const statusLabels = {
+  'archive_extracting': '解压所选内容',
+  'archive_waiting': '等待包内文件上传和校验',
+  'archive_rebuilding': '重建并校验压缩包',
   'queued': '等待开始',
-  'copying': '复制本机视频',
+  'copying': '复制本机文件',
   'organizing': '整理合集归属',
   'exporting': '保存到目标目录',
   'preparing': '准备本机文件',
@@ -58,7 +63,7 @@ const statusLabels = {
   'waiting_wifi': '等待 Wi-Fi',
   'offline': '等待联网',
   'login_required': '请登录任务所属账号',
-  'downloading': '直链下载并解密',
+  'downloading': '下载并解密',
   'retrying': '等待自动重试',
   'paused': '已暂停',
   'cancelled': '已取消',
@@ -86,6 +91,7 @@ class _TransferHomeState extends State<TransferHome> {
   final selectedTasks = <String>{};
   Set<String>? deletionBatch;
   bool selectingTasks = false, moreFiles = false;
+  String taskFilter = 'all';
   int nextOffset = 0;
   String searchQuery = '';
   Timer? searchTimer;
@@ -359,6 +365,7 @@ class _TransferHomeState extends State<TransferHome> {
         'parent_id': ?parentId,
         'q': searchQuery,
         'offset': '${append ? nextOffset : 0}',
+        'media_type': 'all',
       };
       final result = await api.map(
         'direct-transfers/catalog/directory?${Uri(queryParameters: params).query}',
@@ -470,8 +477,10 @@ class _TransferHomeState extends State<TransferHome> {
     bool fromFiles = true,
     bool compatible = false,
     List<FolderVideo>? supplied,
+    int skippedCount = 0,
     Map<String, dynamic>? destination,
   }) async {
+    destination ??= paneKey.currentState?.uploadDestination;
     final collectionId = destination == null
         ? this.collectionId
         : destination['collection_id'] as String?;
@@ -481,6 +490,8 @@ class _TransferHomeState extends State<TransferHome> {
     final path = destination == null
         ? this.path
         : '${destination['label'] ?? ''}';
+    final sourceId = binding['source_id'];
+    final server = api.root;
     await documents.resolveSupport();
     List<FolderVideo>? videos;
     String folderName = '';
@@ -501,7 +512,7 @@ class _TransferHomeState extends State<TransferHome> {
         compatible: compatible,
       );
     if (videos == null) return;
-    if (videos.isEmpty) throw StateError('没有可读取的视频，请尝试相册兼容选择或重新授权目录');
+    if (videos.isEmpty) throw StateError('没有可读取的图片或视频，请尝试相册兼容选择或重新授权目录');
     await const MethodChannel(
       'imagefind/transfer_permissions',
     ).invokeMethod<void>('notifications');
@@ -518,7 +529,7 @@ class _TransferHomeState extends State<TransferHome> {
       builder: (context) => AlertDialog(
         title: const Text('确认上传位置'),
         content: Text(
-          '${videos!.length} 个视频将加入${path.isEmpty ? (folder ? '以文件夹命名的合集' : '根目录（不指定合集）') : path}${folder ? '，并保留文件夹分组层级' : ''}。',
+          '${videos!.length} 个媒体 · ${bytes(videos.fold<int>(0, (n, v) => n + v.sizeBytes))} 将加入${path.isEmpty ? (folder ? '以文件夹命名的合集' : '根目录（不指定合集）') : path}${folder ? '，并保留文件夹分组层级' : ''}。${skippedCount > 0 ? '\n跳过 $skippedCount 个非媒体文件，原件保留。' : ''}',
         ),
         actions: [
           TextButton(
@@ -537,12 +548,37 @@ class _TransferHomeState extends State<TransferHome> {
       'direct-transfers/catalog/directories',
       method: 'POST',
       data: {
-        'source_id': binding['source_id'],
+        'source_id': sourceId,
         'collection_id': collectionId,
         'parent_id': parentId,
         'paths': paths.toList(),
       },
     );
+    if (!mounted) return;
+    if (api.root != server || binding['source_id'] != sourceId) {
+      throw StateError('媒体库已切换，请重新选择上传位置');
+    }
+    final directories = resolved['directories'] as Map?;
+    String relative(FolderVideo video) => [
+      if (folder) folderName,
+      video.relativePath,
+    ].where((part) => part.isNotEmpty).join('/');
+    String labelFor(FolderVideo video) {
+      final parts = [
+        path,
+        ...relative(video).split('/'),
+      ].where((part) => part.isNotEmpty);
+      return parts.isEmpty ? '根目录' : parts.join(' / ');
+    }
+
+    for (final relativePath in paths) {
+      final target = directories?[relativePath];
+      if (target is! Map ||
+          ((collectionId != null || relativePath.isNotEmpty) &&
+              target['collection_id'] is! String)) {
+        throw StateError('无法确认合集或分组，请重新选择上传位置');
+      }
+    }
     await command(
       'add',
       extra: {
@@ -554,19 +590,9 @@ class _TransferHomeState extends State<TransferHome> {
               'uri': video.uri,
               'name': video.name,
               'size': video.sizeBytes,
-              'collection_id':
-                  resolved['directories'][[
-                    if (folder) folderName,
-                    video.relativePath,
-                  ].where((e) => e.isNotEmpty).join('/')]['collection_id'],
-              'collection_parent_id':
-                  resolved['directories'][[
-                    if (folder) folderName,
-                    video.relativePath,
-                  ].where((e) => e.isNotEmpty).join('/')]['parent_id'],
-              'destination_label': path.isEmpty
-                  ? (folder ? folderName : '根目录')
-                  : path,
+              'collection_id': directories![relative(video)]['collection_id'],
+              'collection_parent_id': directories[relative(video)]['parent_id'],
+              'destination_label': labelFor(video),
               'cellular': cellular,
             },
         ],
@@ -581,10 +607,17 @@ class _TransferHomeState extends State<TransferHome> {
     Map<String, dynamic> destination,
     bool move,
   ) async {
+    if (destination['archive_source'] is Map) {
+      await addArchiveTask(rows, destination, move);
+      return;
+    }
     if (destination['source_local'] == true && destination['local'] != true) {
+      final eligible = rows.where(isMediaRow).toList();
+      if (eligible.isEmpty) throw StateError('所选内容没有可上传的图片或视频');
       await addUploads(
         false,
-        supplied: rows
+        skippedCount: rows.length - eligible.length,
+        supplied: eligible
             .map(
               (r) => FolderVideo(
                 uri: '${r['uri']}',
@@ -602,9 +635,9 @@ class _TransferHomeState extends State<TransferHome> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(local ? (move ? '移动本机视频' : '复制本机视频') : '下载到本机'),
+        title: Text(local ? (move ? '移动本机文件' : '复制本机文件') : '下载到本机'),
         content: Text(
-          '${rows.length} 个视频 → ${destination['label']}\n${move ? '校验副本成功后删除源视频，非视频文件保留。' : '同名视频会自动改名。'}',
+          '${rows.length} 个文件 · ${bytes(rows.fold<num>(0, (n, r) => n + (r['size_bytes'] as num? ?? r['size'] as num? ?? 0)))} → ${destination['label']}\n${move ? '校验副本成功后删除所选源文件。' : '同名文件会自动改名。'}',
         ),
         actions: [
           TextButton(
@@ -643,6 +676,110 @@ class _TransferHomeState extends State<TransferHome> {
     if (mounted) setState(() => tab = 1);
   }
 
+  Future<void> addArchiveTask(
+    List<Map<String, dynamic>> rows,
+    Map<String, dynamic> destination,
+    bool move,
+  ) async {
+    final source = Map<String, dynamic>.from(
+      destination['archive_source'] as Map,
+    );
+    final summary = await const MethodChannel('imagefind/saf')
+        .invokeMapMethod<String, dynamic>('archiveInspect', {
+          'archive_id': source['archive_id'],
+          'paths': rows.map((r) => r['archive_path']).toList(),
+          'password': await TransferApi.storage.read(
+            key: 'archive_password:${source['archive_id']}',
+          ),
+        });
+    if (!mounted) return;
+    String conflict = 'rename';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(move ? '剪切压缩包内容' : '解压复制'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${rows.length} 项 → ${destination['label']}'),
+              Text(
+                '${summary?['files'] ?? 0} 个文件 · ${bytes((summary?['size'] as num?) ?? 0)}',
+              ),
+              if (destination['local'] != true)
+                Text(
+                  '导入 ${summary?['media'] ?? 0} 个媒体，跳过 ${summary?['skipped'] ?? 0} 个其他文件',
+                ),
+              if (destination['local'] != true &&
+                  (summary?['skipped'] as num? ?? 0) > 0)
+                ExpansionTile(
+                  title: const Text('查看跳过项'),
+                  children: [
+                    for (final name
+                        in (summary?['skipped_names'] as List? ?? []))
+                      Text('$name'),
+                  ],
+                ),
+              Text(
+                destination['local'] == true
+                    ? '保留所有普通文件和空目录。'
+                    : '仅导入图片和视频；其他文件保留在原包。',
+              ),
+              if (move) const Text('目标校验成功后修改原包。失败或跳过项保留，原包备份保留在同目录。'),
+              DropdownButtonFormField<String>(
+                initialValue: conflict,
+                decoration: const InputDecoration(labelText: '本机同名文件'),
+                items: const [
+                  DropdownMenuItem(value: 'rename', child: Text('自动重命名')),
+                  DropdownMenuItem(value: 'skip', child: Text('跳过')),
+                ],
+                onChanged: (value) =>
+                    update(() => conflict = value ?? 'rename'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('加入任务'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    await command(
+      'add',
+      extra: {
+        'tasks': [
+          {
+            'id': taskId(),
+            'kind': 'archive',
+            'name': '${source['archive_name']} · ${rows.length} 项',
+            'size': 0,
+            'archive_id': source['archive_id'],
+            'archive_paths': rows.map((r) => r['archive_path']).toList(),
+            'target_local': destination['local'] == true,
+            'target_uri': destination['uri'],
+            'collection_id': destination['collection_id'],
+            'collection_parent_id': destination['parent_id'],
+            'destination_label': destination['label'],
+            'move': move,
+            'conflict': conflict,
+            'cellular': cellular,
+          },
+        ],
+      },
+    );
+    await host.invokeMethod<void>('schedule');
+    if (mounted) setState(() => tab = 1);
+  }
+
   Future<void> addDownload(Map<String, dynamic> file) async {
     await const MethodChannel(
       'imagefind/transfer_permissions',
@@ -671,10 +808,13 @@ class _TransferHomeState extends State<TransferHome> {
         source = File(task['download_path'] as String);
     final copy = await source.copy('${temp.path}/${task['name']}');
     try {
-      await const MethodChannel('imagefind/saf').invokeMethod<dynamic>(
-        'saveDocument',
-        {'path': copy.path, 'filename': task['name'], 'mime': 'video/*'},
-      );
+      await const MethodChannel(
+        'imagefind/saf',
+      ).invokeMethod<dynamic>('saveDocument', {
+        'path': copy.path,
+        'filename': task['name'],
+        'mime': fileMime('${task['name']}'),
+      });
     } finally {
       if (await copy.exists()) await copy.delete();
     }
@@ -729,7 +869,7 @@ class _TransferHomeState extends State<TransferHome> {
       actions: [
         if (tab == 0)
           IconButton(
-            tooltip: '保留的本地视频',
+            tooltip: '保留的本地文件',
             icon: const Icon(Icons.download_done),
             onPressed: () => perform(retainedDownloads),
           ),
@@ -885,7 +1025,7 @@ class _TransferHomeState extends State<TransferHome> {
                       );
                   },
             icon: const Icon(Icons.upload),
-            label: const Text('上传视频'),
+            label: const Text('上传媒体'),
           )
         : null,
     bottomNavigationBar: NavigationBar(
@@ -933,7 +1073,7 @@ class _TransferHomeState extends State<TransferHome> {
             key: ValueKey('search:$collectionId:$parentId'),
             decoration: const InputDecoration(
               prefixIcon: Icon(Icons.search),
-              hintText: '搜索当前媒体库视频',
+              hintText: '搜索当前媒体库媒体',
             ),
             onChanged: (value) {
               searchTimer?.cancel();
@@ -1056,10 +1196,12 @@ class _TransferHomeState extends State<TransferHome> {
         nodes.addAll(
           (page['items'] as List)
               .map((e) => Map<String, dynamic>.from(e as Map))
-              .where((e) => e['kind'] != 'video'),
+              .where(isDirectoryRow),
         );
         if (page['more'] != true ||
-            (page['items'] as List).any((e) => e['kind'] == 'video'))
+            (page['items'] as List).any(
+              (e) => isMediaRow(Map<String, dynamic>.from(e as Map)),
+            ))
           break;
         offset = (page['next_offset'] as num).toInt();
       }
@@ -1129,10 +1271,10 @@ class _TransferHomeState extends State<TransferHome> {
     await showDialog<void>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('保留的本地视频'),
+        title: const Text('保留的本地文件'),
         children: [
           if (saved.isEmpty)
-            const Padding(padding: EdgeInsets.all(24), child: Text('暂无保留的视频')),
+            const Padding(padding: EdgeInsets.all(24), child: Text('暂无保留的文件')),
           for (final file in saved)
             ListTile(
               title: Text(
@@ -1173,11 +1315,11 @@ class _TransferHomeState extends State<TransferHome> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text('运行中的任务会停止，临时文件会清理。云盘视频保留。'),
+              const Text('运行中的任务会停止，临时文件会清理。云盘原件保留。'),
               if (hasLocal)
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('同时删除已下载的本地视频'),
+                  title: const Text('同时删除已下载的本地文件'),
                   subtitle: const Text('不勾选可从“保留的本地视频”导出'),
                   value: deleteLocal,
                   onChanged: (v) => update(() => deleteLocal = v == true),
@@ -1214,21 +1356,100 @@ class _TransferHomeState extends State<TransferHome> {
       });
   }
 
+  Future<void> clearHistory(List<String> keys) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('清空 ${keys.length} 条传输历史'),
+        content: const Text('保留仍需处理的任务、下载好的本地文件和云盘视频。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('清空历史'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final result = await host.invokeMapMethod<String, dynamic>('command', {
+      'action': 'clearHistory',
+      'keys': keys,
+    });
+    await host.invokeMethod<void>('schedule');
+    if (mounted)
+      setState(() {
+        notice =
+            '已清除 ${result?['cleared'] ?? 0} 条，后台待清理 ${result?['pending'] ?? 0} 条';
+      });
+  }
+
   Widget taskPage() {
-    final tasks = orderedTasks(this.tasks);
-    if (tasks.isEmpty)
-      return empty(Icons.swap_vert, '还没有传输任务', '从文件页上传视频，或下载库中的视频到手机。');
+    final tasks = orderedTasks(this.tasks).where((task) {
+      final status = task['status'];
+      final completed = {
+        'completed',
+        'registered',
+        'deduplicated',
+        'cancelled',
+      }.contains(status);
+      final attention =
+          {
+            'failed',
+            'paused',
+            'login_required',
+            'waiting_wifi',
+            'offline',
+          }.contains(status) ||
+          task['organization_error'] != null;
+      return taskFilter == 'all' ||
+          (taskFilter == 'done' && completed && !attention) ||
+          (taskFilter == 'attention' && attention) ||
+          (taskFilter == 'active' && !completed && !attention);
+    }).toList();
+    final history = tasks
+        .where(clearableTransferHistory)
+        .map((row) => row['id'] as String)
+        .toList();
+    if (this.tasks.isEmpty)
+      return empty(Icons.swap_vert, '还没有传输任务', '从文件页传输图片、视频或压缩包中的文件。');
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Row(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Expanded(
-                child: Text(
-                  '${tasks.length} 项任务',
-                  style: Theme.of(context).textTheme.titleMedium,
+              for (final filter in const {
+                'all': '全部',
+                'active': '进行中',
+                'attention': '待处理',
+                'done': '已完成',
+              }.entries)
+                ChoiceChip(
+                  label: Text(filter.value),
+                  selected: taskFilter == filter.key,
+                  onSelected: (_) => setState(() {
+                    taskFilter = filter.key;
+                    selectedTasks.clear();
+                  }),
                 ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Wrap(
+            spacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                '${tasks.length} 项任务',
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               if (selectingTasks) ...[
                 TextButton(
@@ -1257,6 +1478,13 @@ class _TransferHomeState extends State<TransferHome> {
                 }),
                 child: Text(selectingTasks ? '取消选择' : '选择'),
               ),
+              if (!selectingTasks && history.isNotEmpty)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => perform(() => clearHistory(history)),
+                  child: const Text('清空历史'),
+                ),
               if (!selectingTasks)
                 TextButton.icon(
                   onPressed: () => perform(() => command('pauseAll')),
@@ -1287,6 +1515,8 @@ class _TransferHomeState extends State<TransferHome> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (task['result_message'] != null)
+                      Text('${task['result_message']}'),
                     Row(
                       children: [
                         if (selectingTasks)
@@ -1317,10 +1547,54 @@ class _TransferHomeState extends State<TransferHome> {
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                         ),
+                        if (task['result_message'] != null)
+                          const SizedBox(width: 4),
                         if (status != 'deleting')
                           PopupMenuButton<String>(
                             tooltip: '任务操作',
                             onSelected: (action) => perform(() async {
+                              if (action == 'archivePassword') {
+                                final controller = TextEditingController();
+                                final password = await showDialog<String>(
+                                  context: context,
+                                  builder: (context) => AlertDialog(
+                                    title: const Text('修改解压密码'),
+                                    content: TextField(
+                                      controller: controller,
+                                      obscureText: true,
+                                      enableSuggestions: false,
+                                      autocorrect: false,
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(context),
+                                        child: const Text('取消'),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () => Navigator.pop(
+                                          context,
+                                          controller.text,
+                                        ),
+                                        child: const Text('保存并重试'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                controller.dispose();
+                                if (password != null) {
+                                  await TransferApi.storage.write(
+                                    key:
+                                        'archive_password:${task['archive_id']}',
+                                    value: password,
+                                  );
+                                  await command(
+                                    'resume',
+                                    extra: {'key': task['id']},
+                                  );
+                                  await host.invokeMethod<void>('schedule');
+                                }
+                                return;
+                              }
                               if (action == 'target') {
                                 await documents.resolveSupport();
                                 final uri = await documents.pickDirectory();
@@ -1356,6 +1630,12 @@ class _TransferHomeState extends State<TransferHome> {
                                 await host.invokeMethod<void>('schedule');
                             }),
                             itemBuilder: (_) => [
+                              if (task['kind'] == 'archive' &&
+                                  {'failed', 'paused'}.contains(status))
+                                const PopupMenuItem(
+                                  value: 'archivePassword',
+                                  child: Text('修改解压密码'),
+                                ),
                               if (task['target_uri'] != null &&
                                   {'failed', 'paused'}.contains(status))
                                 const PopupMenuItem(
@@ -1423,6 +1703,12 @@ class _TransferHomeState extends State<TransferHome> {
                       ),
                     if (task['destination_label'] != null)
                       Text('所属目录：${task['destination_label']}'),
+                    if (task['organization_status'] == 'completed' &&
+                        task['collection_id'] != null)
+                      const Text('已归入合集'),
+                    if (task['organization_status'] == 'pending' &&
+                        task['kind'] == 'upload')
+                      const Text('等待入库或归属确认'),
                     if (task['organization_error'] != null)
                       Text('${task['organization_error']}'),
                     if (task['existing_path'] != null)
@@ -1481,165 +1767,191 @@ class _TransferHomeState extends State<TransferHome> {
     padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
     children: [
       const TransferAwakeTile(),
-      Text('系统连接', style: Theme.of(context).textTheme.titleLarge),
-      Text('系统：$systemConnection'),
-      TextButton(
-        onPressed: validating ? null : validateConnections,
-        child: const Text('重试连接'),
-      ),
-      const SizedBox(height: 8),
-      const SizedBox(height: 16),
-      TextField(
-        controller: server,
-        keyboardType: TextInputType.url,
-        autocorrect: false,
-        decoration: const InputDecoration(
-          labelText: '系统地址',
-          hintText: 'https://nas.example.com',
-          border: OutlineInputBorder(),
-        ),
-      ),
-      const SizedBox(height: 12),
-      TextField(
-        controller: password,
-        obscureText: true,
-        enableSuggestions: false,
-        autocorrect: false,
-        decoration: const InputDecoration(
-          labelText: '系统密码',
-          border: OutlineInputBorder(),
-        ),
-      ),
-      const SizedBox(height: 12),
-      FilledButton(
-        onPressed: busy
-            ? null
-            : () => perform(() async {
-                await api.login(
-                  server.text,
-                  password.text,
-                  beforeServerChange: clearBinding,
-                );
-                server.text = api.root;
-                systemConnection = '已连接';
-                await loadLibraries();
-                await command('refresh');
-              }, success: '系统已登录'),
-        child: const Text('登录系统'),
-      ),
-      TextButton(
-        onPressed: busy
-            ? null
-            : () => perform(() async {
-                await TransferApi.storage.delete(key: 'transfer_login');
-                password.clear();
-              }, success: '已忘记保存的密码，当前登录仍有效'),
-        child: const Text('忘记保存的密码'),
-      ),
-      TextButton(
-        onPressed: busy
-            ? null
-            : () => perform(() async {
-                await clearBinding();
-                await api.logout();
-                password.clear();
-                systemConnection = '尚未登录';
-                libraries = [];
-                selectedSource = '';
-              }, success: '已退出系统，传输进度保留'),
-        child: const Text('退出系统'),
-      ),
-      const SizedBox(height: 28),
-      Text('中国移动云盘', style: Theme.of(context).textTheme.titleLarge),
-      Text(
-        '移动云盘：$cloudConnection${cloudAccount.isEmpty ? '' : ' · $cloudAccount'}',
-      ),
-      const SizedBox(height: 8),
-      const SizedBox(height: 12),
-      OutlinedButton.icon(
-        onPressed: busy
-            ? null
-            : () => perform(() async {
-                final auth = await const MethodChannel(
-                  'imagefind/cloud_login',
-                ).invokeMethod<String>('login139');
-                if (auth != null) await loginCloud(auth);
-              }, success: '移动云盘登录流程已结束'),
-        icon: const Icon(Icons.login),
-        label: const Text('打开移动云盘登录'),
-      ),
       ExpansionTile(
-        title: const Text('使用已有授权'),
+        key: const PageStorageKey('system-connection'),
+        initiallyExpanded: api.session.isEmpty,
+        title: const Text('系统连接'),
+        subtitle: Text(systemConnection),
         tilePadding: EdgeInsets.zero,
         children: [
+          Text('系统：$systemConnection'),
+          TextButton(
+            onPressed: validating ? null : validateConnections,
+            child: const Text('重试连接'),
+          ),
+          const SizedBox(height: 8),
+          const SizedBox(height: 16),
           TextField(
-            controller: authorization,
+            controller: server,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              labelText: '系统地址',
+              hintText: 'https://nas.example.com',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: password,
             obscureText: true,
             enableSuggestions: false,
             autocorrect: false,
             decoration: const InputDecoration(
-              labelText: '网页请求中的 Basic 授权',
-              helperText: '网页登录无法自动识别时使用',
+              labelText: '系统密码',
               border: OutlineInputBorder(),
             ),
+          ),
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => perform(() async {
+                    await api.login(
+                      server.text,
+                      password.text,
+                      beforeServerChange: clearBinding,
+                    );
+                    server.text = api.root;
+                    systemConnection = '已连接';
+                    await loadLibraries();
+                    await command('refresh');
+                  }, success: '系统已登录'),
+            child: const Text('登录系统'),
           ),
           TextButton(
             onPressed: busy
                 ? null
-                : () => perform(
-                    () => loginCloud(authorization.text),
-                    success: '网盘授权已验证',
-                  ),
-            child: const Text('验证授权'),
+                : () => perform(() async {
+                    await TransferApi.storage.delete(key: 'transfer_login');
+                    password.clear();
+                  }, success: '已忘记保存的密码，当前登录仍有效'),
+            child: const Text('忘记保存的密码'),
           ),
+          TextButton(
+            onPressed: busy
+                ? null
+                : () => perform(() async {
+                    await clearBinding();
+                    await api.logout();
+                    password.clear();
+                    systemConnection = '尚未登录';
+                    libraries = [];
+                    selectedSource = '';
+                  }, success: '已退出系统，传输进度保留'),
+            child: const Text('退出系统'),
+          ),
+          const SizedBox(height: 28),
         ],
       ),
-      const SizedBox(height: 20),
-      Text('绑定媒体库目录', style: Theme.of(context).textTheme.titleLarge),
-      const SizedBox(height: 12),
-      DropdownButtonFormField<String>(
-        key: ValueKey(selectedSource),
-        initialValue: selectedSource.isEmpty ? null : selectedSource,
-        decoration: const InputDecoration(
-          labelText: '系统媒体库',
-          border: OutlineInputBorder(),
+      ExpansionTile(
+        key: const PageStorageKey('cloud-connection'),
+        initiallyExpanded: api.session.isNotEmpty && cloudAccount.isEmpty,
+        title: const Text('中国移动云盘'),
+        subtitle: Text(
+          '$cloudConnection${cloudAccount.isEmpty ? '' : ' · $cloudAccount'}',
         ),
-        items: libraries
-            .map(
-              (e) => DropdownMenuItem(
-                value: e['source_id'] as String,
-                child: Text('${e['name']}'),
+        tilePadding: EdgeInsets.zero,
+        children: [
+          Text(
+            '移动云盘：$cloudConnection${cloudAccount.isEmpty ? '' : ' · $cloudAccount'}',
+          ),
+          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: busy
+                ? null
+                : () => perform(() async {
+                    final auth = await const MethodChannel(
+                      'imagefind/cloud_login',
+                    ).invokeMethod<String>('login139');
+                    if (auth != null) await loginCloud(auth);
+                  }, success: '移动云盘登录流程已结束'),
+            icon: const Icon(Icons.login),
+            label: const Text('打开移动云盘登录'),
+          ),
+          ExpansionTile(
+            title: const Text('使用已有授权'),
+            tilePadding: EdgeInsets.zero,
+            children: [
+              TextField(
+                controller: authorization,
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: '网页请求中的 Basic 授权',
+                  helperText: '网页登录无法自动识别时使用',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            )
-            .toList(),
-        onChanged: busy
-            ? null
-            : (v) async {
-                setState(() => selectedSource = v ?? '');
-                await saveSelection();
-              },
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => perform(
+                        () => loginCloud(authorization.text),
+                        success: '网盘授权已验证',
+                      ),
+                child: const Text('验证授权'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+        ],
       ),
-      const SizedBox(height: 12),
-      OutlinedButton.icon(
-        onPressed: busy ? null : () => perform(pickCloudDirectory),
-        icon: const Icon(Icons.folder_open),
-        label: Text('网盘目录：$cloudRootName'),
+      ExpansionTile(
+        key: const PageStorageKey('library-connection'),
+        initiallyExpanded: binding.isEmpty && api.session.isNotEmpty,
+        title: const Text('绑定媒体库目录'),
+        subtitle: Text(binding.isEmpty ? '尚未绑定' : '${binding['name']}'),
+        tilePadding: EdgeInsets.zero,
+        children: [
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: ValueKey(selectedSource),
+            initialValue: selectedSource.isEmpty ? null : selectedSource,
+            decoration: const InputDecoration(
+              labelText: '系统媒体库',
+              border: OutlineInputBorder(),
+            ),
+            items: libraries
+                .map(
+                  (e) => DropdownMenuItem(
+                    value: e['source_id'] as String,
+                    child: Text('${e['name']}'),
+                  ),
+                )
+                .toList(),
+            onChanged: busy
+                ? null
+                : (v) async {
+                    setState(() => selectedSource = v ?? '');
+                    await saveSelection();
+                  },
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => perform(pickCloudDirectory),
+            icon: const Icon(Icons.folder_open),
+            label: Text('网盘目录：$cloudRootName'),
+          ),
+          if (cloudAccount.isNotEmpty) Text('验证账号：$cloudAccount'),
+          if (selectedSource.isNotEmpty &&
+              libraries.any((e) => e['source_id'] == selectedSource))
+            Text(
+              '服务端目标：/${libraries.firstWhere((e) => e['source_id'] == selectedSource)['physical_root']}',
+            ),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () => perform(bindLibrary, success: '目录绑定成功，可以开始传输'),
+            child: Text(pendingBinding ? '继续验证目录' : '验证并绑定目录'),
+          ),
+          if (binding.isNotEmpty)
+            Text('当前绑定：${binding['name']} → ${binding['cloud_root_name']}'),
+          const SizedBox(height: 20),
+        ],
       ),
-      if (cloudAccount.isNotEmpty) Text('验证账号：$cloudAccount'),
-      if (selectedSource.isNotEmpty &&
-          libraries.any((e) => e['source_id'] == selectedSource))
-        Text(
-          '服务端目标：/${libraries.firstWhere((e) => e['source_id'] == selectedSource)['physical_root']}',
-        ),
-      FilledButton(
-        onPressed: busy
-            ? null
-            : () => perform(bindLibrary, success: '目录绑定成功，可以开始传输'),
-        child: Text(pendingBinding ? '继续验证目录' : '验证并绑定目录'),
-      ),
-      if (binding.isNotEmpty)
-        Text('当前绑定：${binding['name']} → ${binding['cloud_root_name']}'),
-      const SizedBox(height: 20),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('新任务允许移动数据'),
@@ -1649,6 +1961,30 @@ class _TransferHomeState extends State<TransferHome> {
           await host.invokeMethod<void>('setDefaultCellular', value);
           if (mounted) setState(() => cellular = value);
         },
+      ),
+      TextButton.icon(
+        onPressed: busy
+            ? null
+            : () => perform(() async {
+                final keep = tasks
+                    .where(
+                      (t) =>
+                          t['archive_id'] != null &&
+                          !{'completed', 'cancelled'}.contains(t['status']) &&
+                          t['archive_group_completed'] != true,
+                    )
+                    .map((t) => t['archive_id'])
+                    .toSet()
+                    .toList();
+                final removed = await const MethodChannel(
+                  'imagefind/saf',
+                ).invokeListMethod<String>('archiveClearCache', {'keep': keep});
+                for (final id in removed ?? <String>[]) {
+                  await TransferApi.storage.delete(key: 'archive_password:$id');
+                }
+              }, success: '已清理压缩包预览及已完成任务缓存，待处理任务保留'),
+        icon: const Icon(Icons.cleaning_services_outlined),
+        label: const Text('清理压缩包缓存'),
       ),
       const Divider(),
       TextButton(

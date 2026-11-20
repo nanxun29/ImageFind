@@ -54,3 +54,23 @@ python tools/create-vector-index.py --postgres-conf /path/to/postgres-client.con
 
 上线后需以真实模型和当前库对比冷/热查询、有无后台索引时的分阶段耗时及召回。
 手机闪退仍待实机验证；本地测试只能证明已消除一次性加载和布局大量人物的结构性问题。
+
+## 当前版本的性能复测
+
+先从当前 NAS 的 PostgreSQL 读取 pgvector 版本、画面向量按维度的行数、HNSW 索引的 `indisvalid` 和定义。分别对无来源条件和代表性来源条件的真实向量查询跑 `EXPLAIN (ANALYZE, BUFFERS)`。带 `ANALYZE` 的计划会实际执行查询，宜串行采样。缺少有效索引时沿用前述并发迁移工具，保留迁移前后的计划和结果。
+
+使用同一组查询保存为 JSON 数组，每个元素使用 `POST /api/v1/search` 的请求格式。测试集应包含文字、图片、有无来源筛选。图片用同一令牌上传并在有效期内使用返回的 `image_id`。从环境变量提供 `IMAGEFIND_BENCHMARK_TOKEN`，每组重复运行相同次数。
+
+```sh
+python tools/benchmark-search.py --base-url "$IMAGEFIND_URL" --cases search-cases.json --label warm --repeat 20
+python tools/benchmark-search.py --base-url "$IMAGEFIND_URL" --cases search-cases.json --label indexing --repeat 20
+python tools/benchmark-search.py --base-url "$IMAGEFIND_URL" --cases search-cases.json --label warm --mode task --repeat 20
+```
+
+冷启动样本在已知推理进程空闲退出后采集，每轮冷启动只发一个测试请求。脚本输出每个用例的 P50/P95 和结果前 20 个片段 ID。后台模式分别记录提交与结果可用时间，后者含轮询间隔。对应服务日志使用 `search_timing`、`search_request`、`search_task_submit_ms`、`search_task_timing`。按用例记录索引回退次数与精确向量查询的 Top‑20 交集，筛选条件按真实来源核对。以热点 P95 下降、测试集向量召回至少 95% 为优化验收。
+
+## Android 真机复测
+
+使用同一发布构建在两台真机分别测播放、上传、下载和并行场景。固定亮度、网络、片源和时长，交替测原画与 720p、普通与加密来源、冷机与持续运行。播放器信息包含 Android 解码路径和首帧后的丢帧采样。用 Android 系统跟踪记录热状态、CPU、帧时和 I/O，用传输中心记录吞吐、重试和断点位置。
+
+重点核对两项并发策略。播放中或中度热压力下将共享传输名额降到一个，已有两路传输时从保留的进度重新调度。严重热压力下停止传输，保持服务端已确认的上传分块和本地下载偏移，稳定降温 30 秒后继续。用户手动暂停的任务在降温后应继续保持暂停。

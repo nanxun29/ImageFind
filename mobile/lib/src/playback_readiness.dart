@@ -10,11 +10,18 @@ class PlaybackReadiness {
     required this.onReady,
     required this.onTimeout,
     bool play = true,
+    Duration start = Duration.zero,
     Duration deadline = const Duration(seconds: 18),
   }) : _play = play {
     _positions = positions.listen((value) {
-      if (value == Duration.zero) _reset = true;
-      if (_reset && value > Duration.zero) _progress = true;
+      if (start == Duration.zero) {
+        if (value == Duration.zero) _reset = true;
+        if (_reset && value > Duration.zero) _progress = true;
+      } else if (value > Duration.zero &&
+          (value - start).inMilliseconds.abs() <= 500) {
+        _reset = true;
+        _progress = true;
+      }
       _check();
     });
     _durations = durations.listen((value) {

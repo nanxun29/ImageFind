@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import hashlib
 import logging
 import os
 import sqlite3
@@ -17,6 +18,7 @@ logger = logging.getLogger(__name__)
 JobHandler = Callable[[str, dict], Awaitable[None]]
 
 JOB_LANES = {
+    "search_request": "search",
     "hash_media": "scan",
     "index_video": "ai",
     "suggest_tags": "ai",
@@ -33,7 +35,7 @@ JOB_LANES = {
 }
 LANE_KINDS = {
     lane: frozenset(kind for kind, value in JOB_LANES.items() if value == lane)
-    for lane in ("ai", "transfer", "download", "scan", "cover")
+    for lane in ("ai", "transfer", "download", "scan", "cover", "search")
 }
 
 
@@ -267,6 +269,51 @@ class JobQueue:
             item["video_title"] = titles.get(item.get("video_id")) or None
         return items
 
+    @staticmethod
+    def _same_task(left: str, right: str) -> str:
+        return (
+            f"(({left}.dedupe_key IS NOT NULL AND {left}.dedupe_key={right}.dedupe_key) OR "
+            f"(({left}.dedupe_key IS NULL OR {left}.dedupe_key LIKE 'retry:%') AND "
+            f"({right}.dedupe_key IS NULL OR {right}.dedupe_key LIKE 'retry:%') AND "
+            f"{left}.kind={right}.kind AND {left}.payload_json={right}.payload_json))"
+        )
+
+    @classmethod
+    def _current_failure(cls, alias: str) -> str:
+        return (
+            f"{alias}.status='failed' AND ({alias}.kind<>'index_video' OR NOT EXISTS ("
+            f"SELECT 1 FROM job_resources jr JOIN videos v ON v.id=jr.resource_id "
+            f"WHERE jr.job_id={alias}.id AND jr.resource_type='video' AND v.available=0)) "
+            "AND NOT EXISTS (SELECT 1 FROM jobs newer "
+            f"WHERE newer.id<>{alias}.id AND {cls._same_task(alias, 'newer')} AND "
+            f"(newer.status IN ('queued','running') OR "
+            f"(newer.created_at,newer.id)>({alias}.created_at,{alias}.id)))"
+        )
+
+    def queue_counts(self) -> dict:
+        with self.db.read() as conn:
+            counts = {}
+            for lane in ("ai", "scan"):
+                kinds = sorted(LANE_KINDS[lane])
+                marks = ",".join("?" for _ in kinds)
+                row = conn.execute(
+                    "SELECT count(*) FILTER (WHERE status='running') AS running,"
+                    "count(*) FILTER (WHERE status='queued') AS queued,"
+                    f"count(*) FILTER (WHERE {self._current_failure('jobs')}) AS failed "
+                    f"FROM jobs WHERE kind IN ({marks}) AND status IN ('queued','running','failed')",
+                    kinds,
+                ).fetchone()
+                counts[lane] = dict(row)
+            return counts
+
+    def clear_queue_failures(self, lane: str) -> int:
+        kinds = sorted(LANE_KINDS[lane])
+        marks = ",".join("?" for _ in kinds)
+        with self.db.transaction() as conn:
+            return conn.execute(
+                f"DELETE FROM jobs WHERE status='failed' AND kind IN ({marks})", kinds
+            ).rowcount
+
     def list(
         self,
         limit: int = 100,
@@ -277,10 +324,20 @@ class JobQueue:
         statuses: Iterable[str] | None = None,
         query: str | None = None,
         sort: str | None = None,
+        worklist: bool = False,
+        allowed_kinds: frozenset[str] | None = None,
     ) -> list[dict]:
         filters: list[str] = []
         parameters: list[object] = []
         kinds = lane_kinds(lane, lanes)
+        filters.append("kind<>'search_request'")
+        if worklist:
+            filters.append(f"(status IN ('queued','running') OR ({self._current_failure('jobs')}))")
+        if allowed_kinds is not None:
+            kinds = allowed_kinds if kinds is None else kinds & allowed_kinds
+        if kinds == frozenset():
+            filters.append("1=0")
+            kinds = None
         if kinds is not None:
             placeholders = ",".join("?" for _ in kinds)
             filters.append(f"kind IN ({placeholders})")
@@ -314,12 +371,22 @@ class JobQueue:
         statuses: Iterable[str] | None = None,
         query: str | None = None,
         sort: str | None = None,
+        worklist: bool = False,
+        allowed_kinds: frozenset[str] | None = None,
     ) -> dict:
         page = max(1, page)
         page_size = min(max(page_size, 1), 50)
         filters: list[str] = []
         parameters: list[str] = []
         kinds = lane_kinds(lane, lanes)
+        filters.append("kind<>'search_request'")
+        if worklist:
+            filters.append(f"(status IN ('queued','running') OR ({self._current_failure('jobs')}))")
+        if allowed_kinds is not None:
+            kinds = allowed_kinds if kinds is None else kinds & allowed_kinds
+        if kinds == frozenset():
+            filters.append("1=0")
+            kinds = None
         if kinds is not None:
             placeholders = ",".join("?" for _ in kinds)
             filters.append(f"kind IN ({placeholders})")
@@ -343,7 +410,9 @@ class JobQueue:
             ).fetchone()
             total = int(counts["total"])
             terminal_count = int(counts["terminal_count"])
-            retryable_failed_count = len(self._retryable_failed_rows(conn, lane=lane, lanes=lanes, query=query))
+            retryable_failed_count = len(
+                self._retryable_failed_rows(conn, lane=lane, lanes=lanes, query=query, allowed_kinds=allowed_kinds)
+            )
             pages = max(1, (total + page_size - 1) // page_size)
             page = min(page, pages)
             rows = conn.execute(
@@ -371,10 +440,17 @@ class JobQueue:
         lanes: Iterable[str] | None = None,
         query: str | None = None,
         lock: bool = False,
+        allowed_kinds: frozenset[str] | None = None,
     ):
         filters = ["j.status='failed'"]
         parameters: list[object] = []
         kinds = lane_kinds(lane, lanes)
+        filters.append("j.kind<>'search_request'")
+        if allowed_kinds is not None:
+            kinds = allowed_kinds if kinds is None else kinds & allowed_kinds
+        if kinds == frozenset():
+            filters.append("1=0")
+            kinds = None
         if kinds is not None:
             placeholders = ",".join("?" for _ in kinds)
             filters.append(f"j.kind IN ({placeholders})")
@@ -382,13 +458,7 @@ class JobQueue:
         search_filters, search_parameters = job_search_filters(query, alias="j")
         filters.extend(search_filters)
         parameters.extend(search_parameters)
-        filters.append(
-            "NOT EXISTS(SELECT 1 FROM jobs newer WHERE newer.id<>j.id AND "
-            "((j.dedupe_key IS NOT NULL AND newer.dedupe_key=j.dedupe_key) OR "
-            "(j.dedupe_key IS NULL AND newer.dedupe_key IS NULL AND newer.kind=j.kind "
-            "AND newer.payload_json=j.payload_json)) AND "
-            "(newer.status IN ('queued','running') OR newer.created_at>j.created_at))"
-        )
+        filters.append(self._current_failure("j"))
         suffix = " FOR UPDATE OF j SKIP LOCKED" if lock else ""
         rows = conn.execute(
             "SELECT j.id,j.kind,j.payload_json,j.dedupe_key,j.priority,j.created_at FROM jobs j WHERE "
@@ -407,7 +477,8 @@ class JobQueue:
                 result.append((row, payload))
         return result
 
-    def retry_failed(self, *, lane: str | None = None, lanes: Iterable[str] | None = None) -> dict:
+    def retry_failed(self, *, lane: str | None = None, lanes: Iterable[str] | None = None,
+                     allowed_kinds: frozenset[str] | None = None) -> dict:
         """Retry the latest unresolved failure for each logical task."""
 
         selected = [name for name in (lanes or ()) if name in LANE_KINDS]
@@ -417,13 +488,13 @@ class JobQueue:
             raise ValueError("未知的后台任务通道")
         retried_ids: list[str] = []
         with self.db.transaction() as conn:
-            rows = self._retryable_failed_rows(conn, lane=lane, lanes=selected, lock=True)
+            rows = self._retryable_failed_rows(conn, lane=lane, lanes=selected, lock=True, allowed_kinds=allowed_kinds)
             for row, payload in rows:
                 retried_ids.append(
                     self.enqueue(
                         row["kind"],
                         payload,
-                        dedupe_key=row["dedupe_key"] or f"bulk-retry:{row['id']}",
+                        dedupe_key=self._retry_key(row, payload),
                         priority=int(row["priority"]),
                         connection=conn,
                     )
@@ -435,27 +506,41 @@ class JobQueue:
             "job_ids": retried_ids,
         }
 
-    def retry(self, job_id: str) -> str:
-        """Create a new queued attempt while preserving the failed job record."""
+    @staticmethod
+    def _retry_key(row, payload: dict) -> str:
+        if row["dedupe_key"]:
+            return row["dedupe_key"]
+        identity = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return f"retry:{row['kind']}:{hashlib.sha256(identity.encode()).hexdigest()}"
 
-        with self.db.read() as conn:
-            row = conn.execute(
-                "SELECT kind,payload_json,dedupe_key,status,priority FROM jobs WHERE id=?",
+    def retry(self, job_id: str) -> str:
+        with self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id=? FOR UPDATE", (job_id,)).fetchone()
+            if row is None:
+                raise KeyError(job_id)
+            if row["status"] != "failed" or row["kind"] not in self.handlers:
+                raise ValueError("该任务当前不可重试")
+            try:
+                payload = json.loads(row["payload_json"])
+            except (TypeError, ValueError):
+                raise ValueError("原任务参数损坏，无法重试") from None
+            if not isinstance(payload, dict):
+                raise ValueError("原任务参数损坏，无法重试")
+            newer = conn.execute(
+                f"SELECT newer.id,newer.status FROM jobs j JOIN jobs newer ON {self._same_task('j', 'newer')} "
+                "WHERE j.id=? AND newer.id<>j.id AND (newer.status IN ('queued','running') "
+                "OR (newer.created_at,newer.id)>(j.created_at,j.id)) "
+                "ORDER BY (newer.status IN ('queued','running')) DESC,newer.created_at DESC,newer.id DESC LIMIT 1",
                 (job_id,),
             ).fetchone()
-        if row is None:
-            raise KeyError(job_id)
-        if row["status"] != "failed":
-            raise ValueError("只有失败的后台任务可以重试")
-        if row["kind"] not in self.handlers:
-            raise ValueError("该任务类型当前不可重试")
-        try:
-            payload = json.loads(row["payload_json"])
-        except (TypeError, json.JSONDecodeError) as exc:
-            raise ValueError("原任务参数损坏，无法重试") from exc
-        if not isinstance(payload, dict):
-            raise ValueError("原任务参数损坏，无法重试")
-        return self.enqueue(row["kind"], payload, dedupe_key=row["dedupe_key"], priority=int(row["priority"]))
+            if newer:
+                if newer["status"] in {"queued", "running"}:
+                    return newer["id"]
+                raise ValueError("该失败已被后续任务取代")
+            return self.enqueue(
+                row["kind"], payload, dedupe_key=self._retry_key(row, payload),
+                priority=int(row["priority"]), connection=conn,
+            )
 
     def update(self, job_id: str, progress: float, message: str = "") -> None:
         value = min(max(progress, 0), 1)
@@ -833,6 +918,7 @@ class JobQueue:
         scope: str = "terminal",
         older_than_days: int | None = None,
         dry_run: bool = False,
+        allowed_kinds: frozenset[str] | None = None,
     ) -> dict:
         """按范围清理终态任务（dry_run 时只预览，job_ids 最多 50 条）。
 
@@ -848,8 +934,12 @@ class JobQueue:
         if statuses is None:
             raise ValueError(f"未知的清理范围：{scope}")
         placeholders = ",".join("?" for _ in statuses)
-        filters = [f"status IN ({placeholders})"]
+        filters = [f"status IN ({placeholders})", "kind<>'search_request'"]
         parameters: list[object] = list(statuses)
+        if allowed_kinds is not None:
+            marks = ",".join("?" for _ in allowed_kinds)
+            filters.append(f"kind IN ({marks})" if marks else "1=0")
+            parameters.extend(sorted(allowed_kinds))
         if older_than_days is not None:
             cutoff = (datetime.now(UTC) - timedelta(days=max(0, int(older_than_days)))).isoformat()
             filters.append("coalesce(finished_at,created_at)<?")
@@ -915,12 +1005,16 @@ class JobQueue:
         cutoff = (datetime.now(UTC) - timedelta(seconds=periods * period_seconds)).isoformat()
         with self.db.transaction() as conn:
             rows = conn.execute(
-                "SELECT id,attempts FROM jobs WHERE status='running' AND (heartbeat_at IS NULL OR heartbeat_at<?)",
+                "SELECT id,attempts,kind,cancel_requested FROM jobs "
+                "WHERE status='running' AND (heartbeat_at IS NULL OR heartbeat_at<?)",
                 (cutoff,),
             ).fetchall()
             requeued = 0
             failed = 0
             for row in rows:
+                if row["kind"] == "search_request" and row["cancel_requested"]:
+                    self._finish_cancelled(conn, row["id"])
+                    continue
                 if int(row["attempts"] or 0) < LOST_PROCESS_MAX_ATTEMPTS:
                     conn.execute(
                         "UPDATE jobs SET status='queued',started_at=NULL,lease_owner=NULL,heartbeat_at=NULL,"
@@ -956,11 +1050,15 @@ class JobQueue:
         cutoff = (datetime.now(UTC) - timedelta(seconds=stale_seconds)).isoformat()
         with self.db.transaction() as conn:
             return conn.execute(
-                "UPDATE jobs SET status='queued',started_at=NULL,lease_owner=NULL,heartbeat_at=NULL,"
-                "pause_reason=NULL,cancel_requested=0,message='应用重启，等待继续执行' "
-                "WHERE status='running' AND (lease_owner IS NULL OR lease_owner NOT LIKE ? "
-                "OR heartbeat_at IS NULL OR heartbeat_at<?)",
-                (f"{self.owner}:%", cutoff),
+                "UPDATE jobs SET "
+                "status=CASE WHEN kind='search_request' AND cancel_requested=1 THEN 'cancelled' ELSE 'queued' END,"
+                "finished_at=CASE WHEN kind='search_request' AND cancel_requested=1 THEN ? ELSE NULL END,"
+                "started_at=NULL,lease_owner=NULL,heartbeat_at=NULL,pause_reason=NULL,"
+                "message=CASE WHEN kind='search_request' AND cancel_requested=1 THEN '已取消' "
+                "ELSE '应用重启，等待继续执行' END,cancel_requested=0 "
+                "WHERE status='running' AND (lease_owner IS NULL OR heartbeat_at IS NULL OR heartbeat_at<? "
+                "OR (kind<>'search_request' AND lease_owner NOT LIKE ?))",
+                (utcnow(), cutoff, f"{self.owner}:%"),
             ).rowcount
 
     def _claim(
@@ -994,6 +1092,10 @@ class JobQueue:
             filters.append(f"kind NOT IN ({placeholders})")
             parameters.extend(sorted(excluded_kinds))
         with self.db.transaction() as conn:
+            if lane_name == "search":
+                conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("search-lane-claim",))
+                if conn.execute("SELECT 1 FROM jobs WHERE kind='search_request' AND status='running'").fetchone():
+                    return None
             row = conn.execute(
                 f"SELECT id,kind,payload_json FROM jobs WHERE {' AND '.join(filters)} "
                 "ORDER BY priority,created_at LIMIT 1 FOR UPDATE SKIP LOCKED",

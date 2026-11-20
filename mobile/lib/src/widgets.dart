@@ -228,7 +228,7 @@ class MediaCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: '播放 ${video.title}',
+    label: '${video.isImage ? '查看图片' : '播放'} ${video.title}',
     child: InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
@@ -241,10 +241,12 @@ class MediaCard extends StatelessWidget {
             child: MediaCover(
               fit: BoxFit.contain,
               api: api,
-              url: video.thumbnailUrl,
+              url: video.isImage
+                  ? (video.previewUrl ?? video.thumbnailUrl)
+                  : video.thumbnailUrl,
               treatment: treatment,
-              duration: video.durationLabel,
-              progress: video.durationMs <= 0
+              duration: video.isImage ? null : video.durationLabel,
+              progress: video.isImage || video.durationMs <= 0
                   ? 0
                   : (video.progressMs / video.durationMs)
                         .clamp(0.0, 1.0)

@@ -16,7 +16,7 @@ export function appUrl(value: string | undefined): string {
   if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(value)) return value;
   const target = `${appBase}${value.replace(/^\/+/, "")}`;
   const path = `/${value.replace(/^\/+/, "")}`;
-  const mediaPath = /^\/api\/v1\/(?:frames\/[^/]+\/thumbnail|faces\/[^/]+\/thumbnail|videos\/[^/]+\/(?:stream|download)|previews\/)/.test(path);
+  const mediaPath = /^\/api\/v1\/(?:frames\/[^/]+\/thumbnail|faces\/[^/]+\/thumbnail|(?:videos\/[^/]+\/(?:stream|download)|media\/[^/]+\/(?:preview|download))|previews\/)/.test(path);
   if (appBase === "/" || !gatewayMediaToken || !mediaPath) return target;
   return `${target}${target.includes("?") ? "&" : "?"}media_token=${encodeURIComponent(gatewayMediaToken)}`;
 }

@@ -65,7 +65,9 @@ Future<void> showVideoActions(
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    video.sourceName.isEmpty ? '视频操作' : video.sourceName,
+                    video.sourceName.isEmpty
+                        ? (video.isImage ? '图片操作' : '视频操作')
+                        : video.sourceName,
                     style: sheetContext.text.bodySmall?.copyWith(
                       color: sheetContext.colors.onSurfaceVariant,
                     ),
@@ -79,8 +81,12 @@ Future<void> showVideoActions(
                   icon: video.progressMs > 0
                       ? Icons.play_circle_outline_rounded
                       : Icons.play_arrow_rounded,
-                  title: video.progressMs > 0 ? '从上次进度继续' : '播放',
-                  subtitle: video.progressMs > 0
+                  title: video.isImage
+                      ? '查看图片'
+                      : video.progressMs > 0
+                      ? '从上次进度继续'
+                      : '播放',
+                  subtitle: !video.isImage && video.progressMs > 0
                       ? '从 ${formatDuration(video.progressMs)} 开始'
                       : null,
                   onTap: () => Navigator.pop(sheetContext, 'play'),
@@ -109,7 +115,7 @@ Future<void> showVideoActions(
                     subtitle: '前往传输中心查看进度',
                     onTap: () => Navigator.pop(sheetContext, 'view_transfer'),
                   )
-                else if (hasOfflineFile)
+                else if (hasOfflineFile && !video.isImage)
                   AppListTile(
                     icon: Icons.offline_bolt_rounded,
                     title: '播放离线视频',

@@ -1,3 +1,6 @@
+import {ImageViewer} from "./components/ImageViewer";
+import {isImageMedia,isSupportedMediaFile,MEDIA_UPLOAD_ACCEPT} from "./media";
+import { playbackState, savePlayback } from "./playbackResume";
 import {ServerUploadBatches} from './components/ServerUploadBatches';
 import {ServerDirectoryUpload} from './components/ServerDirectoryUpload';
 import {openDirect,type DirectSession} from './directMedia';
@@ -63,6 +66,7 @@ type Source = {
   last_scan_at?: string; last_error?: string; has_password?:boolean; config: Record<string, string | boolean | number>;
 };
 type Video = {
+ media_type?: "image"|"video"; mime_type?:string; image_format?:string; preview_url?:string;
   id: string; source_id: string; display_name: string; title: string; source_key: string;
   source_name: string; source_kind: string; source_driver: string; source_mode?: string;
   size_bytes: number; modified_at?: string; duration_ms?: number; width?: number; height?: number; codec?:string; video_bitrate_bps?:number; container_bitrate_bps?:number;
@@ -75,10 +79,11 @@ type Video = {
   collection_id?:string;collection_name?:string;collection_position?:number;
   collection_item_id?:string;collection_parent_id?:string|null;collection_path?:string[];
   tag_items: TagItem[]; liked: boolean; favorited: boolean; favorited_at?: string|null; progress_ms: number; completed: boolean;
-  last_played_at?: string; created_at?: string; updated_at?: string;
+  last_played_at?: string|null; created_at?: string; updated_at?: string;
   thumbnail_url?: string; cover_version?:string; playback_url: string; download_url: string;
 };
 type Result = {
+ media_type?: "image"|"video"; preview_url?:string;
   frame_id: string; video_id: string; display_name: string; source_name: string; source_kind: string;
   timestamp_ms: number; segment_start_ms: number; segment_end_ms: number; thumbnail_url: string;
   playback_url: string; score: number; near_duplicate?: boolean; match_sources: string[];
@@ -155,7 +160,7 @@ type DatabaseResourceStatus = {engine:"postgresql";journal_mode:"server";writer_
 type ResourceProfile = "quiet"|"balanced"|"turbo";
 type ResourceIoStatus = {supported:boolean;state:"normal"|"paused"|"emergency";scope?:"data_volume"|"system";some_avg10:number;some_avg60:number;full_avg10:number;full_avg60:number;effective_limit_bytes:number;volume_supported?:boolean;volume_sampled?:boolean;volume_device?:string;volume_mount_point?:string;volume_in_flight?:number;volume_utilization_percent?:number};
 type AiGpuMode = "low"|"balanced"|"throughput";
-type ResourceStatus = {ai_gpu_device?:string;accelerator?:{devices:string[];device_names:Record<string,string>;effective_device:string;unavailable_reason?:string|null};profile:ResourceProfile;ai_gpu_mode?:AiGpuMode;ai_gpu_profile?:{mode:AiGpuMode;selected_mode?:AiGpuMode;degraded?:boolean;hint:string;streams:number;batch_size:number};gpu?:{supported:boolean;utilization_percent?:number|null;engines:Record<string,number|null>;memory_supported:boolean;memory_total_bytes?:number|null;memory_used_bytes?:number|null;collector?:string|null;reason?:string|null;collected_at:string};manual_pause:boolean;manual_transfer_pause?:boolean;pressure_reason?:string;running_jobs:number;paused_jobs:number;cpu_percent:number;memory_total_bytes:number;memory_available_bytes:number;disk_available_bytes:number;database?:DatabaseResourceStatus;lanes?:Record<JobLane,ResourceLaneStatus>;policy:{cpu_pause_percent:number;cpu_resume_percent:number;memory_reserve_mb:number;memory_reserve_percent:number;disk_reserve_gb:number};io?:ResourceIoStatus;remote_cache?:{limit_bytes:number;used_bytes:number;active_bytes:number;evictable_bytes:number;entries:number;downloading:number};rclone?:{managed:number;orphaned:number;draining:number;verifying:number;unresolved:number;reclaimed:number;last_checked_at?:string;next_check_seconds:number;reasons:Record<string,number>;cache_bytes:number;vfs_cache_bytes?:number;active_cache_bytes?:number;reclaimable_cache_bytes?:number;runtime_bytes?:number;encryption_staging_bytes?:number;instances?:StorageEntry["instances"]}};
+type ResourceStatus = {compile_cache?:{usage?:Record<string,{used_bytes:number;limit_bytes:number}>;freed_bytes?:number;checked_at?:number};ai_gpu_device?:string;accelerator?:{devices:string[];device_names:Record<string,string>;effective_device:string;unavailable_reason?:string|null};profile:ResourceProfile;ai_gpu_mode?:AiGpuMode;ai_gpu_profile?:{mode:AiGpuMode;selected_mode?:AiGpuMode;degraded?:boolean;hint:string;streams:number;batch_size:number};gpu?:{supported:boolean;utilization_percent?:number|null;engines:Record<string,number|null>;memory_supported:boolean;memory_total_bytes?:number|null;memory_used_bytes?:number|null;collector?:string|null;reason?:string|null;collected_at:string};manual_pause:boolean;manual_transfer_pause?:boolean;pressure_reason?:string;running_jobs:number;paused_jobs:number;cpu_percent:number;memory_total_bytes:number;memory_available_bytes:number;disk_available_bytes:number;database?:DatabaseResourceStatus;lanes?:Record<JobLane,ResourceLaneStatus>;policy:{cpu_pause_percent:number;cpu_resume_percent:number;memory_reserve_mb:number;memory_reserve_percent:number;disk_reserve_gb:number};io?:ResourceIoStatus;remote_cache?:{limit_bytes:number;used_bytes:number;active_bytes:number;evictable_bytes:number;entries:number;downloading:number};rclone?:{managed:number;orphaned:number;draining:number;verifying:number;unresolved:number;reclaimed:number;last_checked_at?:string;next_check_seconds:number;reasons:Record<string,number>;cache_bytes:number;vfs_cache_bytes?:number;active_cache_bytes?:number;reclaimable_cache_bytes?:number;runtime_bytes?:number;encryption_staging_bytes?:number;instances?:StorageEntry["instances"]}};
 type WebDavServerConfig = {enabled:boolean;source_id:string|null;relative_path:string;url:string;username:string;direct_access:boolean;direct_port:number;gateway_supported:false};
 type PullRefreshPhase = "idle"|"pulling"|"ready"|"refreshing"|"settling";
 type PlayerPointerState = {id:number;x:number;y:number;position:number;preview:number;axis:"pending"|"horizontal"|"vertical";held:boolean;priorRate:number;pointerType:string;controlsVisibleAtStart:boolean};
@@ -427,7 +432,7 @@ function useJobFailureCounts(enabled:boolean){
     const read=async()=>{
       if(document.hidden)return;
       const [owned,external]=await Promise.all([
-        api<JobPage>("/jobs?page=1&page_size=1&lanes=ai,scan&status=failed").then(value=>value.total).catch(()=>null),
+        api<JobPage>("/jobs?page=1&page_size=1&lanes=ai,scan&status=failed&view=worklist").then(value=>value.total).catch(()=>null),
         api<JobPage>("/jobs?page=1&page_size=1&lanes=transfer,download&status=failed").then(value=>value.total).catch(()=>null),
       ]);
       if(cancelled)return;
@@ -549,11 +554,11 @@ function VideoCard({ video, onPlay, hidden, selecting=false, selected=false, onS
   const visibleTags=categoryTags.slice(0,2);const hiddenTagCount=Math.max(0,categoryTags.length-visibleTags.length);
   const categoryDescription=categoryTags.length?`，分类 ${categoryTags.map(tag=>tag.name).join("、")}`:"";
   const activate=()=>{if(selecting)onSelect?.(video);else onPlay(video)};
-  return <><article className={`video-card ${hidden?"masked":""} ${selecting?"selecting":""} ${selected?"selected":""}`.trim()} role="button" tabIndex={0} aria-pressed={selecting?selected:undefined} aria-label={`${selecting?`${selected?"取消选择":"选择"} ${displayTitle}`:`播放 ${displayTitle}`}${categoryDescription}`} {...longPress(video)} onClick={activate} onKeyDown={event=>{if(event.target!==event.currentTarget)return;if(event.key==="Enter"||event.key===" "){event.preventDefault();activate()}}}>
-    <div className="video-thumb"><Thumb src={video.thumbnail_url} title={displayTitle} />
+  return <><article className={`video-card ${hidden?"masked":""} ${selecting?"selecting":""} ${selected?"selected":""}`.trim()} role="button" tabIndex={0} aria-pressed={selecting?selected:undefined} aria-label={`${selecting?`${selected?"取消选择":"选择"} ${displayTitle}`:`${isImageMedia(video)?"查看图片":"播放"} ${displayTitle}`}${categoryDescription}`} {...longPress(video)} onClick={activate} onKeyDown={event=>{if(event.target!==event.currentTarget)return;if(event.key==="Enter"||event.key===" "){event.preventDefault();activate()}}}>
+    <div className="video-thumb"><Thumb src={video.thumbnail_url||video.preview_url} title={displayTitle} />
       {!!visibleTags.length&&<span className="video-cover-tags" aria-hidden="true">{visibleTags.map(tag=><span title={`${tag.group_name}：${tag.name}`} key={tag.id}>{tag.name}</span>)}{hiddenTagCount>0&&<b title={`另有 ${hiddenTagCount} 个分类`}>+{hiddenTagCount}</b>}</span>}
-      <span className="duration">{formatTime(video.duration_ms)}</span>
-      <span className="hover-play"><Play fill="currentColor" /></span>
+      {!isImageMedia(video)&&<span className="duration">{formatTime(video.duration_ms)}</span>}
+      <span className="hover-play">{isImageMedia(video)?<ImageIcon/>:<Play fill="currentColor" />}</span>
       {selecting&&<span className="video-select-check" aria-hidden="true">{selected?<CheckCircle2/>:<span/>}</span>}
     </div>
     <div className="video-info"><h3>{displayTitle}</h3>{summary&&<p>{summary}</p>}</div>
@@ -609,23 +614,23 @@ function MobileResultRow({result,title,onPlay}:{result:Result;title:string;onPla
   const rest=sources.slice(1);
   const detail=result.match_details?.[0];
   return <article className="mobile-result-row">
-    <button type="button" className="mobile-result-main" onClick={onPlay} aria-label={`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`}>
-      <span className="mobile-result-thumb"><Thumb src={result.thumbnail_url} title={title}/><i><Play fill="currentColor"/></i></span>
+    <button type="button" className="mobile-result-main" onClick={onPlay} aria-label={isImageMedia(result)?`查看图片 ${title}`:`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`}>
+      <span className="mobile-result-thumb"><Thumb src={result.thumbnail_url||result.preview_url} title={title}/><i>{isImageMedia(result)?<ImageIcon/>:<Play fill="currentColor"/>}</i></span>
       <span className="mobile-result-body">
         <strong>{title}</strong>
         <small>{result.catalog_code||result.source_name}</small>
         <span className="mobile-result-hit">
           {primary&&<b>{matchSourceLabel(primary)}匹配</b>}
-          <em>{formatTime(result.segment_start_ms)}–{formatTime(result.segment_end_ms)}</em>
+          {!isImageMedia(result)&&<em>{formatTime(result.segment_start_ms)}–{formatTime(result.segment_end_ms)}</em>}
         </span>
       </span>
     </button>
     {(rest.length>0||detail?.text)&&<details className="mobile-result-more">
-      <summary>其余片段</summary>
+      <summary>{isImageMedia(result)?"匹配详情":"其余片段"}</summary>
       <div>
         {rest.length>0&&<p className="mobile-result-sources">{rest.map(source=><b key={source}>{matchSourceLabel(source)}</b>)}</p>}
         {detail?.text&&<blockquote>{detail.text}</blockquote>}
-        <p className="muted">命中时间 {formatTime(detail?.start_ms??result.segment_start_ms)}–{formatTime(detail?.end_ms??result.segment_end_ms)}</p>
+        {!isImageMedia(result)&&<p className="muted">命中时间 {formatTime(detail?.start_ms??result.segment_start_ms)}–{formatTime(detail?.end_ms??result.segment_end_ms)}</p>}
       </div>
     </details>}
   </article>;
@@ -710,7 +715,7 @@ function DesktopContinue({refreshKey,hidden,onPlay,onHistory}:{refreshKey?:strin
         </div>
       </article>
       <div className="continue-side">{side.map(video=><article className={`continue-item ${hidden?"masked":""}`} key={video.id}>
-        <button type="button" className="thumb" onClick={()=>onPlay(video,video.progress_ms,items)} aria-label={`继续播放 ${mediaTitle(video)}`}><Thumb src={video.thumbnail_url} title={mediaTitle(video)}/><span className="duration">{formatTime(video.duration_ms)}</span></button>
+        <button type="button" className="thumb" onClick={()=>onPlay(video,video.progress_ms,items)} aria-label={`继续播放 ${mediaTitle(video)}`}><Thumb src={video.thumbnail_url||video.preview_url} title={mediaTitle(video)}/>{!isImageMedia(video)&&<span className="duration">{formatTime(video.duration_ms)}</span>}</button>
         <div className="info"><button type="button" className="grow" onClick={()=>onPlay(video,video.progress_ms,items)}><h3>{mediaTitle(video)}</h3><p>已观看 {formatTime(video.progress_ms)} · {category(video)}</p></button><button type="button" className="icon-button" onClick={()=>onPlay(video,video.progress_ms,items)} aria-label={`继续播放 ${mediaTitle(video)}`}><Play/></button></div>
         <span className="mini-progress" style={{width:`${progress(video)}%`}}/>
       </article>)}</div>
@@ -748,7 +753,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   const hls = useRef<HlsInstance | null>(null);
   const [fallback, setFallback] = useState(false);
   const fallbackAttempted=useRef(false);
-  const [playerStatus,setPlayerStatus]=useState<"loading"|"ready"|"buffering"|"fallback"|"error">("loading");
+  const [playerStatus,setPlayerStatus]=useState<"connecting"|"loading"|"ready"|"buffering"|"seeking"|"fallback"|"error">("connecting");
   const [message, setMessage] = useState("");
   const [liked, setLiked] = useState(video.liked);
   const [saved, setSaved] = useState(video.favorited);
@@ -786,6 +791,38 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   const pictureDrag=useRef<{x:number;y:number;pan:{x:number;y:number}}|null>(null);
   const sourceGeneration=useRef(0);
   const [routeRevision,setRouteRevision]=useState(0);
+  const [scrubTime,setScrubTime]=useState<number|null>(null);
+  const scrubbing=useRef(false);
+  const pendingSeek=useRef<{position:number;play:boolean;cached:boolean}|null>(null);
+  const mediaReady=useRef(false);
+  const bufferEnd=useRef(0);
+  const openedAt=useRef(0);
+  const bufferTimer=useRef<number|undefined>(undefined);
+  const stallTimer=useRef<number|undefined>(undefined);
+  const progressBaseline=useRef(video.last_played_at??null);
+  const lastPosition=useRef<number|null>(null);
+  const playbackDone=useRef(false);
+  const stopTimers=()=>{
+    window.clearTimeout(bufferTimer.current);window.clearTimeout(stallTimer.current);
+    bufferTimer.current=undefined;stallTimer.current=undefined;
+  };
+  const armStall=()=>{
+    if(stallTimer.current!==undefined)return;
+    stallTimer.current=window.setTimeout(()=>{
+      stallTimer.current=undefined;
+      setMessage("媒体长时间未响应，请重试或切换中转");
+      setPlayerStatus("error");
+    },15000);
+  };
+  const completeSeek=(target:HTMLVideoElement)=>{
+    const pending=pendingSeek.current;
+    if(!pending||target.seeking||Math.abs(target.currentTime-pending.position)>.25)return;
+    pendingSeek.current=null;mediaReady.current=true;
+    lastPosition.current=Math.round((target.currentTime+qualityOffset.current)*1000);
+    if(pending.play&&target.paused)void target.play().catch(()=>{});
+    if(target.readyState>=3||target.paused){stopTimers();setPlayerStatus("ready")}
+    saveProgress();
+  };
   const resume=useRef({position:startMs/1000,playing:true,rate:1});
   const directFailed=useRef(false);
   const directPlayback=useRef<DirectSession|null>(null);
@@ -894,7 +931,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   const showControls=useCallback((persistent=false)=>{window.clearTimeout(controlsTimer.current);controlsTimer.current=undefined;controlsVisibleRef.current=true;setControlsVisible(true);if(playing&&!persistent&&!markersOpen&&!directoryOpen&&!rateMenu&&!options)controlsTimer.current=window.setTimeout(hideControls,4000)},[directoryOpen,hideControls,markersOpen,playing,rateMenu,options]);
   const showGesture=useCallback((text:string)=>{window.clearTimeout(gestureTimer.current);setGesture(text);gestureTimer.current=window.setTimeout(()=>setGesture(""),900)},[]);
 
-  const togglePlayback=useCallback(()=>{const target=element.current;if(!target)return;resume.current.playing=target.paused;if(target.paused){if(Number.isFinite(target.duration)&&target.currentTime>=target.duration-.1)target.currentTime=0;void target.play().catch(reason=>{if(element.current!==target||(reason as Error).name==="AbortError")return;setPlayerStatus("error");setMessage(`无法开始播放：${(reason as Error).message||"浏览器拒绝了播放请求"}`)})}else target.pause();showControls()},[showControls]);
+  const togglePlayback=useCallback(()=>{const target=element.current;if(!target)return;resume.current.playing=target.paused;if(target.paused){if(Number.isFinite(target.duration)&&target.currentTime>=target.duration-.1){playbackDone.current=false;lastPosition.current=0;target.currentTime=0}void target.play().catch(reason=>{if(element.current!==target||(reason as Error).name==="AbortError")return;setPlayerStatus("error");setMessage(`无法开始播放：${(reason as Error).message||"浏览器拒绝了播放请求"}`)})}else target.pause();showControls()},[showControls]);
   const toggleFullscreen=useCallback(async()=>{if(!stage.current)return;try{if(document.fullscreenElement)await document.exitFullscreen();else await stage.current.requestFullscreen()}catch(reason){setPlayerStatus("error");setMessage(`无法进入全屏：${(reason as Error).message}`)}},[]);
   const togglePictureInPicture=useCallback(async()=>{
     const target=element.current;if(!target||!document.pictureInPictureEnabled)return;
@@ -937,7 +974,17 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
       }
     } catch (reason) { if(!controller.signal.aborted&&generation===sourceGeneration.current){releasePreview();setPlayerStatus("error");setMessage((reason as Error).message);} }
   }, [video.id,releasePreview]);
-  const seekTo=useCallback((value:number)=>{const target=element.current;if(!target)return;const next=Math.max(0,Math.min(duration,value));if(previewSession.current&&next<qualityOffset.current){fallbackAttempted.current=false;void startPreview(next*1000);return}if(qualitySession.current){const session=qualitySession.current;if(next*1000<session.source_start_ms||next*1000>=session.source_end_ms){void switchQuality(session.quality,next);return}}target.currentTime=next-qualityOffset.current;setCurrentTime(next)},[duration,switchQuality,startPreview]);
+  const seekTo=useCallback((value:number)=>{const target=element.current;if(!target)return;const next=Math.max(0,Math.min(duration,value));if(previewSession.current&&next<qualityOffset.current){fallbackAttempted.current=false;void startPreview(next*1000);return}if(qualitySession.current){const session=qualitySession.current;if(next*1000<session.source_start_ms||next*1000>=session.source_end_ms){void switchQuality(session.quality,next);return}}const local=next-qualityOffset.current;
+    if(Math.abs(target.currentTime-local)<.05&&!target.seeking)return;
+    stopTimers();
+    let cached=false;
+    for(let i=0;i<target.buffered.length;i++)if(target.buffered.start(i)<=local&&target.buffered.end(i)>local){cached=true;break}
+    pendingSeek.current={position:local,play:!target.paused,cached};
+    mediaReady.current=false;playbackDone.current=false;
+    if(!cached)setPlayerStatus("seeking");
+    armStall();
+    target.currentTime=local;setCurrentTime(next);
+    if(!target.seeking)completeSeek(target)},[duration,switchQuality,startPreview]);
 
 
   useEffect(() => {
@@ -946,7 +993,8 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
     const target=element.current;
     if(!target)return;
     qualityReturning.current=false;directFailed.current=false;qualityOffset.current=0;
-    setFallback(false);setMessage('');setPlayerStatus('loading');setBufferedRanges([]);
+    setFallback(false);setMessage('');setPlayerStatus(route==='proxy'?'loading':'connecting');setBufferedRanges([]);
+    mediaReady.current=false;pendingSeek.current=null;bufferEnd.current=0;openedAt.current=performance.now();stopTimers();armStall();
     fallbackAttempted.current=false;hls.current?.destroy();hls.current=null;
     const proxy=()=>{setActualRoute('proxy');const url=new URL(appMediaUrl(video.playback_url),window.location.href);url.searchParams.set('mode','proxy');networkSource.current=url.toString();target.src=url.toString();target.load()};
     const controller=new AbortController();let direct:DirectSession|undefined;
@@ -961,7 +1009,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
       }catch(reason){if(!controller.signal.aborted)fail(reason instanceof Error?reason.message:'直连失败，请重试或手动切换中转')}
     };
     void open();
-    return()=>{controller.abort();direct?.close();if(directPlayback.current===direct)directPlayback.current=null;if(!qualityReturning.current)resume.current={position:target.currentTime+qualityOffset.current,playing:!target.paused,rate:target.playbackRate};requests.current++;releasePreview();hls.current?.destroy();hls.current=null;target.pause();target.removeAttribute("src");target.load()};
+    return()=>{stopTimers();mediaReady.current=false;pendingSeek.current=null;controller.abort();direct?.close();if(directPlayback.current===direct)directPlayback.current=null;if(!qualityReturning.current)resume.current={position:target.currentTime+qualityOffset.current,playing:!target.paused,rate:target.playbackRate};requests.current++;releasePreview();hls.current?.destroy();hls.current=null;target.pause();target.removeAttribute("src");target.load()};
   }, [video.id, video.playback_url, video.source_mode, route, routeRevision,releasePreview]);
   function playbackError(){
     const target=element.current;if(!target)return;
@@ -984,7 +1032,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
     if(!playbackCollectionId){setCollectionDetail(null);return}
     let active=true;
     const load=async()=>{
-      let value=normalizeCollectionDetail(await api<CollectionDetail>(`/collections/${playbackCollectionId}`));
+      let value=normalizeCollectionDetail(await api<CollectionDetail>(`/collections/${playbackCollectionId}?media_type=all`));
       while(value.videos.length<value.video_count&&value.videos.length%500===0&&value.videos.length>0){
         const next=await api<Video[]>(`/videos?collection_id=${encodeURIComponent(playbackCollectionId)}&sort=collection&limit=500&offset=${value.videos.length}`);
         if(!active)return;
@@ -1098,14 +1146,22 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
       await onDeleted();
     }catch(reason){setDeleteError((reason as Error).message)}finally{setDeleting(false)}
   }
-  function saveProgress(completed=false){
-    if(qualityApplying.current)return;
-    const progress=Math.round(((element.current?.currentTime||0)+qualityOffset.current)*1000);
-    if(!progress&&!completed)return;
+  function saveProgress(completed=false,keepalive=false){
+    if(completed)playbackDone.current=true;
+    if((qualityApplying.current||pendingSeek.current||!mediaReady.current)&&!keepalive&&!completed)return;
+    const progress=lastPosition.current;
+    if(progress===null&&!completed)return;
     lastSaved.current=Date.now();
-    void api(`/videos/${video.id}/state`,{method:"PATCH",body:JSON.stringify({progress_ms:progress,completed})})
-      .then(()=>onState(video,{progress_ms:progress,completed,last_played_at:new Date().toISOString()})).catch(()=>{});
+    void savePlayback(video.id,{progress_ms:progress??0,completed:playbackDone.current},progressBaseline.current,keepalive)
+      .then(saved=>{if(saved){progressBaseline.current=saved.last_played_at??null;onState(video,saved)}});
   }
+  const persistProgress=useRef(saveProgress);
+  persistProgress.current=saveProgress;
+  useEffect(()=>{
+    const leave=()=>persistProgress.current(false,true);
+    window.addEventListener("pagehide",leave);
+    return()=>{window.removeEventListener("pagehide",leave);leave()};
+  },[]);
   const related = videos.filter(item => item.id !== video.id).sort((left,right)=>{
     const rank=(item:Video)=>(video.collection_id&&item.collection_id===video.collection_id?8:video.series&&item.series===video.series?6:0)+videoTagNames(item.tags).filter(tag=>videoTagNames(video.tags).includes(tag)).length*3+actorNames(item.actors).filter(actor=>actorNames(video.actors).includes(actor)).length*4+(item.source_id===video.source_id?1:0);
     return rank(right)-rank(left);
@@ -1140,11 +1196,38 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
           };
         }}/>}
         <div className="player-picture-plane" style={{position:'absolute',left:'50%',top:'50%',width:stageSize.width?(rotated?stageSize.height:stageSize.width):'100%',height:stageSize.height?(rotated?stageSize.width:stageSize.height):'100%',transform:`translate(-50%,-50%) translate(${picture==='custom'?pan.x*stageSize.width/100:0}px,${picture==='custom'?pan.y*stageSize.height/100:0}px) rotate(${rotation}deg) scale(${picture==='custom'?zoom:1})`}}>
-        <video ref={element} autoPlay playsInline style={{width:"100%",height:"100%",objectFit:picture==='custom'?'contain':picture}} poster={appMediaUrl(video.thumbnail_url)}
-          onResize={event=>{const v=event.currentTarget;if(v.videoWidth&&v.videoHeight)setDisplaySize({width:v.videoWidth,height:v.videoHeight})}} onLoadedMetadata={event => {const target=event.currentTarget;setPipReady(target.readyState>=1&&target.videoWidth>0);if(target.videoWidth&&target.videoHeight)setDisplaySize({width:target.videoWidth,height:target.videoHeight});setDuration(qualitySession.current||previewSession.current?(video.duration_ms||qualitySession.current?.duration_ms||0)/1000:target.duration||duration);{const requested=resume.current.position-qualityOffset.current;target.currentTime=!qualitySession.current&&Number.isFinite(target.duration)&&requested>=target.duration-.1?0:requested;target.playbackRate=resume.current.rate;setRate(resume.current.rate);if(resume.current.playing)void target.play().catch(()=>{});else target.pause()}setCurrentTime(target.currentTime+qualityOffset.current);qualityApplying.current=false;syncBuffered(target)}}
-          onSeeking={event=>{setCurrentTime(event.currentTarget.currentTime+qualityOffset.current);syncBuffered(event.currentTarget)}} onDurationChange={event=>{setDuration(qualitySession.current||previewSession.current?(video.duration_ms||qualitySession.current?.duration_ms||0)/1000:event.currentTarget.duration||duration);syncBuffered(event.currentTarget)}} onProgress={event=>syncBuffered(event.currentTarget)}
-          onEmptied={()=>{setPipReady(false);setBufferedRanges([])}} onLoadStart={()=>{setPipReady(false);setBufferedRanges([]);setPlayerStatus(fallback?"fallback":"loading")}} onCanPlay={event=>{syncBuffered(event.currentTarget);setPlayerStatus("ready")}} onPlay={()=>setPlaying(true)} onPlaying={()=>{setPlaying(true);setPlayerStatus("ready");setMessage("")}} onWaiting={event=>{syncBuffered(event.currentTarget);if(playerStatus!=="error")setPlayerStatus("buffering")}}
-          onTimeUpdate={event=>{setCurrentTime(event.currentTarget.currentTime+qualityOffset.current);if(Date.now()-lastSaved.current>10000)saveProgress(false)}} onPause={()=>{setPlaying(false);saveProgress(false)}} onVolumeChange={event=>{setMuted(event.currentTarget.muted);setVolume(event.currentTarget.volume)}}
+        <video ref={element} playsInline onLoadedData={()=>{
+          if(openedAt.current){console.debug("playback_first_frame",{ms:Math.round(performance.now()-openedAt.current)});openedAt.current=0}
+        }} style={{width:"100%",height:"100%",objectFit:picture==='custom'?'contain':picture}} poster={appMediaUrl(video.thumbnail_url)}
+          onResize={event=>{const v=event.currentTarget;if(v.videoWidth&&v.videoHeight)setDisplaySize({width:v.videoWidth,height:v.videoHeight})}} onLoadedMetadata={event => {const target=event.currentTarget;setPipReady(target.readyState>=1&&target.videoWidth>0);if(target.videoWidth&&target.videoHeight)setDisplaySize({width:target.videoWidth,height:target.videoHeight});setDuration(qualitySession.current||previewSession.current?(video.duration_ms||qualitySession.current?.duration_ms||0)/1000:target.duration||duration);{const requested=resume.current.position-qualityOffset.current;
+            const local=Math.max(0,!qualitySession.current&&Number.isFinite(target.duration)&&requested>=target.duration-.1?0:requested);
+            target.playbackRate=resume.current.rate;setRate(resume.current.rate);
+            if(Math.abs(target.currentTime-local)>.05){
+              pendingSeek.current={position:local,play:resume.current.playing,cached:false};
+              target.currentTime=local;
+              if(!target.seeking)completeSeek(target);
+            }else{mediaReady.current=true;if(resume.current.playing)void target.play().catch(()=>{});else target.pause()}
+          }setCurrentTime(target.currentTime+qualityOffset.current);qualityApplying.current=false;syncBuffered(target)}}
+          onSeeked={event=>completeSeek(event.currentTarget)} onSeeking={event=>{setCurrentTime(event.currentTarget.currentTime+qualityOffset.current);syncBuffered(event.currentTarget)}} onDurationChange={event=>{setDuration(qualitySession.current||previewSession.current?(video.duration_ms||qualitySession.current?.duration_ms||0)/1000:event.currentTarget.duration||duration);syncBuffered(event.currentTarget)}} onProgress={event=>{
+            const target=event.currentTarget;syncBuffered(target);
+            const end=target.buffered.length?target.buffered.end(target.buffered.length-1):0;
+            if(end!==bufferEnd.current){bufferEnd.current=end;window.clearTimeout(stallTimer.current);stallTimer.current=undefined;if(target.readyState<3)armStall()}
+          }}
+          onEmptied={()=>{setPipReady(false);setBufferedRanges([])}} onLoadStart={()=>{setPipReady(false);setBufferedRanges([]);setPlayerStatus(fallback?"fallback":"loading")}} onCanPlay={event=>{syncBuffered(event.currentTarget);if(!event.currentTarget.seeking){stopTimers();setPlayerStatus("ready")}}} onPlay={()=>setPlaying(true)} onPlaying={()=>{stopTimers();setPlaying(true);setPlayerStatus("ready");setMessage("")}}
+          onStalled={()=>{if(playerStatus!=="error"&&!element.current?.paused)armStall()}}
+          onWaiting={event=>{syncBuffered(event.currentTarget);if(playerStatus==="error")return;
+            armStall();
+            if(bufferTimer.current===undefined)bufferTimer.current=window.setTimeout(()=>{
+              bufferTimer.current=undefined;
+              const target=element.current;
+              if(target&&(target.seeking||(!target.paused&&target.readyState<3)))
+                setPlayerStatus(pendingSeek.current?"seeking":target.buffered.length?"buffering":"loading");
+            },pendingSeek.current?.cached?300:150);
+          }}
+          onTimeUpdate={event=>{setCurrentTime(event.currentTarget.currentTime+qualityOffset.current);if(!pendingSeek.current&&mediaReady.current&&!event.currentTarget.seeking&&event.currentTarget.currentTime>0){
+            lastPosition.current=Math.round((event.currentTarget.currentTime+qualityOffset.current)*1000);
+            if(Date.now()-lastSaved.current>10000)saveProgress(false)
+          }}} onPause={()=>{setPlaying(false);saveProgress(false)}} onVolumeChange={event=>{setMuted(event.currentTarget.muted);setVolume(event.currentTarget.volume)}}
           onEnded={()=>{const session=qualitySession.current;const end=Math.max(session?.source_end_ms||0,((element.current?.currentTime||0)+qualityOffset.current)*1000);if(session&&session.duration_ms>0&&end<session.duration_ms-500){void switchQuality(session.quality,end/1000,true);return}setPlaying(false);saveProgress(true);const next=playbackCollectionId||playbackItems.length>1?collectionNext:related[0];if(preferences.autoplay&&next)onPlay(next,!!playbackCollectionId)}}
           onError={playbackError} />
         </div>
@@ -1154,8 +1237,12 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
         {gesture&&<span className="player-gesture" role="status">{gesture}</span>}
         <div className="player-controls" inert={locked}>
           <button className="player-lock-toggle" aria-label="锁定播放器" onClick={()=>{cancelPointer();window.clearTimeout(tapTimer.current);setRateMenu(false);setOptions(null);setMarkersOpen(false);setDirectoryOpen(false);setInformationOpen(false);setUnlockVisible(true);setLocked(true)}}><LockKeyhole/></button><header><button className="player-back" aria-label="返回" onClick={onBack}><ArrowLeft/></button><strong title={displayTitle}>{displayTitle}</strong>{collectionDetail&&<button className={`player-directory-toggle ${directoryOpen?"active":""}`} aria-label="合集目录" aria-expanded={directoryOpen} onClick={()=>{setDirectoryOpen(value=>!value);setMarkersOpen(false);setRateMenu(false);setOptions(null);showControls(true)}}><ListPlus/></button>}<button type="button" className="player-information-trigger icon-button" aria-label="更多：视频与播放信息" onClick={()=>{showControls();setOptions(null);setRateMenu(false);setDirectoryOpen(false);setMarkersOpen(false);setInformationOpen(true)}}><MoreHorizontal/></button></header>
-          <div className="player-center-controls">{playerStatus==="error"?<button className="player-center-status error" onClick={retryPlayback}><AlertCircle/><span>{route==='direct'?"直连播放失败":message||"视频播放失败"}</span><small>点击重试</small></button>:qualityBusy||playerStatus!=="ready"?<div className="player-center-status" role="status" aria-label="加载中"><RefreshCw className="spin"/><span>{qualityBusy?"正在准备画质":playerStatus==="buffering"?"正在缓冲":"正在加载视频"}</span><small>{qualityBusy?"等待画质准备完成":`缓冲 ${playbackBufferPercent(currentTime,duration,bufferedRanges)}%`}</small></div>:null}</div>
-          <footer><div className="player-progress-wrap"><span className="player-progress-buffer" aria-hidden="true">{bufferedRanges.map((range,index)=><i key={`${range.start}-${range.end}-${index}`} style={{left:`${duration?range.start/duration*100:0}%`,width:`${duration?(range.end-range.start)/duration*100:0}%`}}/>)}</span><input className="player-progress" aria-label="播放进度" type="range" min={0} max={Math.max(duration,1)} step="0.1" value={Math.min(currentTime,Math.max(duration,1))} onChange={event=>seekTo(Number(event.target.value))} style={{"--player-progress":`${duration?currentTime/duration*100:0}%`} as CSSProperties}/>{markers.map(marker=><button type="button" className="player-marker-dot" aria-label={`跳转到 ${marker.title||formatTime(marker.position_ms)}`} title={marker.title||formatTime(marker.position_ms)} style={{left:`${duration?Math.min(100,marker.position_ms/(duration*1000)*100):0}%`}} key={marker.id} onClick={()=>jumpMarker(marker)}/>)}</div><div className="player-control-row"><button aria-label={playing?"暂停":"播放"} onClick={togglePlayback}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>{(playbackCollectionId||playbackItems.length>1)&&<button aria-label="下一集" disabled={!collectionNext} onClick={()=>{if(collectionNext)onPlay(collectionNext,!!playbackCollectionId)}}><SkipForward/></button>}<span className="player-time">{formatTime(currentTime*1000)} / {formatTime(duration*1000)}</span><label className="player-volume"><button aria-label={muted?"取消静音":"静音"} onClick={()=>{if(element.current){element.current.muted=!muted;setMuted(!muted)}}}>{muted||volume===0?<VolumeX/>:<Volume2/>}</button><input aria-label="音量" type="range" min={0} max={1} step={.05} value={muted?0:volume} onChange={event=>{const value=Number(event.target.value);if(element.current){element.current.volume=value;element.current.muted=value===0}setVolume(value);setMuted(value===0)}}/></label><span className="player-spacer"/><button className={`player-desktop-control ${markersOpen?"active":""}`} aria-label="视频时间点" aria-expanded={markersOpen} onClick={()=>{setMarkersOpen(value=>!value);setDirectoryOpen(false);setRateMenu(false);setOptions(null);showControls(true)}}><Clock3/></button><div className="player-rate"><button aria-label="播放速度" aria-haspopup="menu" aria-expanded={rateMenu} onClick={()=>{setOptions(null);setRateMenu(!rateMenu)}}>{rate}×</button></div><button className="player-desktop-control" aria-label="画质" aria-expanded={options==='quality'} onClick={()=>{setOptions(options==='quality'?null:'quality');setRateMenu(false);showControls(true)}}>{quality==='original'?'原画':quality.toUpperCase()}</button><button className="player-desktop-control" aria-label="画面设置" aria-expanded={options==='picture'} onClick={()=>{setRateMenu(false);setOptions(options==='picture'?null:'picture')}}><SlidersHorizontal/></button>{document.pictureInPictureEnabled&&<button className="player-pip player-desktop-control" aria-label="画中画" disabled={!pipReady} title={pipReady?"画中画":"视频加载后可用"} onClick={()=>void togglePictureInPicture()}><PictureInPicture/></button>}<button className="player-route player-desktop-control" aria-label="播放线路" aria-haspopup="menu" aria-expanded={options==='route'} onClick={()=>{setRateMenu(false);setOptions(options==='route'?null:'route')}}>{quality!=='original'?'转码':actualRoute==='direct'?'直连':'中转'}</button><button className="player-more-toggle" aria-label="更多播放设置" aria-expanded={options==='more'} onClick={()=>{setRateMenu(false);setMarkersOpen(false);setDirectoryOpen(false);setOptions(options==='more'?null:'more')}}><MoreHorizontal/></button><button aria-label="全屏" onClick={()=>void toggleFullscreen()}><Maximize/></button></div></footer>
+          <div className="player-center-controls">{playerStatus==="error"?<button className="player-center-status error" onClick={retryPlayback}><AlertCircle/><span>{route==='direct'?"直连播放失败":message||"视频播放失败"}</span><small>点击重试</small></button>:qualityBusy||playerStatus!=="ready"?<div className="player-center-status" role="status" aria-label="加载中"><RefreshCw className="spin"/><span>{qualityBusy?"正在准备画质":playerStatus==="buffering"?"正在缓冲":playerStatus==="seeking"?"正在跳转":playerStatus==="connecting"?"正在连接直链":"等待媒体响应"}</span><small>{qualityBusy?"等待画质准备完成":`缓冲 ${playbackBufferPercent(currentTime,duration,bufferedRanges)}%`}</small></div>:null}</div>
+          <footer><div className="player-progress-wrap"><span className="player-progress-buffer" aria-hidden="true">{bufferedRanges.map((range,index)=><i key={`${range.start}-${range.end}-${index}`} style={{left:`${duration?range.start/duration*100:0}%`,width:`${duration?(range.end-range.start)/duration*100:0}%`}}/>)}</span><input className="player-progress" aria-label="播放进度" type="range" min={0} max={Math.max(duration,1)} step="0.1" value={Math.min(scrubTime??currentTime,Math.max(duration,1))}
+          onPointerDown={event=>{scrubbing.current=true;event.currentTarget.setPointerCapture(event.pointerId)}}
+          onPointerUp={event=>{if(scrubbing.current){scrubbing.current=false;setScrubTime(null);seekTo(Number(event.currentTarget.value))}}}
+          onPointerCancel={()=>{scrubbing.current=false;setScrubTime(null)}}
+          onChange={event=>{const next=Number(event.target.value);if(scrubbing.current)setScrubTime(next);else seekTo(next)}} style={{"--player-progress":`${duration?currentTime/duration*100:0}%`} as CSSProperties}/>{markers.map(marker=><button type="button" className="player-marker-dot" aria-label={`跳转到 ${marker.title||formatTime(marker.position_ms)}`} title={marker.title||formatTime(marker.position_ms)} style={{left:`${duration?Math.min(100,marker.position_ms/(duration*1000)*100):0}%`}} key={marker.id} onClick={()=>jumpMarker(marker)}/>)}</div><div className="player-control-row"><button aria-label={playing?"暂停":"播放"} onClick={togglePlayback}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>{(playbackCollectionId||playbackItems.length>1)&&<button aria-label="下一集" disabled={!collectionNext} onClick={()=>{if(collectionNext)onPlay(collectionNext,!!playbackCollectionId)}}><SkipForward/></button>}<span className="player-time">{formatTime(currentTime*1000)} / {formatTime(duration*1000)}</span><label className="player-volume"><button aria-label={muted?"取消静音":"静音"} onClick={()=>{if(element.current){element.current.muted=!muted;setMuted(!muted)}}}>{muted||volume===0?<VolumeX/>:<Volume2/>}</button><input aria-label="音量" type="range" min={0} max={1} step={.05} value={muted?0:volume} onChange={event=>{const value=Number(event.target.value);if(element.current){element.current.volume=value;element.current.muted=value===0}setVolume(value);setMuted(value===0)}}/></label><span className="player-spacer"/><button className={`player-desktop-control ${markersOpen?"active":""}`} aria-label="视频时间点" aria-expanded={markersOpen} onClick={()=>{setMarkersOpen(value=>!value);setDirectoryOpen(false);setRateMenu(false);setOptions(null);showControls(true)}}><Clock3/></button><div className="player-rate"><button aria-label="播放速度" aria-haspopup="menu" aria-expanded={rateMenu} onClick={()=>{setOptions(null);setRateMenu(!rateMenu)}}>{rate}×</button></div><button className="player-desktop-control" aria-label="画质" aria-expanded={options==='quality'} onClick={()=>{setOptions(options==='quality'?null:'quality');setRateMenu(false);showControls(true)}}>{quality==='original'?'原画':quality.toUpperCase()}</button><button className="player-desktop-control" aria-label="画面设置" aria-expanded={options==='picture'} onClick={()=>{setRateMenu(false);setOptions(options==='picture'?null:'picture')}}><SlidersHorizontal/></button>{document.pictureInPictureEnabled&&<button className="player-pip player-desktop-control" aria-label="画中画" disabled={!pipReady} title={pipReady?"画中画":"视频加载后可用"} onClick={()=>void togglePictureInPicture()}><PictureInPicture/></button>}<button className="player-route player-desktop-control" aria-label="播放线路" aria-haspopup="menu" aria-expanded={options==='route'} onClick={()=>{setRateMenu(false);setOptions(options==='route'?null:'route')}}>{quality!=='original'?'转码':actualRoute==='direct'?'直连':'中转'}</button><button className="player-more-toggle" aria-label="更多播放设置" aria-expanded={options==='more'} onClick={()=>{setRateMenu(false);setMarkersOpen(false);setDirectoryOpen(false);setOptions(options==='more'?null:'more')}}><MoreHorizontal/></button><button aria-label="全屏" onClick={()=>void toggleFullscreen()}><Maximize/></button></div></footer>
         </div>
         {(rateMenu||options)&&<section className={`player-options ${options==='more'?'player-more-options':''}`} role="dialog" aria-label={rateMenu?'播放速度':options==='route'?'播放线路':options==='quality'?'画质':options==='more'?'更多播放设置':'画面设置'} onKeyDown={event=>{event.stopPropagation();if(event.key==='Escape'){event.preventDefault();setRateMenu(false);setOptions(null)}else if(event.key==='Tab'){const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled])'));const first=items[0],last=items[items.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&!(event.target as HTMLElement).matches('input')){event.preventDefault();const buttons=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role=menuitemradio],.player-settings-list button'));const index=buttons.indexOf(document.activeElement as HTMLElement);buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus()}}}>
           <header><strong>{rateMenu?'播放速度':options==='route'?'播放线路':options==='quality'?'画质':options==='more'?'更多播放设置':'画面设置'}</strong><button aria-label="关闭播放设置" onClick={()=>{setRateMenu(false);setOptions(null)}}><X/></button></header>
@@ -1226,7 +1313,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
 
 function CollectionPickerDialog({video,collections,onClose,onAssigned}:{video:Video;collections:CollectionItem[];onClose:()=>void;onAssigned:(collection:CollectionItem|null)=>void|Promise<void>}){
   const [name,setName]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [collectionId,setCollectionId]=useState(video.collection_id||collections[0]?.id||"");const [parentId,setParentId]=useState(video.collection_parent_id||"");const [detail,setDetail]=useState<CollectionDetail|null>(null);const [loading,setLoading]=useState(false);
-  useEffect(()=>{if(!collectionId){setDetail(null);return}let active=true;setLoading(true);api<CollectionDetail>(`/collections/${collectionId}`).then(value=>{if(active)setDetail(normalizeCollectionDetail(value))}).catch(reason=>{if(active)setError((reason as Error).message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[collectionId]);
+  useEffect(()=>{if(!collectionId){setDetail(null);return}let active=true;setLoading(true);api<CollectionDetail>(`/collections/${collectionId}?media_type=all`).then(value=>{if(active)setDetail(normalizeCollectionDetail(value))}).catch(reason=>{if(active)setError((reason as Error).message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[collectionId]);
   async function assign(){
     const collection=collections.find(item=>item.id===collectionId);if(!collection)return;
     setBusy(true);setError("");try{await api(`/collections/${collection.id}/videos`,{method:"POST",body:JSON.stringify({video_ids:[video.id],parent_id:parentId||null})});await onAssigned(collection);toast(`已加入“${collection.name}”${parentId?"的指定分组":""}`);onClose()}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
@@ -1271,14 +1358,14 @@ function UploadDialog({ open, sources, groups, collections, preferences, onPrefe
 
   const fileKey=(file:File)=>`${file.webkitRelativePath||file.name}:${file.size}:${file.lastModified}`;
   useEffect(()=>{if(!sourceId&&writable[0]){setSourceId(writable[0].id);setPath(preferences.upload_paths[writable[0].id]||"")}},[preferences.upload_paths,sourceId,writable]);
-  useEffect(()=>{if(!collectionId){setCollectionDetail(null);setCollectionParentId("");return}let active=true;api<CollectionDetail>(`/collections/${collectionId}`).then(value=>{if(active)setCollectionDetail(normalizeCollectionDetail(value))}).catch(reason=>{if(active)setError((reason as Error).message)});return()=>{active=false}},[collectionId]);
+  useEffect(()=>{if(!collectionId){setCollectionDetail(null);setCollectionParentId("");return}let active=true;api<CollectionDetail>(`/collections/${collectionId}?media_type=all`).then(value=>{if(active)setCollectionDetail(normalizeCollectionDetail(value))}).catch(reason=>{if(active)setError((reason as Error).message)});return()=>{active=false}},[collectionId]);
   function toggleTag(group:TagGroup,tagId:string){setTagIds(current=>{if(current.includes(tagId))return current.filter(id=>id!==tagId);const withoutSingle=group.selection_mode==="single"?current.filter(id=>!group.tags.some(tag=>tag.id===id)):current;return [...withoutSingle,tagId]})}
-  async function quickCollection(){const name=await appPrompt("新建合集","","输入合集名称，本批上传的视频会自动加入");if(!name?.trim())return;try{const value=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});await onCollectionsChanged();setCollectionId(value.id);setCollectionParentId("")}catch(reason){setError((reason as Error).message)}}
+  async function quickCollection(){const name=await appPrompt("新建合集","","输入合集名称，本批上传的媒体会自动加入");if(!name?.trim())return;try{const value=await api<CollectionItem>("/collections",{method:"POST",body:JSON.stringify({name:name.trim()})});await onCollectionsChanged();setCollectionId(value.id);setCollectionParentId("")}catch(reason){setError((reason as Error).message)}}
   function addFiles(selected:FileList|null){
     if(!selected)return;
     const picked=Array.from(selected);
-    const additions=picked.filter(file=>/\.(3gp|asf|avi|flv|m2ts|m4v|mkv|mov|mp4|mpeg|mpg|mts|ogv|ts|vob|webm|wmv)$/i.test(file.name));
-    if(additions.length!==picked.length)setStatus(`已跳过 ${picked.length-additions.length} 个非视频文件；选择了 ${additions.length} 个视频文件。`);
+    const additions=picked.filter(isSupportedMediaFile);
+    if(additions.length!==picked.length)setStatus(`已跳过 ${picked.length-additions.length} 个不支持的文件；选择了 ${additions.length} 个媒体文件。`);
     setFileTitles(current=>{
       const next={...current};
       for(const file of additions){
@@ -1322,7 +1409,7 @@ function UploadDialog({ open, sources, groups, collections, preferences, onPrefe
     {!writable.length ? <div className="empty compact"><AlertCircle /><h3>没有可写入的媒体库</h3><p>请先添加 AList，或在资料库中为本地目录启用写入。</p></div> : <>
       <div className="resource-profile upload-origin-options" role="group" aria-label="上传来源"><button type="button" className={uploadOrigin==="browser"?"active":""} onClick={()=>setUploadOrigin("browser")}>本机文件</button><button type="button" className={uploadOrigin==="server"?"active":""} onClick={()=>setUploadOrigin("server")}>服务端路径</button></div>
       {uploadOrigin==="server"?<ServerDirectoryUpload sources={writable} onQueued={()=>{void onCollectionsChanged()}}/>:<>
-      <label className="drop-zone" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();addFiles(event.dataTransfer.files)}}><Upload /><strong>拖拽视频到这里，或选择文件</strong><span>支持大文件分块续传，单文件最大 100 GB</span><span className="secondary upload-file-action"><Folder/>选择文件</span><input type="file" multiple accept="video/*,.mkv,.avi,.wmv,.ts,.m2ts" onChange={event=>{addFiles(event.target.files);event.currentTarget.value=""}}/></label>
+      <label className="drop-zone" onDragOver={event=>event.preventDefault()} onDrop={event=>{event.preventDefault();addFiles(event.dataTransfer.files)}}><Upload /><strong>拖拽图片或视频到这里，或选择文件</strong><span>支持大文件分块续传，单文件最大 100 GB</span><span className="secondary upload-file-action"><Folder/>选择文件</span><input type="file" multiple accept={MEDIA_UPLOAD_ACCEPT} onChange={event=>{addFiles(event.target.files);event.currentTarget.value=""}}/></label>
       <label className="secondary upload-folder-action"><FolderPlus/>选择文件夹<input type="file" multiple ref={node=>{node?.setAttribute("webkitdirectory","")}} onChange={event=>{addFiles(event.target.files);event.currentTarget.value=""}}/><small>上传目录内的视频，保留子目录结构（不包含空目录）</small></label>
       {!!files.length && <div className="selected-files">{files.map(file => {const key=fileKey(file);return <div className={fileErrors[key]?"failed":""} key={key}><Film /><span><strong>{file.webkitRelativePath||file.name}</strong><label className="upload-title-field"><span>视频标题（可选）</span><input maxLength={500} disabled={busy} value={fileTitles[key]||""} onChange={event=>setFileTitles(current=>({...current,[key]:event.target.value}))} placeholder="留空则使用文件名"/></label><small>{fileErrors[key]||formatSize(file.size)}</small><i><b style={{width:`${(progress[key] || 0) * 100}%`}} /></i></span><button type="button" aria-label={`移除 ${file.name}`} disabled={busy} onClick={()=>{setFiles(current=>current.filter(item=>fileKey(item)!==key));setFileTitles(current=>{const next={...current};delete next[key];return next})}}><X/></button></div>})}</div>}
       <div className="upload-destination"><label>目标媒体库<Select value={sourceId} onChange={e => {setSourceId(e.target.value);setPath(preferences.upload_paths[e.target.value]||"")}}>{writable.map(source => <option value={source.id} key={source.id}>{source.name} · {sourceLabel(source)}</option>)}</Select></label></div>
@@ -1409,7 +1496,7 @@ function TagsPage({groups,videos,reload,onVideosChanged,onBrowse}:{groups:TagGro
         <header><strong>分类组</strong><button type="button" onClick={addGroup}><Plus/>新建分类组</button></header>
         {groups.map(group=><span key={group.id}><strong>{group.name}</strong><small>{group.selection_mode==="single"?"单选组":"多选组"} · {group.tag_count} 个标签 · {group.video_count} 部影片</small><button onClick={()=>toggleMode(group)}>{group.selection_mode==="single"?"改为多选":"改为单选"}</button><button aria-label={`编辑分类组 ${group.name}`} onClick={()=>editGroup(group)}><Pencil/></button><button aria-label={`删除分类组 ${group.name}`} className="danger-text" onClick={()=>removeGroup(group)}><Trash2/></button></span>)}
       </div>
-      <section className="panel batch-panel"><h2><Tags/>批量赋值</h2><div className="batch-controls"><Select value={bulkTag} onChange={event=>setBulkTag(event.target.value)}><option value="">选择标签</option>{groups.map(group=><optgroup label={group.name} key={group.id}>{group.tags.map(tag=><option value={tag.id} key={tag.id}>{tag.name}</option>)}</optgroup>)}</Select><button onClick={()=>bulk("add")}>添加</button><button onClick={()=>bulk("remove")}>移除</button><button className="danger-text" onClick={()=>bulk("replace")}>替换全部标签</button></div><div className="batch-videos">{videos.map(video=><label key={video.id}><input type="checkbox" aria-label={`选择 ${video.title}`} checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><Thumb src={video.thumbnail_url} title={video.title}/><span>{video.title}</span></label>)}</div></section>
+      <section className="panel batch-panel"><h2><Tags/>批量赋值</h2><div className="batch-controls"><Select value={bulkTag} onChange={event=>setBulkTag(event.target.value)}><option value="">选择标签</option>{groups.map(group=><optgroup label={group.name} key={group.id}>{group.tags.map(tag=><option value={tag.id} key={tag.id}>{tag.name}</option>)}</optgroup>)}</Select><button onClick={()=>bulk("add")}>添加</button><button onClick={()=>bulk("remove")}>移除</button><button className="danger-text" onClick={()=>bulk("replace")}>替换全部标签</button></div><div className="batch-videos">{videos.map(video=><label key={video.id}><input type="checkbox" aria-label={`选择 ${video.title}`} checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><Thumb src={video.thumbnail_url||video.preview_url} title={video.title}/><span>{video.title}</span></label>)}</div></section>
     </details>
     {editing&&<TagEditor initialExamples={editing.examples} value={editing.tag} groupId={editing.groupId} group={groups.find(g=>g.id===editing.groupId)} onMerge={mergeTag} onDelete={removeTag} onClose={()=>setEditing(null)} onSaved={()=>{setEditing(null);reload()}}/>}
   </div>;
@@ -1997,7 +2084,7 @@ function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, fil
     <p className="note"><Activity/><button type="button" className="link-button" onClick={onTasks}>AI 识别与来源扫描的进度在任务中心</button></p>
     {detail&&detailTask&&<TransferDetail kind={detail.kind} task={detailTask} target={sources.find(source=>source.id===detailTask.source_id)} statusText={detail.kind==="upload"?uploadStatusText(detailTask.status):(labels[detailTask.status]||detailTask.status)} onClose={()=>setDetail(null)} onPlay={onPlay} onTasks={onTasks}/>}
     {/* 重新选择原文件：核对文件名、大小与内容指纹后从服务端已确认分块继续。 */}
-    <div className="storage-location-actions"><button className="secondary" onClick={()=>void uploadQueue.retryFailed()}>重试本地失败任务</button><button className="secondary" onClick={()=>{attachTarget.current="";attachInput.current?.click()}}>批量重新选择失败文件</button><button className="secondary" onClick={()=>void navigator.clipboard.writeText([...queue.filter(e=>["failed","needs-file"].includes(e.status)).map(e=>`${e.sourcePath||e.name}\t${e.size} 字节\t${e.stage||"读取文件"}\t${e.error||"需要重新选择原文件"}`),...visibleUploads.filter(t=>t.status==="failed").map(t=>`${t.filename}\t${t.size_bytes} 字节\t${t.failure_stage||"转存"}\t${t.error||"上传失败"}`)].join("\n")).catch(reason=>setError((reason as Error).message))}>复制失败清单</button></div><input ref={attachInput} hidden multiple type="file" accept="video/*,.mkv,.avi,.wmv,.ts,.m2ts" onChange={async event=>{const files=Array.from(event.target.files||[]);const file=files[0];const id=attachTarget.current;event.currentTarget.value="";attachTarget.current="";if(!file)return;if(!id){const result=await uploadQueue.attachFiles(files);setError(result.errors.join("；"));return}const result=await onQueueAttach(id,file);if(!result.ok)setError(result.error||"无法继续该任务")}}/>
+    <div className="storage-location-actions"><button className="secondary" onClick={()=>void uploadQueue.retryFailed()}>重试本地失败任务</button><button className="secondary" onClick={()=>{attachTarget.current="";attachInput.current?.click()}}>批量重新选择失败文件</button><button className="secondary" onClick={()=>void navigator.clipboard.writeText([...queue.filter(e=>["failed","needs-file"].includes(e.status)).map(e=>`${e.sourcePath||e.name}\t${e.size} 字节\t${e.stage||"读取文件"}\t${e.error||"需要重新选择原文件"}`),...visibleUploads.filter(t=>t.status==="failed").map(t=>`${t.filename}\t${t.size_bytes} 字节\t${t.failure_stage||"转存"}\t${t.error||"上传失败"}`)].join("\n")).catch(reason=>setError((reason as Error).message))}>复制失败清单</button></div><input ref={attachInput} hidden multiple type="file" accept={MEDIA_UPLOAD_ACCEPT} onChange={async event=>{const files=Array.from(event.target.files||[]);const file=files[0];const id=attachTarget.current;event.currentTarget.value="";attachTarget.current="";if(!file)return;if(!id){const result=await uploadQueue.attachFiles(files);setError(result.errors.join("；"));return}const result=await onQueueAttach(id,file);if(!result.ok)setError(result.error||"无法继续该任务")}}/>
     {proxyTask&&<Sheet title="任务下载代理" onClose={()=>setProxyTask(null)}><DownloadProxyFields value={downloadProxy} onChange={setDownloadProxy}/>{error&&<p role="alert">{error}</p>}<button className="primary" disabled={busy} onClick={async()=>{setBusy(true);try{await api(`/downloads/${proxyTask.id}/proxy`,{method:"PATCH",body:JSON.stringify(downloadProxy)});setProxyTask(null);await loadDownloads()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>保存任务代理</button></Sheet>}{showAdd&&<ModalBackdrop className="modal-backdrop"><form className="dialog download-dialog" onSubmit={createDownload}><header><div><p className="eyebrow">后台下载</p><h2>新建后台下载</h2></div><button type="button" className="icon-button" onClick={()=>setShowAdd(false)}><X/></button></header><label>下载地址<input autoFocus value={url} onChange={event=>setUrl(event.target.value)} placeholder="https://…、ftp://… 或 magnet:?…"/></label><label>目标媒体库<Select value={sourceId} onChange={event=>setSourceId(event.target.value)}>{writable.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select></label><label>保存目录<input value={relativePath} onChange={event=>setRelativePath(event.target.value)} placeholder="可留空，Torrent 会保留安全目录结构"/></label><DownloadProxyFields value={downloadProxy} onChange={setDownloadProxy}/><button type="button" className="secondary wide" onClick={()=>torrentInput.current?.click()}><Folder/>选择 .torrent 文件</button><input ref={torrentInput} hidden type="file" accept=".torrent,application/x-bittorrent" onChange={event=>createTorrent(event.target.files?.[0])}/>{runtimeLoad.phase==="error"?<div className="error"><AlertCircle/>无法检查下载服务，请重试。<button type="button" className="link-button" onClick={()=>void loadDownloads()}>重试</button></div>:runtimeLoad.phase!=="ready"?<AsyncNotice compact label="正在检查 aria2…"/>:!runtime?.available&&<div className="error"><AlertCircle/>系统未安装 aria2c</div>}<footer><button type="button" className="secondary" onClick={()=>setShowAdd(false)}>取消</button><button className="primary" disabled={busy||runtimeLoad.phase!=="ready"||!runtime?.available||!url.trim()||!sourceId}>{busy?<RefreshCw className="spin"/>:<Download/>}开始下载</button></footer></form></ModalBackdrop>}
   </div>;
 }
@@ -2046,7 +2133,7 @@ function ProfilePage({profile,preferences,onPreferences,onProfile,onLogout,onPla
   const [editing,setEditing]=useState(false);
   const [nickname,setNickname]=useState(profile?.nickname||"");const [passwords,setPasswords]=useState({current_password:"",new_password:"",confirm:""});
   useEffect(()=>setNickname(profile?.nickname||""),[profile?.nickname]);
-  const loadItems=useCallback(async()=>{if(tab==="account")return;const query={favorites:"?favorite=true&sort=favorited&limit=200",likes:"?liked=true&limit=200",history:"?played_only=true&sort=last_played&limit=200"}[tab];setBusy(true);try{setItems(await api<Video[]>(`/videos${query}`));setError("")}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}},[tab]);
+  const loadItems=useCallback(async()=>{if(tab==="account")return;const query={favorites:"?favorite=true&sort=favorited&limit=200",likes:"?liked=true&limit=200",history:"?played_only=true&sort=last_played&limit=200"}[tab];setBusy(true);try{setItems(await api<Video[]>(`/media${query}`));setError("")}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}},[tab]);
   useEffect(()=>{setManaging(false);setSelected([]);void loadItems()},[loadItems]);
   async function saveNickname(event:FormEvent){event.preventDefault();setError("");try{const value=await api<Profile>("/profile",{method:"PATCH",body:JSON.stringify({nickname})});onProfile(value);toast("昵称已更新")}catch(reason){setError((reason as Error).message)}}
   async function changePassword(event:FormEvent){event.preventDefault();setError("");if(passwords.new_password!==passwords.confirm)return setError("两次输入的新密码不一致");setBusy(true);try{await api("/profile/password",{method:"PATCH",body:JSON.stringify({current_password:passwords.current_password,new_password:passwords.new_password})});setCsrf("");onLogout()}catch(reason){setError((reason as Error).message)}finally{setBusy(false);setPasswords({current_password:"",new_password:"",confirm:""})}}
@@ -2093,7 +2180,7 @@ function collectionSiblings(items:CollectionTreeItem[],parentId:string|null):Col
   if(parentId===null)return items;const parent=collectionItemById(items,parentId);return parent?.children||[];
 }
 
-function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRoute}:{collections:CollectionItem[];allVideos:Video[];groups:TagGroup[];reload:()=>Promise<void>;onPlay:(video:Video)=>void;route:CollectionRoute;onRoute:(route:CollectionRoute,replace?:boolean)=>void}){
+function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRoute}:{collections:CollectionItem[];allVideos:Video[];groups:TagGroup[];reload:()=>Promise<void>;onPlay:ListPlay;route:CollectionRoute;onRoute:(route:CollectionRoute,replace?:boolean)=>void}){
   const active=route.id||"";const managing=route.mode==="manage";
   const [detail,setDetail]=useState<CollectionDetail|null>(null);
   const [selected,setSelected]=useState<string[]>([]);
@@ -2106,7 +2193,7 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
   const loadDetail=useCallback(async(id=active)=>{
     if(!id){setDetail(null);return}
     setDetail(null);
-    try{setDetail(normalizeCollectionDetail(await api<CollectionDetail>(`/collections/${id}`)));setError("")}
+    try{setDetail(normalizeCollectionDetail(await api<CollectionDetail>(`/collections/${id}?media_type=all`)));setError("")}
     catch(reason){setError((reason as Error).message);setDetail(null)}
   },[active]);
   useEffect(()=>{void loadDetail()},[loadDetail]);
@@ -2134,13 +2221,13 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
     catch(reason){setError((reason as Error).message)}
   }
   async function dissolve(){
-    if(!detail||!await appConfirm(`解散“${detail.name}”`,`${detail.video_count} 部影片会移出合集，但不会删除影片文件。`,true))return;
+    if(!detail||!await appConfirm(`解散“${detail.name}”`,`${detail.video_count} 项媒体会移出合集，但不会删除影片文件。`,true))return;
     try{await api(`/collections/${detail.id}`,{method:"DELETE"});setDetail(null);await reload();onRoute({mode:"manage"},true);toast("合集已解散")}
     catch(reason){setError((reason as Error).message)}
   }
   async function addSelected(){
     if(!detail||!selected.length)return;setBusy(true);
-    try{await api(`/collections/${detail.id}/videos`,{method:"POST",body:JSON.stringify({video_ids:selected,parent_id:addParent||null})});setSelected([]);setAdding(false);await reload();await loadDetail(detail.id);toast(`已加入 ${selected.length} 部影片`)}
+    try{await api(`/collections/${detail.id}/videos`,{method:"POST",body:JSON.stringify({video_ids:selected,parent_id:addParent||null})});setSelected([]);setAdding(false);await reload();await loadDetail(detail.id);toast(`已加入 ${selected.length} 项媒体`)}
     catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
   }
   async function remove(video:Video){
@@ -2154,7 +2241,7 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
     catch(reason){setError((reason as Error).message)}
   }
   function toggleRule(group:TagGroup,tagId:string){setRuleTagIds(current=>{if(current.includes(tagId))return current.filter(id=>id!==tagId);const retained=group.selection_mode==="single"?current.filter(id=>!group.tags.some(tag=>tag.id===id)):current;return [...retained,tagId]})}
-  async function saveRules(){if(!detail)return;setBusy(true);try{const value=await api<{applied:number}>(`/collections/${detail.id}/tags`,{method:"PUT",body:JSON.stringify({tag_ids:ruleTagIds})});setRulesOpen(false);await reload();await loadDetail(detail.id);toast(`默认分类已应用到 ${value.applied} 部影片`)}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}}
+  async function saveRules(){if(!detail)return;setBusy(true);try{const value=await api<{applied:number}>(`/collections/${detail.id}/tags`,{method:"PUT",body:JSON.stringify({tag_ids:ruleTagIds})});setRulesOpen(false);await reload();await loadDetail(detail.id);toast(`默认分类已应用到 ${value.applied} 项媒体`)}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}}
   async function addGroup(parentId:string|null=null){
     if(!detail)return;const name=await appPrompt(parentId?"新建子分组":"新建分组","","可以使用章节、小节或任何适合内容的名称");if(!name?.trim())return;
     try{await api(`/collections/${detail.id}/groups`,{method:"POST",body:JSON.stringify({name:name.trim(),parent_id:parentId})});await loadDetail(detail.id);toast("分组已创建")}
@@ -2166,7 +2253,7 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
     catch(reason){setError((reason as Error).message)}
   }
   async function removeGroup(item:CollectionTreeItem){
-    if(!detail||!await appConfirm(`删除“${item.name}”`,"其中的影片和子分组会提升到上一级，不会删除任何视频。",true))return;
+    if(!detail||!await appConfirm(`删除“${item.name}”`,"其中的媒体和子分组会提升到上一级，不会删除任何媒体。",true))return;
     try{await api(`/collections/${detail.id}/groups/${item.id}`,{method:"DELETE"});await loadDetail(detail.id);toast("分组已删除，内容已提升")}
     catch(reason){setError((reason as Error).message)}
   }
@@ -2187,7 +2274,7 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
         return <div className="collection-tree-branch" key={item.id}><article className="collection-group-row" style={indent} draggable onDragStart={()=>{dragged.current=item.id}} onDragOver={event=>event.preventDefault()} onDrop={event=>dropItem(event,item,true)}><button className="collection-group-toggle" aria-expanded={!closed} onClick={()=>setCollapsed(current=>current.includes(item.id)?current.filter(id=>id!==item.id):[...current,item.id])}><ChevronRight/><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 部 · {formatTime(item.duration_ms)}</small></span></button><div className="collection-row-actions"><button aria-label="上移分组" disabled={index===0} onClick={()=>shiftItem(item,-1)}><ArrowUp/></button><button aria-label="下移分组" disabled={index===nodes.length-1} onClick={()=>shiftItem(item,1)}><ArrowDown/></button><button onClick={()=>addGroup(item.id)}><FolderPlus/>子分组</button><button onClick={()=>setMoving(item)}>移动</button><button onClick={()=>renameGroup(item)}><Pencil/>重命名</button><button className="danger-text" onClick={()=>removeGroup(item)}><Trash2/>删除</button></div></article>{!closed&&<div className="collection-tree-children">{renderManageNodes(item.children||[],depth+1)}{!(item.children||[]).length&&<button className="collection-tree-empty" onClick={()=>addGroup(item.id)}><Plus/>在“{item.name}”中新建子分组</button>}</div>}</div>;
       }
       const video=item.video||allVideos.find(value=>value.id===item.video_id);if(!video)return null;const title=mediaTitle(video);
-      return <article className="collection-video-row" style={indent} draggable key={item.id} onDragStart={()=>{dragged.current=item.id}} onDragOver={event=>event.preventDefault()} onDrop={event=>dropItem(event,item)}><span className="collection-drag"><GripVertical/><b>{index+1}</b></span><button className="collection-video-cover" onClick={()=>onPlay(video)}><Thumb src={video.thumbnail_url} title={title}/><i>{formatTime(video.duration_ms)}</i></button><div><strong>{title}</strong><small>{item.path.length?item.path.join(" / "):"未分组"}</small>{detail.cover_video_id===video.id&&<b>合集封面</b>}</div><div className="collection-row-actions"><button aria-label="上移" disabled={index===0} onClick={()=>shiftItem(item,-1)}><ArrowUp/></button><button aria-label="下移" disabled={index===nodes.length-1} onClick={()=>shiftItem(item,1)}><ArrowDown/></button><button onClick={()=>setMoving(item)}>移动</button><button onClick={()=>setCover(video)}>设为封面</button><button className="danger-text" onClick={()=>remove(video)}>移出</button></div></article>;
+      return <article className="collection-video-row" style={indent} draggable key={item.id} onDragStart={()=>{dragged.current=item.id}} onDragOver={event=>event.preventDefault()} onDrop={event=>dropItem(event,item)}><span className="collection-drag"><GripVertical/><b>{index+1}</b></span><button className="collection-video-cover" onClick={()=>onPlay(video)}><Thumb src={video.thumbnail_url||video.preview_url} title={title}/><i>{isImageMedia(video)?"图片":formatTime(video.duration_ms)}</i></button><div><strong>{title}</strong><small>{item.path.length?item.path.join(" / "):"未分组"}</small>{detail.cover_video_id===video.id&&<b>合集封面</b>}</div><div className="collection-row-actions"><button aria-label="上移" disabled={index===0} onClick={()=>shiftItem(item,-1)}><ArrowUp/></button><button aria-label="下移" disabled={index===nodes.length-1} onClick={()=>shiftItem(item,1)}><ArrowDown/></button><button onClick={()=>setMoving(item)}>移动</button><button onClick={()=>setCover(video)}>设为封面</button><button className="danger-text" onClick={()=>remove(video)}>移出</button></div></article>;
     });
   }
   function renderPreviewNodes(nodes:CollectionTreeItem[],depth=0):ReactNode{
@@ -2195,10 +2282,10 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
       const indent={"--collection-depth":depth} as CSSProperties;
       if(item.kind==="group"){
         const closed=collapsed.includes(item.id);
-        return <section className="collection-preview-branch" key={item.id}><button className="collection-preview-group" style={indent} aria-expanded={!closed} onClick={()=>setCollapsed(current=>current.includes(item.id)?current.filter(id=>id!==item.id):[...current,item.id])}><ChevronRight/><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 部影片 · {formatTime(item.duration_ms)}</small></span></button>{!closed&&<div className="collection-preview-children">{renderPreviewNodes(item.children||[],depth+1)}</div>}</section>;
+        return <section className="collection-preview-branch" key={item.id}><button className="collection-preview-group" style={indent} aria-expanded={!closed} onClick={()=>setCollapsed(current=>current.includes(item.id)?current.filter(id=>id!==item.id):[...current,item.id])}><ChevronRight/><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 项媒体 · {formatTime(item.duration_ms)}</small></span></button>{!closed&&<div className="collection-preview-children">{renderPreviewNodes(item.children||[],depth+1)}</div>}</section>;
       }
       const video=item.video||allVideos.find(value=>value.id===item.video_id);if(!video)return null;const title=mediaTitle(video);
-      return <button className="collection-preview-video" style={indent} key={item.id} onClick={()=>onPlay(video)} aria-label={`播放 ${title}`}><span className="collection-preview-index">{index+1}</span><span className="collection-preview-cover"><Thumb src={video.thumbnail_url} title={title}/><i>{formatTime(video.duration_ms)}</i></span><span className="collection-preview-copy"><strong>{title}</strong><small>{item.path.length?item.path.join(" / "):"合集根级"}</small></span><Play className="collection-preview-play"/></button>;
+      return <button className="collection-preview-video" style={indent} key={item.id} onClick={()=>onPlay(video,undefined,detail?.videos)} aria-label={`${isImageMedia(video)?"查看图片":"播放"} ${title}`}><span className="collection-preview-index">{index+1}</span><span className="collection-preview-cover"><Thumb src={video.thumbnail_url||video.preview_url} title={title}/><i>{isImageMedia(video)?"图片":formatTime(video.duration_ms)}</i></span><span className="collection-preview-copy"><strong>{title}</strong><small>{item.path.length?item.path.join(" / "):"合集根级"}</small></span>{isImageMedia(video)?<ImageIcon className="collection-preview-play"/>:<Play className="collection-preview-play"/>}</button>;
     });
   }
   function orderedVideos(nodes:CollectionTreeItem[]):Video[]{
@@ -2211,34 +2298,34 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
   if(route.mode==="index")return <div className="page series-page collections-page collections-browser">{createDialog}
     <PageHead title={PAGE_HEAD.collections.title} subtitle={PAGE_HEAD.collections.subtitle} actions={<><button className="secondary collection-manage-entry" onClick={()=>onRoute({mode:"manage"})}><Settings/>管理合集</button><button className="primary" onClick={()=>void create()}><Plus/>{PAGE_ACTIONS.newCollection}</button></>}/>
     {/* 原型（app.js L108）：`.collection-grid` 里每张卡是**封面铺满 + 底部渐变**，
-        名称与「N 部视频 · 一句话介绍」压在左下、箭头压右下 —— 不是「封面在上、
+        名称与「N 项媒体 · 一句话介绍」压在左下、箭头压右下 —— 不是「封面在上、
         信息在下的普通卡片」。 */}
-    <div className="collection-grid">{collections.map(item=><button className="collection" key={item.id} onClick={()=>onRoute({mode:"detail",id:item.id})}><Thumb src={item.thumbnail_url} title={item.name}/><div><h3>{item.name}</h3><p>{item.video_count} 部视频{item.description?` · ${item.description}`:""}</p><ChevronRight/></div></button>)}</div>
+    <div className="collection-grid">{collections.map(item=><button className="collection" key={item.id} onClick={()=>onRoute({mode:"detail",id:item.id})}><Thumb src={item.thumbnail_url} title={item.name}/><div><h3>{item.name}</h3><p>{item.video_count} 项媒体{item.description?` · ${item.description}`:""}</p><ChevronRight/></div></button>)}</div>
     {!collections.length&&<div className="empty"><Boxes/><h3>还没有合集</h3><button className="primary" onClick={()=>void create()}><Plus/>{PAGE_ACTIONS.newCollection}</button></div>}
     {/* 最近收录：原型（app.js L108）在合集总览之后还有一个「最近收录」区块，
         右侧链到资料库。正式版用真实的最近影片，没有影片时整个区块不渲染。 */}
     {allVideos.length>0&&<section className="section collection-recent">
       <div className="section-head"><h2>{SECTIONS.recentlyAdded.title}</h2><button className="text-link" onClick={()=>onRoute({mode:"manage"})}>{PAGE_ACTIONS.browseLibrary}<ChevronRight/></button></div>
-      <div className="video-grid">{allVideos.slice(0,4).map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={false}/>)}</div>
+      <div className="video-grid">{allVideos.slice(0,4).map(video=><VideoCard key={video.id} video={video} onPlay={video=>onPlay(video,undefined,detail?.videos||allVideos)} hidden={false}/>)}</div>
     </section>}
   </div>;
   if(route.mode==="detail")return <div className="page series-page collections-page collection-preview-page">
     <header className="collection-preview-nav"><button className="icon-button" aria-label="返回合集列表" onClick={()=>window.history.back()}><ArrowLeft/></button><span>合集详情</span><button className="secondary" onClick={()=>onRoute({mode:"manage",id:active})}><Settings/>管理合集</button></header>
     {error&&<div className="error banner"><AlertCircle/>{error}</div>}
-    {detail?<><section className="collection-preview-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><h1>{detail.name}</h1><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 部影片 · 总时长 {detail.duration_ms?formatTime(detail.duration_ms):"待识别"}</small></div><button className="primary" disabled={!firstPlayable} onClick={()=>firstPlayable&&onPlay(firstPlayable)}><Play fill="currentColor"/>播放全部</button></section><section className="collection-preview-directory"><header><div><h2>合集内容</h2><p>按章节顺序连续观看</p></div><span>{detail.video_count} 部</span></header><div>{detail.items.some(item=>item.kind==="group")?renderPreviewNodes(detail.items):<div className="video-grid">{detail.videos.map(video=><VideoCard key={video.id} video={video} onPlay={onPlay} hidden={false}/>)}</div>}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><p>进入管理模式添加影片。</p></div>}</div></section></>:error?<div className="empty compact collection-preview-error"><AlertCircle/><h3>合集读取失败</h3><p>{error}</p><button className="secondary" onClick={()=>void loadDetail()}><RefreshCw/>重新加载</button></div>:<div className="loading"><RefreshCw className="spin"/><p>正在读取合集…</p></div>}
+    {detail?<><section className="collection-preview-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><h1>{detail.name}</h1><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 项媒体 · 总时长 {detail.duration_ms?formatTime(detail.duration_ms):"待识别"}</small></div><button className="primary" disabled={!firstPlayable} onClick={()=>firstPlayable&&onPlay(firstPlayable,undefined,playableVideos.length?playableVideos:detail.videos)}><Play fill="currentColor"/>浏览合集</button></section><section className="collection-preview-directory"><header><div><h2>合集内容</h2><p>按章节顺序浏览媒体</p></div><span>{detail.video_count} 部</span></header><div>{detail.items.some(item=>item.kind==="group")?renderPreviewNodes(detail.items):<div className="video-grid">{detail.videos.map(video=><VideoCard key={video.id} video={video} onPlay={video=>onPlay(video,undefined,detail?.videos||allVideos)} hidden={false}/>)}</div>}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><p>进入管理模式添加媒体。</p></div>}</div></section></>:error?<div className="empty compact collection-preview-error"><AlertCircle/><h3>合集读取失败</h3><p>{error}</p><button className="secondary" onClick={()=>void loadDetail()}><RefreshCw/>重新加载</button></div>:<div className="loading"><RefreshCw className="spin"/><p>正在读取合集…</p></div>}
   </div>;
   return <div className="page series-page collections-page collections-manager">{createDialog}
     <PageHead title="管理合集" subtitle="编辑合集资料、默认分类、章节层级和播放顺序。" back actions={<><button className="primary" onClick={create}><Plus/>{PAGE_ACTIONS.newCollection}</button><button className="secondary" onClick={()=>window.history.back()}><CheckCircle2/>完成</button></>}/>
     {error&&<div className="error banner"><AlertCircle/>{error}</div>}
     <div className="series-layout collection-layout"><aside className="series-list collection-list"><button className={!active?"active":""} onClick={()=>{onRoute({mode:"manage"},true);setAdding(false);setSelected([])}}><Boxes/><span><strong>全部合集</strong><small>{collections.length} 个合集</small></span></button>{collections.map(item=><button className={active===item.id?"active":""} key={item.id} onClick={()=>{onRoute({mode:"manage",id:item.id},true);setAdding(false);setSelected([])}}><span className="series-thumb"><Thumb src={item.thumbnail_url} title={item.name}/></span><span><strong>{item.name}</strong><small>{item.video_count} 部 · {formatTime(item.duration_ms)}</small></span></button>)}</aside>
       <section className="series-content collection-content">{active?detail?<>
-        <header className="collection-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><p className="eyebrow">合集详情</p><h2>{detail.name}</h2><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 部影片 · 总时长 {formatTime(detail.duration_ms)}</small></div><div><button className={`secondary ${rulesOpen?"active":""}`} onClick={()=>setRulesOpen(!rulesOpen)}><Tags/>默认分类</button><button className="secondary" onClick={rename}><Pencil/>重命名</button><button className="secondary" onClick={editDescription}><Share2/>简介</button><button className="danger-text" onClick={dissolve}><Trash2/>解散</button></div></header>
+        <header className="collection-hero"><span><Thumb src={detail.thumbnail_url} title={detail.name} loading="eager"/></span><div><p className="eyebrow">合集详情</p><h2>{detail.name}</h2><p>{detail.description||"这个合集还没有简介。"}</p><small>{detail.video_count} 项媒体 · 总时长 {formatTime(detail.duration_ms)}</small></div><div><button className={`secondary ${rulesOpen?"active":""}`} onClick={()=>setRulesOpen(!rulesOpen)}><Tags/>默认分类</button><button className="secondary" onClick={rename}><Pencil/>重命名</button><button className="secondary" onClick={editDescription}><Share2/>简介</button><button className="danger-text" onClick={dissolve}><Trash2/>解散</button></div></header>
         {rulesOpen&&<section className="collection-tag-rules"><header><div><strong>合集默认分类</strong><small>立即补充现有视频，之后加入的视频也会自动继承；取消规则不会删除视频已有分类。</small></div></header>{rulesLoading?<AsyncNotice compact label="正在读取默认分类…"/>:<div>{groups.filter(group=>group.tags.length).map(group=><fieldset key={group.id}><legend>{group.name}<small>{group.selection_mode==="single"?"单选":"多选"}</small></legend><div>{group.tags.map(tag=><button type="button" className={ruleTagIds.includes(tag.id)?"active":""} aria-pressed={ruleTagIds.includes(tag.id)} key={tag.id} onClick={()=>toggleRule(group,tag.id)}>{ruleTagIds.includes(tag.id)&&<CheckCircle2/>}{tag.name}</button>)}</div></fieldset>)}</div>}<footer><span>已选择 {ruleTagIds.length} 个分类</span><button className="primary" disabled={busy||rulesLoading} onClick={saveRules}>{busy?<RefreshCw className="spin"/>:<CheckCircle2/>}保存并应用</button></footer></section>}
-        <div className="collection-toolbar"><div><strong>合集目录</strong><span>按目录顺序连续播放</span></div><div><button className="secondary" onClick={()=>addGroup(null)}><FolderPlus/>新建分组</button><button className={adding?"secondary active":"primary"} onClick={()=>{setAdding(!adding);setSelected([])}}>{adding?<X/>:<ListPlus/>}{adding?"关闭选择":"添加影片"}</button></div></div>
-        {adding&&<section className="collection-add-panel"><header><strong>选择要加入的影片</strong><span>从其他合集选择时会自动移动到当前合集</span><label>加入到<Select value={addParent} onChange={event=>setAddParent(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(detail.items).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</Select></label></header><div className="collection-candidates">{candidates.map(video=><label key={video.id}><input type="checkbox" aria-label={`选择 ${video.title}`} checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><span><Thumb src={video.thumbnail_url} title={video.title}/></span><div><strong>{video.title}</strong><small>{video.collection_name?`当前在“${video.collection_name}”`:`${video.catalog_code||"未加入合集"}`}</small></div></label>)}</div><footer><span>已选择 {selected.length} 部</span><button className="primary" disabled={!selected.length||busy} onClick={addSelected}>{busy?<RefreshCw className="spin"/>:<Plus/>}加入当前层级</button></footer></section>}
-        <div className="collection-video-list collection-tree">{renderManageNodes(detail.items)}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><button className="primary" onClick={()=>setAdding(true)}><Plus/>添加影片</button></div>}</div>
+        <div className="collection-toolbar"><div><strong>合集目录</strong><span>按目录顺序浏览</span></div><div><button className="secondary" onClick={()=>addGroup(null)}><FolderPlus/>新建分组</button><button className={adding?"secondary active":"primary"} onClick={()=>{setAdding(!adding);setSelected([])}}>{adding?<X/>:<ListPlus/>}{adding?"关闭选择":"添加媒体"}</button></div></div>
+        {adding&&<section className="collection-add-panel"><header><strong>选择要加入的影片</strong><span>从其他合集选择时会自动移动到当前合集</span><label>加入到<Select value={addParent} onChange={event=>setAddParent(event.target.value)}><option value="">合集根级（未分组）</option>{collectionGroups(detail.items).map(({item,depth})=><option key={item.id} value={item.id}>{"　".repeat(depth)}{item.name}</option>)}</Select></label></header><div className="collection-candidates">{candidates.map(video=><label key={video.id}><input type="checkbox" aria-label={`选择 ${video.title}`} checked={selected.includes(video.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,video.id]:current.filter(id=>id!==video.id))}/><span><Thumb src={video.thumbnail_url||video.preview_url} title={video.title}/></span><div><strong>{video.title}</strong><small>{video.collection_name?`当前在“${video.collection_name}”`:`${video.catalog_code||"未加入合集"}`}</small></div></label>)}</div><footer><span>已选择 {selected.length} 部</span><button className="primary" disabled={!selected.length||busy} onClick={addSelected}>{busy?<RefreshCw className="spin"/>:<Plus/>}加入当前层级</button></footer></section>}
+        <div className="collection-video-list collection-tree">{renderManageNodes(detail.items)}{!detail.items.length&&<div className="empty compact"><Boxes/><h3>合集还是空的</h3><button className="primary" onClick={()=>setAdding(true)}><Plus/>添加媒体</button></div>}</div>
       </>:<div className="loading"><RefreshCw className="spin"/><p>正在读取合集…</p></div>:<div className="collection-overview">{collections.map(item=><button className="collection-overview-card" key={item.id} onClick={()=>onRoute({mode:"manage",id:item.id},true)}><span><Thumb src={item.thumbnail_url} title={item.name}/><i>{item.video_count} 部</i></span><h2>{item.name}</h2><p>{item.description||"暂无简介"}</p><small>总时长 {formatTime(item.duration_ms)}</small></button>)}{!collections.length&&<div className="empty"><Boxes/><h3>还没有合集</h3><button className="primary" onClick={create}><Plus/>创建第一个合集</button></div>}</div>}</section>
-    </div>{moving&&detail&&<ModalBackdrop className="modal-backdrop collection-move-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setMoving(null)}}><section className="dialog collection-move-dialog" role="dialog" aria-modal="true"><header><div><p className="eyebrow">移动项目</p><h2>移动“{moving.name||moving.video?.title||"视频"}”</h2></div><button className="icon-button" onClick={()=>setMoving(null)}><X/></button></header><div className="collection-move-list"><button onClick={()=>moveItem(moving,null,detail.items.length)}><Folder/><span><strong>{detail.name}</strong><small>合集根级（未分组）</small></span></button>{collectionGroups(detail.items).map(({item,depth})=>{const disabled=item.id===moving.id||(moving.kind==="group"&&Boolean(collectionItemById(moving.children||[],item.id)));return <button disabled={disabled} style={{paddingLeft:14+depth*18}} key={item.id} onClick={()=>moveItem(moving,item.id,(item.children||[]).length)}><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 部影片</small></span></button>})}</div></section></ModalBackdrop>}
+    </div>{moving&&detail&&<ModalBackdrop className="modal-backdrop collection-move-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget)setMoving(null)}}><section className="dialog collection-move-dialog" role="dialog" aria-modal="true"><header><div><p className="eyebrow">移动项目</p><h2>移动“{moving.name||moving.video?.title||"视频"}”</h2></div><button className="icon-button" onClick={()=>setMoving(null)}><X/></button></header><div className="collection-move-list"><button onClick={()=>moveItem(moving,null,detail.items.length)}><Folder/><span><strong>{detail.name}</strong><small>合集根级（未分组）</small></span></button>{collectionGroups(detail.items).map(({item,depth})=>{const disabled=item.id===moving.id||(moving.kind==="group"&&Boolean(collectionItemById(moving.children||[],item.id)));return <button disabled={disabled} style={{paddingLeft:14+depth*18}} key={item.id} onClick={()=>moveItem(moving,item.id,(item.children||[]).length)}><Folder/><span><strong>{item.name}</strong><small>{item.video_count||0} 项媒体</small></span></button>})}</div></section></ModalBackdrop>}
   </div>
 }
 
@@ -2314,6 +2401,58 @@ const SETTINGS_SECTIONS:Array<[SettingsSection,string]>=([["appearance",SETTINGS
 const SETTINGS_SECTION_ICONS:Record<SettingsSection,ReactNode>={
   account:<UserCircle2/>, appearance:<Sun/>, ai:<Boxes/>, network:<Wifi/>, storage:<HardDrive/>, backup:<ShieldCheck/>, resources:<Activity/>,
 };
+const automationScopeLabels:Record<string,string>={
+  "search:run":"提交和读取搜索",
+  "media:download":"下载视频原件",
+  "catalog:read":"读取资料库","catalog:write":"编辑资料库",
+  "collections:read":"读取合集","collections:write":"编辑合集",
+  "tags:read":"读取标签","tags:write":"编辑标签",
+  "people:read":"读取人物","people:write":"编辑人物",
+  "state:write":"更新收藏和观看状态",
+  "uploads:read":"读取入库任务和目录","uploads:write":"上传和整理文件",
+  "jobs:read":"读取处理任务","jobs:write":"管理扫描、索引和任务",
+  "trash:read":"读取回收站","trash:write":"移入或恢复回收站内容","trash:purge":"永久清理回收站",
+};
+
+function AutomationTokenForm({onCreate}:{onCreate:(token:string)=>void}){
+  const [available,setAvailable]=useState<string[]>([]);
+  const [scopes,setScopes]=useState<string[]>([]);
+  const [name,setName]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    let disposed=false;
+    api<Record<string,string[]>>("/tokens/automation-scopes").then(value=>{
+      if(!disposed)setAvailable(Object.keys(value));
+    }).catch(reason=>{if(!disposed)setError((reason as Error).message)});
+    return()=>{disposed=true};
+  },[]);
+  async function create(event:React.FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    setBusy(true);setError("");
+    try{
+      const value=await api<{token:string}>("/tokens",{method:"POST",body:JSON.stringify({name:name.trim()||"自动化 Token",scopes})});
+      setName("");setScopes([]);onCreate(value.token);
+    }catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
+  }
+  return <form className="automation-token-form" onSubmit={create}>
+    <h3>自动化 Token</h3>
+    <label>名称 <input value={name} maxLength={100} onChange={event=>setName(event.target.value)}/></label>
+    <fieldset disabled={busy}>
+      <legend>选择允许的操作</legend>
+      {available.map(scope=><div key={scope}><label>
+        <input type="checkbox" checked={scopes.includes(scope)} onChange={event=>{
+          const checked=event.target.checked;
+          setScopes(current=>checked?[...current,scope]:current.filter(value=>value!==scope));
+        }}/>
+        {automationScopeLabels[scope]??scope}
+      </label></div>)}
+    </fieldset>
+    {error&&<p role="alert">{error}</p>}
+    <button className="secondary" disabled={busy||!scopes.length} type="submit">创建自动化 Token</button>
+  </form>;
+}
+
 function SettingsPage({ preferences, sources, onPreferences, reduceMotion, onReduceMotion, onSources, onTasks, onDuplicatePlay, onDuplicateChanged }: {onDuplicatePlay:(id:string,start:number)=>void;onDuplicateChanged:()=>void;onSources:()=>void;onTasks:()=>void;preferences:Preferences;sources:Source[];onPreferences:(value:Partial<Preferences>)=>void;reduceMotion:boolean;onReduceMotion:(value:boolean)=>void }) {  const [section,setSection]=useState<SettingsSection>(()=>{const key=window.location.hash.replace(/^#\/?/,"").split("/")[1];return SETTINGS_SECTIONS.some(([value])=>value===key)?key as SettingsSection:"appearance"});
   const [settingsHash,setSettingsHash]=useState(()=>window.location.hash);
   const [models,setModels]=useState<Record<string,any>>({}); const [tokens,setTokens]=useState<any[]>([]); const [created,setCreated]=useState("");
@@ -2392,7 +2531,7 @@ function SettingsPage({ preferences, sources, onPreferences, reduceMotion, onRed
     catch(reason){toast(`切换失败：${(reason as Error).message}`)}finally{setResourceBusy(false)}
   }
   async function setAiGpuMode(mode:AiGpuMode){if(!resources||mode===resources.ai_gpu_mode)return;setResourceBusy(true);try{setResources(await api<ResourceStatus>("/system/resources",{method:"PATCH",body:JSON.stringify({ai_gpu_mode:mode})}));toast(`AI GPU 推理已切换为${({low:"低占用",balanced:"平衡",throughput:"吞吐"} as const)[mode]}档`)}catch(reason){toast(`切换失败：${(reason as Error).message}`)}finally{setResourceBusy(false)}}
-  async function cleanupCache(targets:Array<"remote_media"|"rclone_vfs">,title:string,message:string){if(!await appConfirm(title,message))return;setResourceBusy(true);try{const result=await api<{freed_bytes:number;removed:number;skipped_active:number}>("/system/resources/cache/cleanup",{method:"POST",body:JSON.stringify({targets})});toast(`已释放 ${formatSize(result.freed_bytes)}，跳过 ${result.skipped_active} 个活动项`);setResources(await api<ResourceStatus>("/system/resources"));await loadStorage(true)}catch(reason){toast(`清理失败：${(reason as Error).message}`,"error")}finally{setResourceBusy(false)}}
+  async function cleanupCache(targets:Array<"remote_media"|"rclone_vfs"|"compile_cache">,title:string,message:string){if(!await appConfirm(title,message))return;setResourceBusy(true);try{const result=await api<{freed_bytes:number;removed:number;skipped_active:number}>("/system/resources/cache/cleanup",{method:"POST",body:JSON.stringify({targets})});toast(`已释放 ${formatSize(result.freed_bytes)}，跳过 ${result.skipped_active} 个活动项`);setResources(await api<ResourceStatus>("/system/resources"));await loadStorage(true)}catch(reason){toast(`清理失败：${(reason as Error).message}`,"error")}finally{setResourceBusy(false)}}
   async function cleanupRemoteCache(){return cleanupCache(["remote_media","rclone_vfs"],"清理可回收远程缓存","只会删除未被任务使用的 AI 远程媒体缓存和旧 rclone VFS 缓存，不影响视频、模型、索引或正在进行的任务。")}
   async function cleanupStorageTarget(target:"remote_media"|"rclone_vfs"){return cleanupCache([target],target==="remote_media"?"清理 AI 远程媒体":"清理旧 rclone VFS 缓存",target==="remote_media"?"只删除未被 AI 任务使用的完整媒体缓存。":"只删除已确认没有活动连接的旧 rclone 缓存；当前正在播放或扫描的实例会被跳过。")}
   async function reconcileRclone(){setRcloneBusy(true);try{const result=await api<{reaped:number;verifying:number;unresolved:number;status:ResourceStatus["rclone"]}>("/system/resources/rclone/reconcile",{method:"POST",body:"{}"});setResources(current=>current&&result.status?{...current,rclone:result.status}:current);toast(result.reaped?`已安全回收 ${result.reaped} 个旧 rclone 实例`:result.verifying?`${result.verifying} 个实例仍在安全观察期`:result.unresolved?`${result.unresolved} 个实例身份不匹配，未执行终止`:"没有需要回收的旧实例")}catch(reason){toast(`核验失败：${(reason as Error).message}`,"error")}finally{setRcloneBusy(false)}}
@@ -2564,7 +2703,7 @@ function SettingsPage({ preferences, sources, onPreferences, reduceMotion, onRed
 
       <h2><Wifi/>{SETTINGS_ROWS.network.heading}</h2>
       <p className="muted">{SETTINGS_ROWS.network.hint}</p>
-    <div className="preference-item"><span><strong>媒体来源</strong><small>{sources.length} 个来源 · 本地目录、WebDAV 与 AList</small></span><button className="secondary" onClick={onSources}>管理来源</button></div><div className="preference-item"><span><strong>WebDAV 上传</strong><small>{webdavLoad.phase!=="ready"?"正在读取配置…":webdav?.enabled?"已开启": "未开启"}</small></span><button className="secondary" onClick={()=>setNetworkDialog('webdav')}>配置 WebDAV</button></div><div className="preference-item"><span><strong>访问凭据</strong><small>管理 REST API 与 WebDAV 专用 Token</small></span><button className="secondary" onClick={()=>setNetworkDialog('tokens')}>管理 Token</button></div>{networkDialog&&<Sheet title={networkDialog==='tokens'?'访问凭据':'WebDAV 上传配置'} className="form-sheet network-config-sheet" onClose={()=>setNetworkDialog(null)}>{networkDialog==='tokens'?<><h2><KeyRound/>REST API Token</h2><p className="muted">Token 仅在创建时显示一次；普通 REST Token 拥有管理员权限，WebDAV 专用 Token 只能访问 WebDAV。</p>{tokensLoad.phase==="loading"||tokensLoad.phase==="idle"?<AsyncNotice compact label="正在加载 Token…"/>:tokensLoad.phase==="error"?<div className="error"><AlertCircle/><span>{tokensLoad.error}</span><button onClick={()=>void loadTokens()}>重试</button></div>:<><button className="secondary" onClick={async()=>{const value=await api<{token:string}>("/tokens",{method:"POST",body:JSON.stringify({name:`Token ${tokens.length+1}`,scopes:["admin"]})});setCreated(value.token);void loadTokens();}}><Plus/>创建管理员 Token</button>{created&&<code className="token-value">{created}</code>}<div className="token-list">{tokens.map(token=><div key={token.id}><span>{token.name}</span><small>{token.revoked_at?"已撤销":`${token.last_used_at?"最近使用":"未使用"} · ${(token.scopes||["admin"]).map((scope:string)=>({admin:"管理员",webdav:"WebDAV",'media:read':"媒体只读"} as Record<string,string>)[scope]||scope).join("、")}`}</small>{!token.revoked_at&&<button onClick={()=>api(`/tokens/${token.id}`,{method:"DELETE"}).then(()=>loadTokens())}><Trash2/></button>}</div>)}</div></>}</>:<>
+    <div className="preference-item"><span><strong>媒体来源</strong><small>{sources.length} 个来源 · 本地目录、WebDAV 与 AList</small></span><button className="secondary" onClick={onSources}>管理来源</button></div><div className="preference-item"><span><strong>WebDAV 上传</strong><small>{webdavLoad.phase!=="ready"?"正在读取配置…":webdav?.enabled?"已开启": "未开启"}</small></span><button className="secondary" onClick={()=>setNetworkDialog('webdav')}>配置 WebDAV</button></div><div className="preference-item"><span><strong>访问凭据</strong><small>管理 REST API 与 WebDAV 专用 Token</small></span><button className="secondary" onClick={()=>setNetworkDialog('tokens')}>管理 Token</button></div>{networkDialog&&<Sheet title={networkDialog==='tokens'?'访问凭据':'WebDAV 上传配置'} className="form-sheet network-config-sheet" onClose={()=>setNetworkDialog(null)}>{networkDialog==='tokens'?<><h2><KeyRound/>REST API Token</h2><p className="muted">Token 仅在创建时显示一次。为外部脚本按需授予业务权限。</p>{tokensLoad.phase==="loading"||tokensLoad.phase==="idle"?<AsyncNotice compact label="正在加载 Token…"/>:tokensLoad.phase==="error"?<div className="error"><AlertCircle/><span>{tokensLoad.error}</span><button onClick={()=>void loadTokens()}>重试</button></div>:<><AutomationTokenForm onCreate={token=>{setCreated(token);void loadTokens()}}/><button className="secondary" onClick={async()=>{const value=await api<{token:string}>("/tokens",{method:"POST",body:JSON.stringify({name:`Token ${tokens.length+1}`,scopes:["admin"]})});setCreated(value.token);void loadTokens();}}><Plus/>创建管理员 Token</button>{created&&<code className="token-value">{created}</code>}<div className="token-list">{tokens.map(token=><div key={token.id}><span>{token.name}</span><small>{token.revoked_at?"已撤销":`${token.last_used_at?"最近使用":"未使用"} · ${(token.scopes||["admin"]).map((scope:string)=>({admin:"管理员",webdav:"WebDAV",'media:read':"媒体只读"} as Record<string,string>)[scope]||automationScopeLabels[scope]||scope).join("、")}`}</small>{!token.revoked_at&&<button onClick={()=>api(`/tokens/${token.id}`,{method:"DELETE"}).then(()=>loadTokens())}><Trash2/></button>}</div>)}</div></>}</>:<>
       <h2><Cloud/>WebDAV 后台上传</h2>
       <p className="muted">让支持 WebDAV 的手机或电脑软件把文件直接上传到 ImageFind；第一层目录作为合集，后续目录自动映射为章节或小节。</p>
       {(webdavLoad.phase!=="ready"||!webdav)&&(webdavLoad.phase==="error"?<div className="error"><AlertCircle/>{webdavLoad.error}<button onClick={()=>void loadWebdav()}>重试</button></div>:<AsyncNotice compact label="正在读取 WebDAV 配置…"/>)}
@@ -2596,6 +2735,7 @@ function SettingsPage({ preferences, sources, onPreferences, reduceMotion, onRed
         <section className="gpu-mode-panel" aria-labelledby="gpu-mode-title"><header><div><h3 id="gpu-mode-title">AI GPU 推理模式</h3></div><Activity/></header><label className="gpu-device-select">推理显卡<Select value={resources.ai_gpu_device||"auto"} disabled={resourceBusy} onChange={event=>void setAiGpuDevice(event.target.value)}><option value="auto">自动选择</option>{(resources.accelerator?.devices||[]).filter(device=>device.startsWith("GPU")).map(device=><option key={device} value={device}>{resources.accelerator?.device_names[device]||device} · {device}</option>)}{resources.ai_gpu_device&&resources.ai_gpu_device!=="auto"&&!resources.accelerator?.devices.includes(resources.ai_gpu_device)&&<option value={resources.ai_gpu_device}>{resources.ai_gpu_device}（不可用）</option>}</Select><small>当前设备：{resources.accelerator?.effective_device||"CPU"}{resources.accelerator?.unavailable_reason?` · ${resources.accelerator.unavailable_reason}`:""}</small></label><div className="resource-profile gpu-mode-options" role="group" aria-label="AI GPU 推理模式">{(["low","balanced","throughput"] as AiGpuMode[]).map(mode=><button className={(resources.ai_gpu_mode||"balanced")===mode?"active":""} disabled={resourceBusy} key={mode} onClick={()=>void setAiGpuMode(mode)}><strong>{({low:"低占用",balanced:"平衡",throughput:"吞吐"} as const)[mode]}</strong><small>{({low:"1 stream · batch 1",balanced:"2 streams · batch 2 · 推荐",throughput:"3 streams · batch 4"} as const)[mode]}</small></button>)}</div><p className="muted">当前有效配置：{resources.ai_gpu_profile?.streams||2} streams · batch {resources.ai_gpu_profile?.batch_size||2}{resources.ai_gpu_profile?.degraded?"（主机资源持续受压，已自动降档）":""}。</p>{resources.gpu&&<div className={`gpu-hardware ${resources.gpu.supported?"available":"unsupported"}`}><span><Activity/></span><div><strong>{resources.gpu.supported?`Intel GPU 硬件占用 ${resources.gpu.utilization_percent==null?"采样中":`${resources.gpu.utilization_percent}%`}`:"GPU 硬件占用不可采集"}</strong><small>{resources.gpu.memory_supported?`独立显存 ${formatSize(resources.gpu.memory_used_bytes||0)} / ${formatSize(resources.gpu.memory_total_bytes||0)}`:"共享系统内存，无独立显存指标"}{resources.gpu.reason?` · ${resources.gpu.reason}`:""}</small></div><b>{resources.gpu.collector||"unsupported"}</b></div>}</section>
         <div className={`io-overview ${resources.io?.state||"normal"}`}><span><HardDrive/></span><div><strong>{resources.io?.state==="emergency"?"应用数据卷压力紧急":resources.io?.state==="paused"?"应用数据卷繁忙，后台让行":"应用数据卷 I/O 正常"}</strong><small>{resourceIoSummary(resources.io)}</small></div><b>{resources.io?.state==="emergency"?"紧急":resources.io?.state==="paused"?"受压":"正常"}</b></div>
         <div className="resource-lanes">{(["ai","transfer","download","scan"] as JobLane[]).map(lane=>{const value=resources.lanes?.[lane]||{limit:1,running:0,queued:0,paused:0};const state=value.paused>0?"paused":value.running?"running":value.queued?"queued":"idle";return <article className={state} key={lane}><header><strong>{jobLaneLabels[lane]}</strong><b>{value.paused>0?"让行":value.running?"运行中":value.queued&&value.pressure_reason?"等待资源":value.queued?"等待":"空闲"}</b></header><p>运行 {value.running} · 排队 {value.queued} · 并发 {value.limit}</p>{value.pressure_reason&&<small>{value.pressure_reason}</small>}</article>})}</div>
+        {resources.compile_cache&&<div className="resource-cache"><header><div><strong>AI 编译缓存</strong><small>{Object.entries(resources.compile_cache.usage??{}).map(([name,value])=>`${name}: ${formatSize(value.used_bytes)} / ${formatSize(value.limit_bytes)}`).join(" · ")||"等待统计"}</small>{resources.compile_cache.checked_at&&<small>上次检查释放 {formatSize(resources.compile_cache.freed_bytes??0)}</small>}</div><button className="secondary" disabled={resourceBusy} onClick={()=>void cleanupCache(["compile_cache"],"清理 AI 编译缓存","清理空闲编译缓存后，首次推理需要重新编译。")}><Trash2/>清理编译缓存</button></header></div>}
         {resources.remote_cache?<div className="resource-cache"><header><div><strong>远程媒体缓存</strong><small>{resources.remote_cache.entries} 个完整文件 · {resources.remote_cache.downloading?"正在顺序缓存":"当前无下载"}</small></div><button className="secondary" disabled={resourceBusy||!resources.remote_cache.evictable_bytes} onClick={()=>void cleanupRemoteCache()}><Trash2/>清理空闲缓存</button></header><i><b style={{width:`${Math.min(100,resources.remote_cache.limit_bytes?resources.remote_cache.used_bytes/resources.remote_cache.limit_bytes*100:0)}%`}}/></i><footer><span>{formatSize(resources.remote_cache.used_bytes)} / {formatSize(resources.remote_cache.limit_bytes)}</span><span>活动 {formatSize(resources.remote_cache.active_bytes)} · 可清理 {formatSize(resources.remote_cache.evictable_bytes)}</span></footer></div>:<AsyncNotice compact label="正在读取远程缓存状态…"/>}
         <div className="metric-list"><div><span>CPU</span><b>{resources.cpu_percent}%</b></div><div><span>可用内存</span><b>{formatSize(resources.memory_available_bytes)}</b></div><div><span>运行 / 让行</span><b>{resources.running_jobs} / {resources.paused_jobs}</b></div><div><span>rclone 实例</span><b>{resources.rclone?`${resources.rclone.managed} 正常${resources.rclone.verifying?` · ${resources.rclone.verifying} 核验中`:""}${resources.rclone.unresolved?` · ${resources.rclone.unresolved} 待处理`:""}`:"正在读取"}</b></div><div><span>数据库</span><b>{resources.database?.pool_waiters?`连接排队 ${resources.database.pool_waiters}`:resources.database?.lock_retry_count?`事务冲突已恢复 ${resources.database.lock_retry_count} 次`:"PostgreSQL 正常"}</b></div></div>
         {resources.database&&Boolean(resources.database.pool_waiters)&&<div className="warning-callout"><Activity/><span><strong>服务繁忙，请稍候</strong></span></div>}{resources.pressure_reason&&<div className="warning-callout"><ShieldCheck/><span><strong>{resources.paused_jobs>0?"后台任务已自动让出资源":"新任务正在等待资源"}</strong>{resources.pressure_reason}；资源恢复后会自动继续，不会标记失败。</span></div>}{resources.rclone&&<details className="resource-diagnostics"><summary>诊断信息</summary><div className={`rclone-reconcile ${resources.rclone.verifying||resources.rclone.unresolved?"attention":"ready"}`}><span>{resources.rclone.verifying||resources.rclone.unresolved?<AlertCircle/>:<CheckCircle2/>}</span><div><strong>{resources.rclone.verifying?`${resources.rclone.verifying} 个旧实例正在安全核验`:resources.rclone.unresolved?`${resources.rclone.unresolved} 个实例身份无法确认`:"rclone 进程状态正常"}</strong><small>{resources.rclone.verifying?"每 60 秒自动采样；连续 3 次无连接、无 I/O 且观察满 2 分钟后安全回收":resources.rclone.unresolved?"注册身份与进程不一致，系统不会终止；可重启应用或人工检查":"没有重复计数；仅管理 ImageFind 自己创建的 rclone 实例"}</small><small>最近核验：{resources.rclone.last_checked_at?new Date(resources.rclone.last_checked_at).toLocaleString():"尚未执行"}{resources.rclone.reclaimed?` · 本次运行已回收 ${resources.rclone.reclaimed} 个`:""}</small></div><button className="secondary" disabled={rcloneBusy} onClick={()=>void reconcileRclone()}>{rcloneBusy?<RefreshCw className="spin"/>:<ShieldCheck/>}立即安全核验</button></div></details>}
@@ -2619,11 +2759,9 @@ const JOB_GROUP_PRIORITY:Record<string,number>={failed:0,active:1,waiting:2,ende
 const JOB_STATUS_TEXT:Record<string,string>={queued:"等待",paused:"让行",running:"进行中",completed:"已完成",cancelled:"已取消",failed:"失败"};
 const JOB_STATUS_SEGMENTS:Array<{key:string;label:string;query:string}>=([
   ["moving","活动","statuses=queued,running,failed"],
-  ["all","全部",""],
   ["running","进行中","status=running"],
   ["waiting","等待中","status=queued"],
-  ["failed","失败","status=failed"],
-  ["ended","已完成","statuses=completed,cancelled"]
+  ["failed","失败","status=failed"]
 ] as Array<[string,string,string]>).map(([key,label,query])=>({key,label,query}));
 function jobSegment(key:string){return JOB_STATUS_SEGMENTS.find(item=>item.key===key)||JOB_STATUS_SEGMENTS[0]}
 
@@ -2759,7 +2897,7 @@ function TaskGroupRow({kind,error,jobs,open,onToggle,retrying,cancelling,onRetry
   </details>;
 }
 
-function TaskCentrePage({onUploads}:{onUploads:()=>void}){
+function TaskCentrePage({onUploads,onSources}:{onUploads:()=>void;onSources:()=>void}){
   const isMobile=useIsMobile();const [mobilePanel,setMobilePanel]=useMobilePanel();
   const [moreFilters,setMoreFilters]=useState(false);
   const [jobData,setJobData]=useState<JobPage>({items:[],page:1,page_size:10,total:0,pages:1,retryable_failed_count:0});
@@ -2779,8 +2917,8 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
   const [batchBusy,setBatchBusy]=useState(false);
   const [openGroups,setOpenGroups]=useState<Set<string>>(new Set());
   const [groupBusy,setGroupBusy]=useState("");
-  const [cleanupOpen,setCleanupOpen]=useState(false);
-  const [lastCleanup,setLastCleanup]=useState<number|null>(null);
+  const [queueSummary,setQueueSummary]=useState<{queues:Record<string,{running:number;queued:number;failed:number}>;pending_videos:number;unavailable_components:string[]}>();
+  const [queueAction,setQueueAction]=useState(false);
   const [externalFailed,setExternalFailed]=useState(0);
   const laneQuery=jobLane==="all"?"lanes=ai,scan":`lane=${jobLane}`;
   const statusQuery=jobSegment(jobStatus).query;
@@ -2790,7 +2928,7 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
     try{
       const params=new URLSearchParams({page:String(page),page_size:"10",sort});
       if(query)params.set("q",query);
-      const data=await api<JobPage>(`/jobs?${params}&${laneQuery}&${statusQuery}`,{signal});
+      const data=await api<JobPage>(`/jobs?${params}&${laneQuery}&${statusQuery}&view=worklist`,{signal});
       if(signal.aborted)return;
       setJobData(data);
       setJobsLoad({phase:"ready",refreshing:false});
@@ -2799,10 +2937,14 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
   // 每个状态分段的角标 = 那个分段自己查询的 total（只取 1 条正文，不搬数据）。
   const readCounts=useCallback(async(_page:number,signal:AbortSignal)=>{
     const rows=await Promise.all(JOB_STATUS_SEGMENTS.map(async segment=>{
-      try{const data=await api<JobPage>(`/jobs?page=1&page_size=1&${laneQuery}&${segment.query}`,{signal});return [segment.key,data.total] as [string,number]}
+      try{const data=await api<JobPage>(`/jobs?page=1&page_size=1&${laneQuery}&${segment.query}&view=worklist`,{signal});return [segment.key,data.total] as [string,number]}
       catch{return [segment.key,-1] as [string,number]}
     }));
     if(!signal.aborted)setJobCounts(Object.fromEntries(rows));
+    try {
+      const summary=await api<NonNullable<typeof queueSummary>>("/jobs/queue/summary",{signal});
+      if(!signal.aborted)setQueueSummary(summary);
+    } catch { /* Keep the last successful summary during a transient failure. */ }
   },[laneQuery]);
   // 非自有通道（transfer / download）的失败数：本页只给一行指路提示，不复制它们的任务。
   useEffect(()=>{
@@ -2820,6 +2962,20 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
   },[]);
   async function refreshAll(where=jobData.page){setSelected(new Set());await Promise.all([loadJobs(where),loadCounts()])}
   async function retryJob(job:Job){setRetryingJob(job.id);setError("");try{await api(`/jobs/${job.id}/retry`,{method:"POST",body:"{}"});setStatus(`${jobPrimary(job)}已重新排队`);await refreshAll()}catch(reason){setError((reason as Error).message)}finally{setRetryingJob("")}}
+  async function runQueueAction(lane?:JobLane){
+    if(lane&&!await appConfirm(`清除${jobLaneLabels[lane]}失败记录`,"会删除此队列的全部失败记录。影片、已有索引和活动任务会保留，缺失结果仍计入待补齐。",true))return;
+    setQueueAction(true);setError("");
+    try{
+      if(lane){
+        const result=await api<{removed:number}>(`/jobs/queue/${lane}/clear-failed`,{method:"POST",body:"{}"});
+        toast(`已清除 ${result.removed} 条失败记录`);
+      }else{
+        const result=await api<{queued:number}>("/index/reconcile",{method:"POST",body:"{}"});
+        toast(result.queued?`已安排 ${result.queued} 条索引任务`:"没有可安排的缺失项");
+      }
+      await refreshAll(1);
+    }catch(reason){setError((reason as Error).message)}finally{setQueueAction(false)}
+  }
   async function retryFailedJobs(){
     const count=jobData.retryable_failed_count;
     if(!count)return;
@@ -2909,19 +3065,24 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
       <label className="task-search"><span className="sr-only">搜索任务</span><Search/><input value={queryDraft} onChange={event=>setQueryDraft(event.target.value)} placeholder="搜索类型、消息、错误或视频标题"/><button className="secondary" type="submit" aria-label="搜索后台任务">搜索</button></label>
       <label className="task-sort"><span>排序</span><Select aria-label="任务排序" value={sort} onChange={event=>{const next=event.target.value as JobSort;setSort(next);setSelected(new Set())}}>{JOB_SORTS.map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></label>
       {query&&<button type="button" className="secondary task-search-clear" onClick={()=>{setQuery("");setQueryDraft("");setSelected(new Set())}}><X/>清除搜索「{query}」</button>}
-      <span className="task-search-total" role="status">{query?`「${query}」命中 ${jobData.total} 条`:`当前筛选共 ${jobData.total} 条`}{typeof jobData.terminal_count==="number"?` · 已完成/已取消 ${jobData.terminal_count} 条`:""}</span>
+      <span className="task-search-total" role="status">{query?`「${query}」命中 ${jobData.total} 条`:`当前筛选共 ${jobData.total} 条`}</span>
     </form>);
   return <div className="page task-center">
     <PageHead title={PAGE_HEAD.tasks.title} subtitle={PAGE_HEAD.tasks.subtitle} back actions={<button className="secondary job-retry-all" disabled={retryingFailedJobs||!jobData.retryable_failed_count} onClick={()=>void retryFailedJobs()} title={jobData.retryable_failed_count?`${jobData.retryable_failed_count} 条可重试`:"没有可重试的失败任务"}>{retryingFailedJobs?<RefreshCw className="spin"/>:<RefreshCw/>}{retryingFailedJobs?"正在重试":PAGE_ACTIONS.retryFailed}</button>}/>
-    {cleanupOpen&&<JobCleanupDialog onClose={()=>setCleanupOpen(false)} onDone={async removed=>{setLastCleanup(removed);setSelected(new Set());toast(`已删除 ${removed} 条任务记录`);await refreshAll(1)}}/>}
-    {/* 统计行：原型（taskPage）在页头下方有「进行中 / 等待中 / 需处理」三格。
-        数字来自服务端计数，不遍历当前页项目。 */}
-    {!isMobile&&<div className="task-stats">
-      <div><b>{jobCounts.running||0}</b><span>进行中</span></div>
-      <div><b>{jobCounts.waiting||0}</b><span>等待中</span></div>
-      <div><b>{jobCounts.failed||0}</b><span>需处理</span></div>
-    </div>}
-    {lastCleanup!==null&&<p className="status-line purge-result" role="status" data-cleanup-result><CheckCircle2/>上次清理删除 {lastCleanup} 条任务记录<button type="button" className="link-button" onClick={()=>setLastCleanup(null)}>知道了</button></p>}
+    <section className="resource-lanes task-queue-cards" aria-label="任务队列">
+      {OWNED_JOB_LANES.map(([lane,label])=>{
+        const counts=queueSummary?.queues[lane];
+        return <article key={lane}>
+          <header><button type="button" className="link-button" onClick={()=>{setJobLane(lane);setJobStatus("moving");setSelected(new Set())}}>{label}</button></header>
+          <p>进行中 {counts?.running??"—"} · 等待中 {counts?.queued??"—"}</p>
+          {lane==="ai"&&<p>待补齐 {queueSummary?.pending_videos??"—"} 部影片</p>}
+          {lane==="ai"&&!!queueSummary?.unavailable_components.length&&<small>暂不可运行：{queueSummary.unavailable_components.map(name=>({visual:"画面语义",ocr:"OCR",faces:"人物识别"}[name]??name)).join("、")}</small>}
+          {!!counts?.failed&&<><button className="secondary" onClick={()=>{setJobLane(lane);setJobStatus("failed");setSelected(new Set())}}>失败 {counts.failed} 条</button><button className="secondary" disabled={queueAction} onClick={()=>void runQueueAction(lane)}>清除失败</button></>}
+          {lane==="ai"&&<button className="secondary" disabled={queueAction||!queueSummary?.pending_videos} onClick={()=>void runQueueAction()}>仅处理缺失项</button>}
+          {lane==="scan"&&<button className="secondary" onClick={onSources}>管理来源</button>}
+        </article>;
+      })}
+    </section>
 
     {status&&<p className="status-line"><Activity/>{status}</p>}
     {error&&<div className="error"><AlertCircle/>{error}</div>}
@@ -2931,14 +3092,13 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
         {([["all","全部"],...OWNED_JOB_LANES] as Array<[string,string]>).map(([key,label])=><button key={key} type="button" aria-pressed={jobLane===key} className={`tab ${jobLane===key?"active":""}`} onClick={()=>{setJobLane(key as "all"|JobLane);setSelected(new Set())}}>{label}</button>)}
       </nav>
       <button type="button" className={`icon-button task-more-filters${moreFilters?" active":""}`} aria-expanded={moreFilters} aria-label="更多筛选与任务工具" onClick={()=>setMoreFilters(value=>!value)}><SlidersHorizontal/></button>
-      <button type="button" className="icon-button job-cleanup-open" aria-label="清理任务记录" title="清理任务记录" onClick={()=>setCleanupOpen(true)}><Trash2/></button>
       <span className="push"/>
       {taskStatusSelect}
     </div>
     {moreFilters&&<div className="task-more-panel">{queuePaused&&<div className="task-pause-banner" role="alert" data-queue-paused="true"><Pause/><div><strong>AI 与扫描已暂停 · {queuedOwned} 条排队中</strong><small>{pausedReason?`原因：${pausedReason}。`:"队列处于手动暂停状态。"}</small></div><button type="button" className="primary" onClick={()=>void resumeQueue()}><Play/>恢复</button></div>}{externalFailed>0&&<p className="task-context-note"><button className="link-button" onClick={onUploads}>在上传中心查看 {externalFailed} 条失败记录</button></p>}{taskSearchControls}<section className="lane-strip" aria-label="本页通道并发">
       {OWNED_JOB_LANES.map(([lane,label])=>{const value=resources?.lanes?.[lane];const note=value?.pressure_reason;const running=queuePaused?0:value?.running||0;return <article className={!queuePaused&&note?"paused":running?"running":"idle"} key={lane} title={note||undefined}><strong>{label}</strong><span>{`运行 ${running}`} · 排队 {value?.queued||0}</span>{queuePaused?<b className="quiet">已暂停</b>:note?<b>让行</b>:<b className="quiet">并发 {value?.limit||1}</b>}</article>})}
     </section><button type="button" className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw className={jobsLoad.refreshing?"spin":""}/>刷新任务列表</button></div>}
-    {mobilePanel&&<Sheet title="筛选与管理" className="task-management-sheet" onClose={()=>setMobilePanel(false)}><div className="panel-controls">{taskStatusSelect}{taskSearchControls}{jobData.retryable_failed_count>0&&<button className="secondary job-retry-all" disabled={retryingFailedJobs} onClick={()=>void retryFailedJobs()}><RefreshCw/>重试失败任务 ({jobData.retryable_failed_count})</button>}<button className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw/>刷新任务</button><button className="secondary" onClick={()=>{setMobilePanel(false);setCleanupOpen(true)}}>清理任务记录</button></div></Sheet>}
+    {mobilePanel&&<Sheet title="筛选与管理" className="task-management-sheet" onClose={()=>setMobilePanel(false)}><div className="panel-controls">{taskStatusSelect}{taskSearchControls}{jobData.retryable_failed_count>0&&<button className="secondary job-retry-all" disabled={retryingFailedJobs} onClick={()=>void retryFailedJobs()}><RefreshCw/>重试失败任务 ({jobData.retryable_failed_count})</button>}<button className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw/>刷新任务</button></div></Sheet>}
     {selected.size>0&&<div className="upload-selection-bar task-selection-bar" role="status"><strong>已选择 {selected.size} 条</strong><span/><button className="danger-text" disabled={batchBusy||!selectableCount} onClick={()=>void bulkCancel()}>{batchBusy?<RefreshCw className="spin"/>:<X/>}批量取消</button><button className="icon-button" aria-label="清除选择" onClick={()=>setSelected(new Set())}><X/></button></div>}
     {jobsLoad.phase==="loading"||jobsLoad.phase==="idle"?<AsyncNotice label="正在加载任务…"/>
       :jobsLoad.phase==="error"?<div className="empty compact async-error"><AlertCircle/><h3>任务加载失败</h3><p>{jobsLoad.error}</p><button className="secondary" onClick={()=>void loadJobs(jobData.page)}><RefreshCw/>重试</button></div>
@@ -2963,6 +3123,18 @@ function TaskCentrePage({onUploads}:{onUploads:()=>void}){
 
 function restoredNavigation(){const state=window.history.state?.imagefindNavigation as AppHistoryState|undefined;return state&&["home","search","library","series","uploads","tasks","tags","actors","profile","settings","player"].includes(state.page)?state:undefined}
 
+type RecentSearch = {
+  id:string;
+  status:"queued"|"running"|"completed"|"failed"|"cancelled";
+  label:string;
+  is_image?:boolean;
+  created_at:string;
+};
+
+type SearchTaskPage = {items:Result[];next_cursor:number|null;total_candidates:number;query_notice?:string};
+const searchTaskActive=(task:RecentSearch)=>task.status==="queued"||task.status==="running";
+const searchTaskLabels={queued:"排队中",running:"搜索中",completed:"已完成",failed:"失败",cancelled:"已取消"};
+
 export default function App() {
   const [configured,setConfigured]=useState<boolean|null>(null); const [authenticated,setAuthenticated]=useState(false);
   const [liveEvents,setLiveEvents]=useState(false);
@@ -2984,7 +3156,7 @@ export default function App() {
   // 桌面端的筛选展开态独立于手机端的面板：原型桌面工具栏只有一行
   // （类型分段 + 结果数），筛选控件默认收起。
   const [searchFiltersOpen,setSearchFiltersOpen]=useState(false);
-  const [query,setQuery]=useState(()=>{try{return sessionStorage.getItem("imagefind:query")||""}catch{return ""}}); const [results,setResults]=useState<Result[]>([]); const [searchBusy,setSearchBusy]=useState(false); const [searchMoreBusy,setSearchMoreBusy]=useState(false);const [searchCursor,setSearchCursor]=useState<string|null>(null);const [searchTotal,setSearchTotal]=useState(0); const [error,setError]=useState("");const [searchNotice,setSearchNotice]=useState("");
+  const [query,setQuery]=useState(()=>{try{return sessionStorage.getItem("imagefind:query")||""}catch{return ""}}); const [results,setResults]=useState<Result[]>([]); const [searchBusy,setSearchBusy]=useState(false); const [searchMoreBusy,setSearchMoreBusy]=useState(false);const [searchCursor,setSearchCursor]=useState<number|null>(null);const [searchTotal,setSearchTotal]=useState(0); const [error,setError]=useState("");const [searchNotice,setSearchNotice]=useState("");
   const [detailRefreshError,setDetailRefreshError]=useState<{id:string;message:string}|null>(null);
   const [detailRefreshing,setDetailRefreshing]=useState(false);
   const [activeVideo,setActiveVideo]=useState<Video|null>(null); const [playbackQueue,setPlaybackQueue]=useState<Video[]>([]); const [startMs,setStartMs]=useState(0); const [previousPage,setPreviousPage]=useState<Page>("home");
@@ -3006,12 +3178,28 @@ export default function App() {
     const back=()=>setUploadOpen(false);window.addEventListener("popstate",back);
     return()=>{window.removeEventListener("popstate",back);if(window.history.state?.imagefindUploadDialog)window.history.back()};
   },[uploadOpen]);
-  const [searchFilters,setSearchFilters]=useState<{source_ids:string[];recognition_types:RecognitionType[];min_width?:number;has_people?:boolean;min_duration_ms?:number;tag_ids:string[];sort:"relevance"|"newest"|"duration"}>(()=>{try{const saved=JSON.parse(sessionStorage.getItem("imagefind:search-filters")||"null");if(saved&&Array.isArray(saved.source_ids)&&Array.isArray(saved.recognition_types)&&Array.isArray(saved.tag_ids)&&["relevance","newest","duration"].includes(saved.sort))return saved}catch{/* private mode */}return {source_ids:[],recognition_types:[],tag_ids:[],sort:"relevance" as const}});
+  const [searchFilters,setSearchFilters]=useState<{media_type?:"all"|"image"|"video";source_ids:string[];recognition_types:RecognitionType[];min_width?:number;has_people?:boolean;min_duration_ms?:number;tag_ids:string[];sort:"relevance"|"newest"|"duration"}>(()=>{try{const saved=JSON.parse(sessionStorage.getItem("imagefind:search-filters")||"null");if(saved&&Array.isArray(saved.source_ids)&&Array.isArray(saved.recognition_types)&&Array.isArray(saved.tag_ids)&&["relevance","newest","duration"].includes(saved.sort))return saved}catch{/* private mode */}return {source_ids:[],recognition_types:[],tag_ids:[],sort:"relevance" as const}});
   useEffect(()=>{try{sessionStorage.setItem("imagefind:query",query);sessionStorage.setItem("imagefind:search-filters",JSON.stringify(searchFilters))}catch{/* private mode */}},[query,searchFilters]);
   const [pullDistance,setPullDistance]=useState(0);const [pullPhase,setPullPhase]=useState<PullRefreshPhase>("idle");const pullGesture=useRef({active:false,x:0,y:0});const pullDistanceRef=useRef(0);const pullSettleTimer=useRef<number|undefined>(undefined);
   const imageInput=useRef<HTMLInputElement>(null);
   const [imageSearchOpen,setImageSearchOpen]=useState(false);
-  const searchRequest=useRef<Record<string,unknown>|null>(null);const restoreSearch=useRef(["search","player"].includes(restoredNavigation()?.page||""));
+  const [recentSearches,setRecentSearches]=useState<RecentSearch[]>([]);
+  const [recentSearchOpen,setRecentSearchOpen]=useState(false);
+  const [recentSearchError,setRecentSearchError]=useState("");
+  const [searchUploading,setSearchUploading]=useState(false);
+  const [currentSearchTask,setCurrentSearchTask]=useState<string|null>(null);
+  const displayedSearchTask=useRef<string|null>(null);
+  const recentSearchRequest=useRef<Promise<void>|null>(null);
+  const refreshRecentSearches=useCallback(()=>{
+    if(recentSearchRequest.current)return recentSearchRequest.current;
+    const pending=api<RecentSearch[]>("/search-tasks").then(tasks=>{
+      setRecentSearches(tasks);setRecentSearchError("");
+    }).catch(reason=>setRecentSearchError((reason as Error).message)).finally(()=>{
+      recentSearchRequest.current=null;
+    });
+    recentSearchRequest.current=pending;
+    return pending;
+  },[]);
   const appearancePanel=useRef<HTMLSpanElement>(null);
   const pendingCollection=useRef<string|undefined>(undefined);
   const pageRef=useRef<Page>("home");const videosRef=useRef<Video[]>([]);const uploadPageNumber=useRef(1);const uploadRequestSequence=useRef(0);const pendingScroll=useRef<number|null>(null);
@@ -3049,7 +3237,7 @@ export default function App() {
   },[]);
   const loadSources=useCallback((quiet=false)=>runResource("sources",()=>api<Source[]>("/sources"),setSources,quiet),[runResource]);
   const loadHome=useCallback((quiet=false)=>runResource("home",()=>api<HomeFeed>("/home?item_limit=10&tag_limit=3"),setHomeFeed,quiet),[runResource]);
-  const loadVideos=useCallback((quiet=false)=>runResource("videos",()=>api<Video[]>("/videos?limit=200"),setVideos,quiet),[runResource]);
+  const loadVideos=useCallback((quiet=false)=>runResource("videos",()=>api<Video[]>("/media?limit=200"),setVideos,quiet),[runResource]);
   const [uploadFilters,setUploadFilters]=useState<UploadFilters>({status:"all",source_id:"",query:""});
   const uploadFiltersRef=useRef<UploadFilters>(uploadFilters);
   const loadUploads=useCallback((quiet=false,requestedPage?:number,nextFilters?:UploadFilters)=>{
@@ -3097,10 +3285,10 @@ export default function App() {
     if(!authenticated){setLiveEvents(false);return}
     let refreshTimer:number|undefined;const source=new EventSource(appUrl("/api/v1/events"),{withCredentials:true});
     source.onopen=()=>setLiveEvents(true);
-    source.onmessage=event=>{setLiveEvents(true);try{const value=JSON.parse(event.data) as {topic?:string};if(value.topic==="jobs"){window.clearTimeout(refreshTimer);refreshTimer=window.setTimeout(()=>void Promise.all([loadUploads(true),loadDownloads(true),loadActivity(true)]),350)}}catch{/* malformed events are ignored */}};
+    source.onmessage=event=>{setLiveEvents(true);try{const value=JSON.parse(event.data) as {topic?:string};if(value.topic==="jobs"){window.clearTimeout(refreshTimer);refreshTimer=window.setTimeout(()=>void Promise.all([loadUploads(true),loadDownloads(true),loadActivity(true),refreshRecentSearches()]),350)}}catch{/* malformed events are ignored */}};
     source.onerror=()=>setLiveEvents(false);
     return()=>{window.clearTimeout(refreshTimer);source.close();setLiveEvents(false)};
-  },[authenticated,loadActivity,loadDownloads,loadUploads]);
+  },[authenticated,loadActivity,loadDownloads,loadUploads,refreshRecentSearches]);
   useEffect(()=>{
     const media=window.matchMedia("(prefers-color-scheme: dark)");const sync=()=>{applyTheme(preferences.theme);setResolvedDark(document.documentElement.dataset.theme==="dark")};sync();
     if(preferences.theme!=="system")return;
@@ -3136,7 +3324,7 @@ export default function App() {
       setPage(state.page);setPreviousPage(state.page==="player"?"home":pageRef.current);
       setHomeBrowseKey(state.page==="home"?state.homeSection||null:null);
       setCollectionRoute(state.page==="series"?{mode:state.collectionMode||(state.collectionId?"detail":"index"),id:state.collectionId}:{mode:"index"});
-      if(state.page==="player"&&state.videoId){const video=videosRef.current.find(item=>item.id===state.videoId);setActiveVideo(video||null);setStartMs(state.position||video?.progress_ms||0)}
+      if(state.page==="player"&&state.videoId)setActiveVideo(null);
       if(state.page===pageRef.current){pendingScroll.current=null;scrollInstant(state.scrollY||0)}else pendingScroll.current=state.scrollY||0;
     };
     window.addEventListener("popstate",restore);return()=>{window.removeEventListener("popstate",restore);window.history.scrollRestoration=previousRestoration};
@@ -3162,10 +3350,18 @@ export default function App() {
     if(page!=="player"||activeVideo)return;
     const state=window.history.state?.imagefindNavigation as AppHistoryState|undefined;
     if(state?.kind!=="page"||!state.videoId)return;
-    const video=videos.find(item=>item.id===state.videoId);if(video){setActiveVideo(video);setStartMs(state.position||video.progress_ms||0);return}
     if(!authenticated)return;
-    let cancelled=false;api<Video>(`/videos/${encodeURIComponent(state.videoId)}`).then(value=>{if(!cancelled){setActiveVideo(value);setStartMs(state.position||value.progress_ms||0)}}).catch(reason=>{if(!cancelled)setError((reason as Error).message)});return()=>{cancelled=true};
-  },[activeVideo,page,videos,authenticated]);
+    let cancelled=false;
+    const existing=videosRef.current.find(item=>item.id===state.videoId);
+    const initial=existing?Promise.resolve(existing):api<Video>(`/media/${encodeURIComponent(state.videoId)}`);
+    void initial.then(video=>playbackState(video.id,video)).then(video=>{
+      if(cancelled)return;
+      setActiveVideo(video);
+      const candidate=state.position??(video.completed?0:video.progress_ms??0);
+      setStartMs(candidate>=0&&(!video.duration_ms||candidate<video.duration_ms)?candidate:0);
+    }).catch(reason=>{if(!cancelled)setError((reason as Error).message)});
+    return()=>{cancelled=true};
+  },[activeVideo,page,authenticated]);
 
   const commitPage=useCallback((target:Page,options:{replace?:boolean;video?:Video;position?:number;collection?:CollectionRoute;playbackCollectionId?:string}={})=>{
     const current=window.history.state?.imagefindNavigation as AppHistoryState|undefined;
@@ -3173,7 +3369,7 @@ export default function App() {
     if(target===pageRef.current&&!options.video&&!options.replace&&!options.collection){if(target==="home"&&homeBrowseKey){setHomeBrowseKey(null);setHomeBrowseItems([]);window.history.pushState({...window.history.state,imagefindNavigation:{kind:"page",page:"home",scrollY:0} as AppHistoryState},"")}scrollToPosition(0,"smooth");return}
     const nextCollection=target==="series"?(options.collection||(pendingCollection.current?{mode:"detail",id:pendingCollection.current}:{mode:"index"})):undefined;
     pendingCollection.current=undefined;
-    const state:AppHistoryState={kind:"page",page:target,scrollY:0,...(target==='player'?{playbackCollectionId:options.playbackCollectionId}:{}),...(options.video?{videoId:options.video.id,position:options.position||0}:{}),...(nextCollection?{collectionMode:nextCollection.mode,collectionId:nextCollection.id}:{})};
+    const state:AppHistoryState={kind:"page",page:target,scrollY:0,...(target==='player'?{playbackCollectionId:options.playbackCollectionId}:{}),...(options.video?{videoId:options.video.id,position:options.position}:{}),...(nextCollection?{collectionMode:nextCollection.mode,collectionId:nextCollection.id}:{})};
     window.history[options.replace?"replaceState":"pushState"]({...window.history.state,imagefindPersonDetail:undefined,imagefindNavigation:state},"");
     if(target!=="home"&&target!=="player"){setHomeBrowseKey(null);setHomeBrowseItems([])}
     if(target!=="player")setCollectionRoute(nextCollection||{mode:"index"});
@@ -3183,48 +3379,115 @@ export default function App() {
   const openCollectionRoute=useCallback((next:CollectionRoute,replace=false)=>commitPage("series",{collection:next,replace}),[commitPage]);
   const setCollectionTarget=(id:string|undefined)=>{pendingCollection.current=id};
   const logout=async()=>{uploadQueue.stop();await api("/auth/logout",{method:"POST",body:"{}"});setCsrf("");setGatewaySession("");setGatewayMediaToken("");for(const key of ["imagefind:query","imagefind:search-filters","imagefind:profile-tab","imagefind:library-sort","imagefind:library-source"])sessionStorage.removeItem(key);setAuthenticated(false)};
-  const play=(video:Video,position?:number,inCollection=false,queue?:Video[])=>{if(pageRef.current!=="player"||queue)setPlaybackQueue(queue||[video]);const start=position??video.progress_ms??0;setPreviousPage(pageRef.current==="player"?previousPage:pageRef.current);setActiveVideo(video);setStartMs(start);commitPage("player",{video,position:start,replace:pageRef.current==="player",playbackCollectionId:pageRef.current==="series"?collectionRoute.id:inCollection?(window.history.state?.imagefindNavigation as AppHistoryState|undefined)?.playbackCollectionId:undefined})};
+  const playGeneration=useRef(0);
+  const play=async(video:Video,position?:number,inCollection=false,queue?:Video[])=>{
+    const generation=++playGeneration.current;
+    const entryPage=pageRef.current;
+    if(!isImageMedia(video))video=await playbackState(video.id,video);
+    if(generation!==playGeneration.current||pageRef.current!==entryPage)return;
+    if(pageRef.current!=="player"||queue)setPlaybackQueue(queue||[video]);const candidate=position??(video.completed?0:video.progress_ms??0);const start=candidate>=0&&(!video.duration_ms||candidate<video.duration_ms)?candidate:0;setPreviousPage(pageRef.current==="player"?previousPage:pageRef.current);setActiveVideo(video);setStartMs(start);commitPage("player",{video,position,replace:pageRef.current==="player",playbackCollectionId:pageRef.current==="series"?collectionRoute.id:inCollection?(window.history.state?.imagefindNavigation as AppHistoryState|undefined)?.playbackCollectionId:undefined})};
   const playFromList:ListPlay=(video,position,queue)=>play(video,position,false,queue);
-  const playResult=async(result:Result)=>{const known=videosRef.current.find(v=>v.id===result.video_id);if(known){play(known,result.segment_start_ms);return}try{const value=await api<Video>(`/videos/${encodeURIComponent(result.video_id)}`);play(value,result.segment_start_ms)}catch(reason){toast((reason as Error).message,"error")}};
+  const playResult=async(result:Result)=>{const known=videosRef.current.find(v=>v.id===result.video_id);if(known){play(known,result.segment_start_ms,false,videosRef.current);return}try{const value=await api<Video>(`/media/${encodeURIComponent(result.video_id)}`);play(value,result.segment_start_ms,false,[value,...videosRef.current.filter(item=>item.id!==value.id)])}catch(reason){toast((reason as Error).message,"error")}};
   const searchAttempt=useRef<{text:string;image?:File;filters:typeof searchFilters;imageId?:string|null}|null>(null);
   const [searchFailedAppend,setSearchFailedAppend]=useState(false);
   const [resultLabel,setResultLabel]=useState("");
   const searchGeneration=useRef(0),searchAppend=useRef(false),searchAbort=useRef<AbortController|null>(null);
-  useEffect(()=>{if(page!=="search"){searchAbort.current?.abort();searchGeneration.current++;searchAppend.current=false;setSearchBusy(false);setSearchMoreBusy(false)}},[page]);
+  const lastRecentStatus=useRef(new Map<string,string>());
+  const activeRecentSearch=recentSearches.some(searchTaskActive)||Boolean(currentSearchTask);
+  useEffect(()=>{
+    if(!authenticated)return;
+    const refresh=()=>{if(!document.hidden)void refreshRecentSearches()};
+    refresh();
+    document.addEventListener("visibilitychange",refresh);
+    const timer=activeRecentSearch?window.setInterval(refresh,3000):undefined;
+    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh)};
+  },[authenticated,activeRecentSearch,refreshRecentSearches]);
+  useEffect(()=>{
+    if(!authenticated){lastRecentStatus.current.clear();return}
+    for(const task of recentSearches){
+      const previous=lastRecentStatus.current.get(task.id);
+      if((previous==="queued"||previous==="running")&&task.status==="completed"&&page!=="search")
+        toast("搜索完成，可在近期搜索查看结果");
+    }
+    lastRecentStatus.current=new Map(recentSearches.map(task=>[task.id,task.status]));
+  },[authenticated,page,recentSearches]);
   useEffect(()=>()=>searchAbort.current?.abort(),[]);
+
+  const openSearchResult=useCallback(async(task:RecentSearch,showPage:boolean)=>{
+    searchAbort.current?.abort();
+    const controller=new AbortController();
+    searchAbort.current=controller;
+    const generation=++searchGeneration.current;
+    searchAppend.current=false;setSearchMoreBusy(false);setSearchFailedAppend(false);
+    setSearchBusy(true);setError("");
+    if(showPage){
+      searchAttempt.current=null;
+      navigate("search");setRecentSearchOpen(false);setCurrentSearchTask(null);setQuery(task.is_image?"":task.label);
+    }
+    displayedSearchTask.current=task.id;
+    setSearchCursor(null);
+    try{
+      const value=await api<SearchTaskPage>(`/search-tasks/${task.id}/results`,{signal:controller.signal});
+      if(generation!==searchGeneration.current)return;
+      setResultLabel(task.label);setResults(value.items);setSearchCursor(value.next_cursor);setSearchTotal(value.total_candidates);setSearchNotice(value.query_notice||"");
+    }catch(reason){
+      if(generation===searchGeneration.current&&(reason as Error).name!=="AbortError")setError((reason as Error).message);
+    }finally{if(generation===searchGeneration.current)setSearchBusy(false)}
+  },[navigate]);
+
+  useEffect(()=>{
+    if(!currentSearchTask)return;
+    const task=recentSearches.find(row=>row.id===currentSearchTask);
+    if(!task||searchTaskActive(task))return;
+    setCurrentSearchTask(null);
+    if(task.status==="completed"&&page==="search")void openSearchResult(task,false);
+    else {
+      setSearchBusy(false);
+      if(task.status==="failed"&&page==="search")setError("搜索失败，请重试");
+    }
+  },[currentSearchTask,recentSearches,page,openSearchResult]);
+
   const search=useCallback(async(text:string,image?:File,overrides?:Partial<typeof searchFilters>,retry=false)=>{
     if(!text&&!image)return;
-    searchAbort.current?.abort();const controller=new AbortController();searchAbort.current=controller;
-    const generation=++searchGeneration.current;searchRequest.current=null;searchAppend.current=false;setSearchMoreBusy(false);
+    searchAbort.current?.abort();
+    const generation=++searchGeneration.current;
+    displayedSearchTask.current=null;
+    searchAppend.current=false;setSearchMoreBusy(false);setCurrentSearchTask(null);
     setQuery(text);const filters={...searchFilters,...overrides};if(image){filters.recognition_types=["visual"];setSearchFilters(filters)}
     const attempt=retry&&searchAttempt.current?searchAttempt.current:{text,image,filters};searchAttempt.current=attempt;setSearchFailedAppend(false);
+    setSearchUploading(Boolean(image&&!attempt.imageId));
     setSearchBusy(true);setError("");setSearchNotice("");setSearchCursor(null);navigate("search");
     try{
-      const imageId=attempt.imageId??(image?(await uploadImage(image)).id:null);attempt.imageId=imageId;if(generation!==searchGeneration.current)return;
-      const request={text:text||null,image_id:imageId,limit:24,...filters};searchRequest.current=request;
-      const value=await api<{items:Result[];next_cursor:string|null;total_candidates:number;query_notice?:string}>("/search",{method:"POST",body:JSON.stringify(request),signal:controller.signal});
+      const imageId=attempt.imageId??(image?(await uploadImage(image)).id:null);
+      attempt.imageId=imageId;
       if(generation!==searchGeneration.current)return;
-      setResultLabel(image?"图片搜索":text);setResults(value.items);setSearchCursor(value.next_cursor);setSearchTotal(value.total_candidates);setSearchNotice(value.query_notice||"");
-    }catch(reason){if(generation===searchGeneration.current){if((reason as Error).name!=="AbortError")setError((reason as Error).message)}}finally{if(generation===searchGeneration.current)setSearchBusy(false)}
-  },[navigate,searchFilters]);
+      setSearchUploading(false);
+      const task=await api<{id:string}>("/search-tasks",{method:"POST",body:JSON.stringify({text:text||null,image_id:imageId,...filters,media_type:filters.media_type||"all"})});
+      if(generation===searchGeneration.current)setCurrentSearchTask(task.id);
+      await refreshRecentSearches();
+    }catch(reason){
+      if(generation===searchGeneration.current){setSearchUploading(false);setError((reason as Error).message);setSearchBusy(false)}
+    }
+  },[navigate,searchFilters,refreshRecentSearches]);
+
   const loadMoreSearch=useCallback(async()=>{
-    if(!searchCursor||!searchRequest.current||searchAppend.current)return;
+    const taskId=displayedSearchTask.current;
+    if(searchCursor===null||!taskId||searchAppend.current)return;
     searchAbort.current?.abort();const controller=new AbortController();searchAbort.current=controller;
-    setSearchFailedAppend(true);searchAppend.current=true;const generation=searchGeneration.current,request=searchRequest.current;
+    setSearchFailedAppend(true);searchAppend.current=true;const generation=searchGeneration.current;
     setSearchMoreBusy(true);setError("");
     try{
-      const value=await api<{items:Result[];next_cursor:string|null;total_candidates:number}>("/search",{method:"POST",body:JSON.stringify({...request,cursor:searchCursor}),signal:controller.signal});
+      const value=await api<SearchTaskPage>(`/search-tasks/${taskId}/results?cursor=${searchCursor}`,{signal:controller.signal});
       if(generation!==searchGeneration.current)return;
-      setResults(current=>{const known=new Set(current.map(item=>item.frame_id));return [...current,...value.items.filter(item=>!known.has(item.frame_id))]});
+      setResults(current=>[...current,...value.items]);
       setSearchCursor(value.next_cursor);setSearchTotal(value.total_candidates);
     }catch(reason){if(generation===searchGeneration.current)setError((reason as Error).message)}finally{if(generation===searchGeneration.current){searchAppend.current=false;setSearchMoreBusy(false)}}
   },[searchCursor]);
   useEffect(()=>{const handler=(event:Event)=>{const text=(event as CustomEvent<string>).detail;setQuery(text);search(text)};window.addEventListener("imagefind-search",handler);return()=>window.removeEventListener("imagefind-search",handler)},[search]);
   const videoById=useMemo(()=>new Map(videos.map(video=>[video.id,video])),[videos]);
   const updateVideoState=useCallback((video:Video,state:Partial<Video>)=>{setVideos(current=>current.map(item=>item.id===video.id?{...item,...state}:item));setActiveVideo(current=>current?.id===video.id?{...current,...state}:current)},[]);
-  async function saveSearchResult(result:Result){try{const video=videoById.get(result.video_id)||await api<Video>(`/videos/${encodeURIComponent(result.video_id)}`);const favorited=!video.favorited;await api(`/videos/${encodeURIComponent(video.id)}/state`,{method:"PATCH",body:JSON.stringify({favorited})});updateVideoState(video,{favorited});if(!videoById.has(video.id))setVideos(current=>[...current,{...video,favorited}])}catch(reason){toast((reason as Error).message,"error")}}
+  async function saveSearchResult(result:Result){try{const video=videoById.get(result.video_id)||await api<Video>(`/media/${encodeURIComponent(result.video_id)}`);const favorited=!video.favorited;await api(`/videos/${encodeURIComponent(video.id)}/state`,{method:"PATCH",body:JSON.stringify({favorited})});updateVideoState(video,{favorited});if(!videoById.has(video.id))setVideos(current=>[...current,{...video,favorited}])}catch(reason){toast((reason as Error).message,"error")}}
   const updatePreferences=useCallback(async(value:Partial<Preferences>)=>{const next=await api<Preferences>("/preferences",{method:"PATCH",body:JSON.stringify(value)});setPreferences(next);if(value.mask_covers!==undefined)setMasked(value.mask_covers)},[]);
-  useEffect(()=>{if(!authenticated||page!=="search"||!restoreSearch.current)return;restoreSearch.current=false;if(query)void search(query)},[authenticated,page,query,search]);
   const applySearchFilter=(value:Partial<typeof searchFilters>)=>{const next={...searchFilters,...value};setSearchFilters(next);if(searchAttempt.current?.image)search(searchAttempt.current.text,searchAttempt.current.image,next);else if(query)search(query,undefined,next)};
   const toggleRecognition=(value:RecognitionType)=>{const current=searchFilters.recognition_types;applySearchFilter({recognition_types:current.includes(value)?current.filter(item=>item!==value):[...current,value]})};
 
@@ -3249,7 +3512,7 @@ export default function App() {
       if(homeBrowseSection.id==='recent')params.set('sort','added');
       else if(homeBrowseSection.id==='unorganized'){params.set('organized','false');params.set('sort','added')}
       else if(homeBrowseSection.tag_id)params.set('tag_ids',homeBrowseSection.tag_id);
-      const next=await api<Video[]>(`/videos?${params}`);
+      const next=await api<Video[]>(`/media?${params}`);
       if(homeBrowseLatest.current!==key)return;
       setHomeBrowseItems(current=>{const known=new Set(current.map(item=>item.id));return [...current,...next.filter(item=>!known.has(item.id))]});
       setHomeBrowseDone(next.length<24||homeBrowseItems.length+next.length>=homeBrowseSection.total);
@@ -3286,7 +3549,7 @@ export default function App() {
   // 因此移出分段、放进「筛选」面板（能力保留，位置服从原型）。
   const recognitionOptions:Array<[RecognitionType,string]>=[["visual",TOOLBAR.searchTypes[1]],["subtitle",TOOLBAR.searchTypes[2]],["person",TOOLBAR.searchTypes[3]]];
   const extraRecognitionOptions:Array<[RecognitionType,string]>=[["ocr","OCR 文字"],["metadata","影片资料"]];
-  const searchControls=(<><div className="recognition-filter recognition-extra" role="group" aria-label="更多识别类型"><span className="filter-label">更多识别类型</span>{extraRecognitionOptions.map(([key,label])=><button key={key} aria-pressed={searchFilters.recognition_types.includes(key)} className={searchFilters.recognition_types.includes(key)?"active":""} onClick={()=>toggleRecognition(key)}>{label}</button>)}</div><div className="filter-row"><Select value={searchFilters.sort} onChange={event=>applySearchFilter({sort:event.target.value as typeof searchFilters.sort})}><option value="relevance">相关度最高</option><option value="newest">最近更新</option><option value="duration">时长最长</option></Select><Select value={searchFilters.source_ids[0]||""} onChange={event=>applySearchFilter({source_ids:event.target.value?[event.target.value]:[]})}><option value="">全部来源</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select><Select value={searchFilters.tag_ids[0]||""} onChange={event=>applySearchFilter({tag_ids:event.target.value?[event.target.value]:[]})}><option value="">全部标签</option>{groups.map(group=><optgroup key={group.id} label={group.name}>{group.tags.map(tag=><option key={tag.id} value={tag.id}>{tag.name}</option>)}</optgroup>)}</Select><button className={searchFilters.min_width?"active":""} onClick={()=>applySearchFilter({min_width:searchFilters.min_width?undefined:3800})}>4K</button><button className={searchFilters.has_people?"active":""} onClick={()=>applySearchFilter({has_people:searchFilters.has_people?undefined:true})}>有人物</button><button className={searchFilters.min_duration_ms?"active":""} onClick={()=>applySearchFilter({min_duration_ms:searchFilters.min_duration_ms?undefined:1800000})}>30 分钟以上</button></div></>);
+  const searchControls=(<><Select aria-label="搜索媒体类型" value={searchFilters.media_type||"all"} onChange={event=>applySearchFilter({media_type:event.target.value as "all"|"image"|"video",min_duration_ms:undefined})}><option value="all">全部媒体</option><option value="image">图片</option><option value="video">视频</option></Select><div className="recognition-filter recognition-extra" role="group" aria-label="更多识别类型"><span className="filter-label">更多识别类型</span>{extraRecognitionOptions.map(([key,label])=><button key={key} aria-pressed={searchFilters.recognition_types.includes(key)} className={searchFilters.recognition_types.includes(key)?"active":""} onClick={()=>toggleRecognition(key)}>{label}</button>)}</div><div className="filter-row"><Select value={searchFilters.sort} onChange={event=>applySearchFilter({sort:event.target.value as typeof searchFilters.sort})}><option value="relevance">相关度最高</option><option value="newest">最近更新</option><option value="duration">时长最长</option></Select><Select value={searchFilters.source_ids[0]||""} onChange={event=>applySearchFilter({source_ids:event.target.value?[event.target.value]:[]})}><option value="">全部来源</option>{sources.map(source=><option key={source.id} value={source.id}>{source.name}</option>)}</Select><Select value={searchFilters.tag_ids[0]||""} onChange={event=>applySearchFilter({tag_ids:event.target.value?[event.target.value]:[]})}><option value="">全部标签</option>{groups.map(group=><optgroup key={group.id} label={group.name}>{group.tags.map(tag=><option key={tag.id} value={tag.id}>{tag.name}</option>)}</optgroup>)}</Select><button className={searchFilters.min_width?"active":""} onClick={()=>applySearchFilter({min_width:searchFilters.min_width?undefined:3800})}>4K</button><button className={searchFilters.has_people?"active":""} onClick={()=>applySearchFilter({has_people:searchFilters.has_people?undefined:true})}>有人物</button><button className={searchFilters.min_duration_ms?"active":""} onClick={()=>applySearchFilter({min_duration_ms:searchFilters.min_duration_ms?undefined:1800000})}>30 分钟以上</button></div></>);
   return <div className={`app-shell ${isMobile?"mobile-app":""} mobile-page-${page} ${accessMode==="gateway"?"access-gateway":"access-direct"} ${masked?"covers-masked":""} ${mobileHeaderlessPages.includes(page)?"mobile-headerless":""} ${mobileSecondaryPages.includes(page)?"mobile-secondary":"mobile-primary"}`}>
     {isMobile&&<MobileShell
       page={page}
@@ -3305,6 +3568,7 @@ export default function App() {
       onImageSearch={file=>void search("",file)}
       imageInputRef={imageInput}
       onOpenImageSearch={()=>setImageSearchOpen(true)}
+      onOpenRecentSearch={()=>{setRecentSearchOpen(true);void refreshRecentSearches()}}
       onToggleTheme={()=>updatePreferences({theme:resolvedDark?"light":"dark"}).catch(reason=>toast((reason as Error).message,"error"))}
       resolvedDark={resolvedDark}
       onLogout={()=>void logout()}
@@ -3312,10 +3576,20 @@ export default function App() {
       uploadStatus={<UploadStatusButton className="mobile-upload-status" uploads={uploads} uploadCounts={uploadPage} downloads={downloads} queue={queueEntries} loading={transfersLoading} onUpload={()=>setUploadOpen(true)} onCenter={()=>navigate("uploads")} label="上传中心" onOpenUploadsPage={page==="uploads"}/>}
       onOpenPanel={page==="home"||page==="library"||page==="uploads"||page==="tasks"?()=>window.dispatchEvent(new CustomEvent(MOBILE_PANEL_EVENT)):undefined}
     />}
+    {recentSearchOpen&&<Sheet title="近期搜索" className="form-sheet" onClose={()=>setRecentSearchOpen(false)}>
+      {recentSearchError&&<div role="alert">{recentSearchError} <button className="secondary" onClick={()=>void refreshRecentSearches()}>重试</button></div>}
+      {!recentSearchError&&!recentSearches.length&&<p>暂无近期搜索</p>}
+      <div className="activity-list">{recentSearches.map(task=><article key={task.id}>
+        <div><strong>{task.label}</strong><p>{searchTaskLabels[task.status]} · {new Date(task.created_at).toLocaleString()}</p></div>
+        {task.status==="completed"&&<button className="secondary" onClick={()=>void openSearchResult(task,true)}>查看结果</button>}
+        {searchTaskActive(task)&&<button className="secondary" onClick={()=>void api(`/search-tasks/${task.id}/cancel`,{method:"POST"}).then(refreshRecentSearches).catch(reason=>setRecentSearchError((reason as Error).message))}>取消</button>}
+      </article>)}</div>
+    </Sheet>}
     {imageSearchOpen&&<ImageSearchDialog onClose={()=>setImageSearchOpen(false)} onSearch={file=>search("",file)}/>}
     {!isMobile&&<header className="topbar">
       <form className="global-search" onSubmit={event=>{event.preventDefault();search(query)}} aria-label={TOPBAR.searchLabel}><Search/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder={TOPBAR.searchPlaceholder} aria-label={TOPBAR.searchLabel}/><kbd>{TOPBAR.searchShortcut}</kbd><button aria-label="提交搜索"><Search/></button><button type="button" className="image-search" title={TOOLBAR.imageSearchLabel} aria-label={TOOLBAR.imageSearchLabel} onClick={()=>setImageSearchOpen(true)}><ImageIcon/></button><input ref={imageInput} hidden type="file" accept="image/*" onChange={e=>{const file=e.target.files?.[0];if(file)search("",file);e.currentTarget.value=""}}/></form>
       <div className="top-actions">
+        <button className="icon-button" title="近期搜索" aria-label="近期搜索" onClick={()=>{setRecentSearchOpen(true);void refreshRecentSearches()}}><Search/></button>
 
         <span className="top-menu-wrap appearance-toolbar" ref={appearancePanel}>
           <button className={`icon-button appearance-trigger ${masked?"masked":""}`} aria-haspopup="dialog" aria-expanded={appearanceOpen} title="外观与隐私" aria-label={`外观与隐私：当前${resolvedDark?"深色":"浅色"}，封面${masked?"已遮罩":"未遮罩"}`} onClick={()=>{const open=!appearanceOpen;setAppearanceOpen(open);if(open){setNotificationsOpen(false);setAccountOpen(false)}}}>
@@ -3393,19 +3667,20 @@ export default function App() {
             <button type="button" className="secondary search-filter-toggle" aria-expanded={searchFiltersOpen} onClick={()=>setSearchFiltersOpen(value=>!value)}><SlidersHorizontal/>筛选</button>
           </div>
           {searchFiltersOpen&&<div className="search-filter-panel">{searchControls}</div>}
-        </>}{error&&!searchFailedAppend&&<div className="error banner" role="alert"><span>搜索失败<details><summary>详情</summary>{error}</details></span><button className="secondary" onClick={()=>{const attempt=searchAttempt.current;if(attempt)void search(attempt.text,attempt.image,attempt.filters,true)}}>重试</button></div>}{results.length>0&&(searchBusy||error)&&<p className="search-state-note" role="status">{searchBusy?"正在更新，当前显示":"当前显示"}：{resultLabel}</p>}{searchBusy&&!results.length?<div className="loading"><RefreshCw className="spin"/><p>搜索中…</p></div>:<div className={isMobile?"result-list":"result-list"}>
+        </>}{error&&!searchFailedAppend&&<div className="error banner" role="alert"><span>搜索失败<details><summary>详情</summary>{error}</details></span><button className="secondary" onClick={()=>{const task=recentSearches.find(row=>row.id===displayedSearchTask.current&&row.status==="completed");const attempt=searchAttempt.current;if(task)void openSearchResult(task,false);else if(attempt)void search(attempt.text,attempt.image,attempt.filters,true)}}>重试</button></div>}{results.length>0&&(searchBusy||error)&&<p className="search-state-note" role="status">{searchBusy?"正在更新，当前显示":"当前显示"}：{resultLabel}</p>}{searchBusy&&!results.length?<div className="loading"><RefreshCw className="spin"/><p>{currentSearchTask?"搜索正在后台进行，可以离开此页":searchUploading?"正在上传查询图片…":"正在提交搜索…"}</p></div>:<div className={isMobile?"result-list":"result-list"}>
                 {/* 手机：每项先呈现主要命中，其余片段在 details 里展开。桌面行保持原样，
                     两者共用同一份 results 与同一批跳转回调，因此行为完全一致。 */}
                 {isMobile&&results.map(result=>{const video=videoById.get(result.video_id);const title=video?mediaTitle(video):cleanMediaTitle(result.display_name);return <MobileResultRow key={`m-${result.frame_id}`} result={result} title={title} onPlay={()=>void playResult(result)}/>})}
-                {!isMobile&&results.map(result=>{const video=videoById.get(result.video_id);const detail=result.match_details?.[0];const title=video?mediaTitle(video):cleanMediaTitle(result.display_name);const activate=()=>void playResult(result);return <article className="search-result" key={result.frame_id} role="button" tabIndex={0} aria-label={`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`} onClick={activate} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();activate()}}}><div className="result-thumb"><Thumb src={result.thumbnail_url} title={title}/><span className="duration">{formatTime(result.timestamp_ms)}</span><i><Play fill="currentColor"/></i></div><div><h2>{title}</h2><p>{result.catalog_code||result.source_name} · 命中时间 {formatTime(result.segment_start_ms)}–{formatTime(result.segment_end_ms)}</p><div className="match-card"><span><Sparkles/>AI 匹配</span><div>{result.match_sources.map(source=><b key={source}>{({semantic:"画面语义",image:"相似画面",ocr:"OCR 文字",subtitle:"字幕",person:"人物识别",metadata:"影片资料",filename:"文件名",path:"路径"} as Record<string,string>)[source]||source}</b>)}</div></div>{detail?.text&&<blockquote className="match-excerpt">{detail.text}</blockquote>}</div><button className="icon-button search-save" aria-label={`${video?.favorited?"取消收藏":"收藏"} ${title}`} aria-pressed={Boolean(video?.favorited)} onClick={event=>{event.stopPropagation();void saveSearchResult(result)}} onKeyDown={event=>event.stopPropagation()}><Bookmark/></button></article>})}{!searchBusy&&results.length>0&&(!error||searchFailedAppend)&&<><AutoLoadMore hasMore={Boolean(searchCursor)} busy={searchMoreBusy} error={searchFailedAppend?error:undefined} onLoad={()=>loadMoreSearch()}/>{error&&searchFailedAppend&&<div role="alert">更多结果加载失败，已显示的结果仍可使用。<details><summary>详情</summary>{error}</details></div>}</>}{!results.length&&!error&&<div className="empty"><Search/><h3>{resultLabel?"没有找到相关片段":"输入关键词或选择图片"}</h3>{resultLabel&&<><p>{searchFilters.source_ids.length||searchFilters.tag_ids.length||searchFilters.recognition_types.length||searchFilters.min_width||searchFilters.has_people!==undefined||searchFilters.min_duration_ms?"当前筛选条件下没有匹配片段，可清除筛选后重试。":"可尝试其他关键词，或在任务中心查看媒体处理进度。"}</p><button className="secondary" onClick={()=>applySearchFilter({source_ids:[],recognition_types:[],tag_ids:[],min_width:undefined,has_people:undefined,min_duration_ms:undefined,sort:"relevance"})}>清除筛选并重试</button><button className="secondary" onClick={()=>navigate("tasks")}>查看处理任务</button></>}</div>}</div>}</div></AsyncBoundary>}
+                {!isMobile&&results.map(result=>{const video=videoById.get(result.video_id);const detail=result.match_details?.[0];const title=video?mediaTitle(video):cleanMediaTitle(result.display_name);const activate=()=>void playResult(result);return <article className="search-result" key={result.frame_id} role="button" tabIndex={0} aria-label={isImageMedia(result)?`查看图片 ${title}`:`播放 ${title}，从 ${formatTime(result.segment_start_ms)} 开始`} onClick={activate} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();activate()}}}><div className="result-thumb"><Thumb src={result.thumbnail_url||result.preview_url} title={title}/>{!isImageMedia(result)&&<span className="duration">{formatTime(result.timestamp_ms)}</span>}<i>{isImageMedia(result)?<ImageIcon/>:<Play fill="currentColor"/>}</i></div><div><h2>{title}</h2><p>{result.catalog_code||result.source_name}{isImageMedia(result)?" · 图片":` · 命中时间 ${formatTime(result.segment_start_ms)}–${formatTime(result.segment_end_ms)}`}</p><div className="match-card"><span><Sparkles/>AI 匹配</span><div>{result.match_sources.map(source=><b key={source}>{({semantic:"画面语义",image:"相似画面",ocr:"OCR 文字",subtitle:"字幕",person:"人物识别",metadata:"影片资料",filename:"文件名",path:"路径"} as Record<string,string>)[source]||source}</b>)}</div></div>{detail?.text&&<blockquote className="match-excerpt">{detail.text}</blockquote>}</div><button className="icon-button search-save" aria-label={`${video?.favorited?"取消收藏":"收藏"} ${title}`} aria-pressed={Boolean(video?.favorited)} onClick={event=>{event.stopPropagation();void saveSearchResult(result)}} onKeyDown={event=>event.stopPropagation()}><Bookmark/></button></article>})}{!searchBusy&&results.length>0&&(!error||searchFailedAppend)&&<><AutoLoadMore hasMore={Boolean(searchCursor)} busy={searchMoreBusy} error={searchFailedAppend?error:undefined} onLoad={()=>loadMoreSearch()}/>{error&&searchFailedAppend&&<div role="alert">更多结果加载失败，已显示的结果仍可使用。<details><summary>详情</summary>{error}</details></div>}</>}{!results.length&&!error&&<div className="empty"><Search/><h3>{resultLabel?"没有找到相关片段":"输入关键词或选择图片"}</h3>{resultLabel&&<><p>{searchFilters.source_ids.length||searchFilters.tag_ids.length||searchFilters.recognition_types.length||searchFilters.min_width||searchFilters.has_people!==undefined||searchFilters.min_duration_ms?"当前筛选条件下没有匹配片段，可清除筛选后重试。":"可尝试其他关键词，或在任务中心查看媒体处理进度。"}</p><button className="secondary" onClick={()=>applySearchFilter({source_ids:[],recognition_types:[],tag_ids:[],min_width:undefined,has_people:undefined,min_duration_ms:undefined,sort:"relevance"})}>清除筛选并重试</button><button className="secondary" onClick={()=>navigate("tasks")}>查看处理任务</button></>}</div>}</div>}</div></AsyncBoundary>}
       <RetainedPage active={page==="library"}><AsyncBoundary status={mergeLoadStatus(loadStatus.sources,loadStatus.videos)} label="媒体资料库" onRetry={()=>void Promise.all([loadSources(),loadVideos()])}><LibraryPage active={page==="library"} sources={sources} videos={videos} uploads={uploads} uploadCounts={uploadPage} downloads={downloads} queue={queueEntries} transfersLoading={transfersLoading} reload={reloadAll} onUpload={()=>setUploadOpen(true)} onUploadCenter={()=>navigate("uploads")} groups={groups} tagId={searchFilters.tag_ids[0]||""} onTag={id=>setSearchFilters(current=>({...current,tag_ids:id?[id]:[]}))} onPlay={playFromList} masked={masked} onChanged={()=>void Promise.all([loadHome(true),loadVideos(true),loadProfile(true)])}/></AsyncBoundary></RetainedPage>
       <RetainedPage active={page==="series"}><AsyncBoundary status={mergeLoadStatus(loadStatus.collections,loadStatus.videos,loadStatus.groups)} label="合集" onRetry={()=>void Promise.all([loadCollections(),loadVideos(),loadGroups()])}><CollectionsPage collections={collections} allVideos={videos} groups={groups} route={collectionRoute} onRoute={openCollectionRoute} reload={async()=>{await Promise.all([loadHome(true),loadCollections(),loadVideos()])}} onPlay={playFromList}/></AsyncBoundary></RetainedPage>
       {page==="tags"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.groups,loadStatus.videos)} label="分类与标签" onRetry={()=>void Promise.all([loadGroups(),loadVideos()])}><TagsPage groups={groups} videos={videos} reload={loadSecondary} onVideosChanged={()=>void Promise.all([loadHome(true),loadVideos()])} onBrowse={tagId=>{setSearchFilters(current=>({...current,tag_ids:tagId?[tagId]:[]}));navigate("library")}}/></AsyncBoundary>}
       {page==="actors"&&<ActorsPage reload={()=>{void loadSecondary();void loadHome(true);void loadVideos(true)}} onTasks={()=>navigate("tasks")} onPlay={playFromList}/>}
-      {page==="uploads"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.uploads,loadStatus.downloads,loadStatus.sources)} label="传输任务" onRetry={()=>void Promise.all([loadUploads(),loadDownloads(),loadSources()])}><UploadsPage onPlay={id=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video)).catch(reason=>toast((reason as Error).message,"error"))}} uploads={uploadPage.items} uploadPage={uploadPage} downloads={downloads} onDownloads={setDownloads} sources={sources} filters={uploadFilters} reload={()=>loadUploads()} onPage={(next,filters)=>loadUploads(false,next,filters)} onUpdate={updateUploadTasks} onUpload={()=>setUploadOpen(true)} onTasks={()=>navigate("tasks")} queue={queueEntries} onQueuePause={id=>void uploadQueue.pause(id)} onQueueResume={id=>void uploadQueue.resume(id)} onQueueRetry={id=>void uploadQueue.retry(id)} onQueueCancel={id=>void uploadQueue.cancel(id)} onQueueAttach={(id,file)=>uploadQueue.attachFile(id,file)}/></AsyncBoundary>} {page==="profile"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.profile,loadStatus.preferences)} label="个人中心" onRetry={()=>void Promise.all([loadProfile(),loadPreferences()])}><ProfilePage profile={profile} preferences={preferences} onPreferences={updatePreferences} onProfile={setProfile} onLogout={()=>{uploadQueue.stop();setAuthenticated(false);void check()}} onPlay={playFromList} onBrowse={()=>navigate("library")} masked={masked} accessMode={accessMode}/></AsyncBoundary>} {page==="tasks"&&<TaskCentrePage onUploads={()=>navigate("uploads")}/>} {page==="settings"&&<SettingsPage onDuplicatePlay={(id,start)=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video,start)).catch(reason=>toast((reason as Error).message,"error"))}} onDuplicateChanged={()=>{void reloadAll()}} preferences={preferences} sources={sources} onPreferences={updatePreferences} reduceMotion={reduceMotion} onReduceMotion={setReduceMotion} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}} onTasks={()=>navigate("tasks")}/>}
+      {page==="uploads"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.uploads,loadStatus.downloads,loadStatus.sources)} label="传输任务" onRetry={()=>void Promise.all([loadUploads(),loadDownloads(),loadSources()])}><UploadsPage onPlay={id=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video)).catch(reason=>toast((reason as Error).message,"error"))}} uploads={uploadPage.items} uploadPage={uploadPage} downloads={downloads} onDownloads={setDownloads} sources={sources} filters={uploadFilters} reload={()=>loadUploads()} onPage={(next,filters)=>loadUploads(false,next,filters)} onUpdate={updateUploadTasks} onUpload={()=>setUploadOpen(true)} onTasks={()=>navigate("tasks")} queue={queueEntries} onQueuePause={id=>void uploadQueue.pause(id)} onQueueResume={id=>void uploadQueue.resume(id)} onQueueRetry={id=>void uploadQueue.retry(id)} onQueueCancel={id=>void uploadQueue.cancel(id)} onQueueAttach={(id,file)=>uploadQueue.attachFile(id,file)}/></AsyncBoundary>} {page==="profile"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.profile,loadStatus.preferences)} label="个人中心" onRetry={()=>void Promise.all([loadProfile(),loadPreferences()])}><ProfilePage profile={profile} preferences={preferences} onPreferences={updatePreferences} onProfile={setProfile} onLogout={()=>{uploadQueue.stop();setAuthenticated(false);void check()}} onPlay={playFromList} onBrowse={()=>navigate("library")} masked={masked} accessMode={accessMode}/></AsyncBoundary>} {page==="tasks"&&<TaskCentrePage onUploads={()=>navigate("uploads")} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}}/>} {page==="settings"&&<SettingsPage onDuplicatePlay={(id,start)=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video,start)).catch(reason=>toast((reason as Error).message,"error"))}} onDuplicateChanged={()=>{void reloadAll()}} preferences={preferences} sources={sources} onPreferences={updatePreferences} reduceMotion={reduceMotion} onReduceMotion={setReduceMotion} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}} onTasks={()=>navigate("tasks")}/>}
       {page==="player"&&!activeVideo&&<div className="page"><div className={error?"empty async-error":"loading"} role="status">{error?<><AlertCircle/><h3>无法读取视频</h3><p>{error}</p><button className="secondary" onClick={()=>window.history.back()}>返回</button></>:<><RefreshCw className="spin"/><p>正在读取视频…</p></>}</div></div>}
       {page==="player"&&activeVideo?.id===detailRefreshError?.id&&detailRefreshError&&<div className="error banner" role="alert">{detailRefreshError.message}<button className="secondary" disabled={detailRefreshing} onClick={()=>void refreshEditedVideo(detailRefreshError.id)}>重新读取详情</button></div>}
-      {page==="player"&&activeVideo&&<PlayerPage playbackQueue={playbackQueue} playbackCollectionId={(window.history.state?.imagefindNavigation as AppHistoryState|undefined)?.playbackCollectionId} key={activeVideo.id} video={activeVideo} startMs={startMs} videos={videos} collections={collections} onBack={()=>window.history.back()} onPlay={(next,inCollection)=>play(next,0,inCollection)} onEdit={()=>setEditVideo(activeVideo)} onDeleted={async()=>{setActiveVideo(null);navigate(previousPage==="player"?"home":previousPage);await Promise.all([loadHome(true),loadCollections(),loadVideos(),api<Profile>("/profile").then(setProfile)])}} preferences={preferences} onPreferences={updatePreferences} onState={updateVideoState} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(),loadVideos()])}}/>}
+      {page==="player"&&activeVideo&&isImageMedia(activeVideo)&&<ImageViewer media={activeVideo} queue={playbackQueue.length?playbackQueue:videos} onBack={()=>window.history.back()} onOpen={next=>void play(next,undefined,false,playbackQueue)} onState={updateVideoState}/>}
+      {page==="player"&&activeVideo&&!isImageMedia(activeVideo)&&<PlayerPage playbackQueue={playbackQueue} playbackCollectionId={(window.history.state?.imagefindNavigation as AppHistoryState|undefined)?.playbackCollectionId} key={activeVideo.id} video={activeVideo} startMs={startMs} videos={videos} collections={collections} onBack={()=>window.history.back()} onPlay={(next,inCollection)=>void play(next,undefined,inCollection)} onEdit={()=>setEditVideo(activeVideo)} onDeleted={async()=>{setActiveVideo(null);navigate(previousPage==="player"?"home":previousPage);await Promise.all([loadHome(true),loadCollections(),loadVideos(),api<Profile>("/profile").then(setProfile)])}} preferences={preferences} onPreferences={updatePreferences} onState={updateVideoState} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(),loadVideos()])}}/>}
     </main>
     <UploadDialog open={uploadOpen} sources={sources} groups={groups} collections={collections} preferences={preferences} onPreferences={updatePreferences} onClose={()=>setUploadOpen(false)} onEnqueue={async(files,options)=>{const added=await uploadQueue.enqueue(files,options);void Promise.all([loadUploads(true,1),loadVideos(true)]);return added}} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(true)])}}/>
     {editVideo&&<MetadataDialog video={editVideo} groups={groups} seriesOptions={collections.map(item=>item.name)} onClose={()=>setEditVideo(null)} onSaved={async()=>{await Promise.all([refreshEditedVideo(editVideo.id),loadHome(true),loadCollections()])}}/>}

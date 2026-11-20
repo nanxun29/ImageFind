@@ -52,15 +52,26 @@ export class DirectReader {
   private restored=false;
   private cache=new Map<number,Uint8Array>();
   private controller=new AbortController();
+  private playbackCache=new Map<number,Uint8Array>();
+  private reads=new Map<number,{controller:AbortController;users:number;promise:Promise<Uint8Array>}>();
+  private measured=false;
   constructor(manifest:DirectManifest,private refresh:()=>Promise<DirectManifest>,private fetcher:typeof fetch=fetch,checkpoint?:DirectCheckpoint){
     this.manifest=validateManifest(manifest);this.key=manifest.crypt?decodeKey(manifest.crypt.data_key_b64):null;
     if(checkpoint){this.nonce=checkpoint.nonce?new Uint8Array(checkpoint.nonce):null;this.etag=checkpoint.etag;this.modified=checkpoint.modified;this.observed=checkpoint.observed;this.restored=true}
   }
   checkpoint():DirectCheckpoint{return {nonce:this.nonce?Array.from(this.nonce):null,etag:this.etag,modified:this.modified,observed:this.observed}}
-  close(){this.controller.abort();this.key?.fill(0);this.nonce?.fill(0);for(const b of this.cache.values())b.fill(0);this.cache.clear()}
+  close(){this.controller.abort();this.key?.fill(0);this.nonce?.fill(0);for(const b of this.cache.values())b.fill(0);this.cache.clear();for(const bytes of this.playbackCache.values())bytes.fill(0);this.playbackCache.clear()}
   private async request(start:number,end:number,signal?:AbortSignal,retry=true):Promise<Uint8Array>{
     this.controller.signal.throwIfAborted();signal?.throwIfAborted();
     const abort=new AbortController();
+    let timedOut=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const deadline=()=>{
+      clearTimeout(timer);
+      if(this.manifest.purpose==="playback")timer=setTimeout(()=>{timedOut=true;abort.abort()},15000);
+    };
+    const started=performance.now();
+    deadline();
     const cancel=()=>abort.abort();
     this.controller.signal.addEventListener('abort',cancel,{once:true});signal?.addEventListener('abort',cancel,{once:true});
     try{
@@ -68,6 +79,7 @@ export class DirectReader {
       let response:Response;
       try{const fetcher=this.fetcher;response=await fetcher(m.url,{headers:{...m.headers,Range:`bytes=${start}-${end}`},credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:abort.signal})}
       catch(e){if(abort.signal.aborted)throw e;throw new Error('无法读取云盘直链，请检查跨域许可、网络和 HTTPS',{cause:e})}
+      const headersAt=performance.now();deadline();
       if([401,403,404,410].includes(response.status)&&retry&&(!this.refreshed||this.refreshing)){
         await response.body?.cancel();
         if(!this.refreshing){
@@ -85,6 +97,7 @@ export class DirectReader {
             }
           })();
         }
+        clearTimeout(timer);
         await this.refreshing;
         return this.request(start,end,signal,false);
       }
@@ -101,11 +114,19 @@ export class DirectReader {
       const expected=end-start+1;const output=new Uint8Array(expected);let offset=0;
       if(!response.body)throw new Error('云盘响应为空');
       const reader=response.body.getReader();
-      try{for(;;){const {done,value}=await reader.read();if(done)break;if(offset+value.length>expected)throw new Error('云盘返回了超出范围的数据');output.set(value,offset);offset+=value.length}}
+      let firstByte=0;
+      try{for(;;){const {done,value}=await reader.read();if(done)break;if(value.length){firstByte ||= performance.now();deadline()}if(offset+value.length>expected)throw new Error('云盘返回了超出范围的数据');output.set(value,offset);offset+=value.length}}
       finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
       if(offset!==expected)throw new Error('云盘读取中断，请重试');
+      if(this.manifest.purpose==="playback"&&!this.measured){
+        this.measured=true;
+        console.debug("playback_range", {headersMs:Math.round(headersAt-started),firstByteMs:Math.round(firstByte-started),bytes:offset});
+      }
       return output;
-    }finally{this.controller.signal.removeEventListener('abort',cancel);signal?.removeEventListener('abort',cancel)}
+    }catch(error){
+      if(timedOut)throw new Error("云盘 15 秒未响应或未返回数据，请重试或切换中转");
+      throw error;
+    }finally{clearTimeout(timer);this.controller.signal.removeEventListener('abort',cancel);signal?.removeEventListener('abort',cancel)}
   }
   private async header(signal?:AbortSignal){
     if(this.nonce&&!this.restored)return;
@@ -117,11 +138,57 @@ export class DirectReader {
     })().catch(e=>{this.headerPromise=null;throw e});
     await this.headerPromise;
   }
+  private async playbackWindow(index:number,signal?:AbortSignal){
+    this.controller.signal.throwIfAborted();signal?.throwIfAborted();
+    const cached=this.playbackCache.get(index);
+    if(cached){this.playbackCache.delete(index);this.playbackCache.set(index,cached);return cached}
+    let entry=this.reads.get(index);
+    if(!entry||entry.controller.signal.aborted){
+      const controller=new AbortController();
+      const start=index*BLOCK*8,end=Math.min(start+BLOCK*8,this.manifest.plaintext_size)-1;
+      const promise=this.readRaw(start,end,controller.signal).then(bytes=>{
+        controller.signal.throwIfAborted();this.controller.signal.throwIfAborted();
+        this.playbackCache.set(index,bytes);
+        if(this.playbackCache.size>16)this.playbackCache.delete(this.playbackCache.keys().next().value!);
+        return bytes;
+      }).finally(()=>{if(this.reads.get(index)?.controller===controller)this.reads.delete(index)});
+      entry={controller,users:0,promise};
+      this.reads.set(index,entry);
+    }
+    const shared=entry;
+    shared.users++;
+    let cancel:()=>void=()=>{};
+    try{
+      if(!signal)return await shared.promise;
+      return await Promise.race([shared.promise,new Promise<never>((_,reject)=>{
+        cancel=()=>reject(signal.reason);
+        signal.addEventListener("abort",cancel,{once:true});
+        if(signal.aborted)cancel();
+      })]);
+    }finally{
+      signal?.removeEventListener("abort",cancel);
+      if(--shared.users===0&&this.reads.get(index)===shared)shared.controller.abort();
+    }
+  }
   async read(start:number,end:number,signal?:AbortSignal):Promise<Uint8Array>{
+    if(this.manifest.purpose!=="playback")return this.readRaw(start,end,signal);
+    const size=BLOCK*8;
+    if(start<0||end<start||end>=this.manifest.plaintext_size||end-start+1>size)throw new Error("读取范围无效");
+    const output=new Uint8Array(end-start+1);
+    for(let offset=start;offset<=end;){
+      const index=Math.floor(offset/size),from=offset%size;
+      const bytes=await this.playbackWindow(index,signal);
+      const length=Math.min(end-offset+1,bytes.length-from);
+      output.set(bytes.subarray(from,from+length),offset-start);
+      offset+=length;
+    }
+    return output;
+  }
+  private async readRaw(start:number,end:number,signal?:AbortSignal):Promise<Uint8Array>{
     const m=this.manifest;
     if(start<0||end<start||end>=m.plaintext_size||end-start+1>BLOCK*8)throw new Error('读取范围无效');
     if(m.encoding==='identity')return this.request(start,end,signal);
-    await this.header(signal);
+    await this.header(m.purpose==="playback"?undefined:signal);
     const first=Math.floor(start/BLOCK),last=Math.floor(end/BLOCK);
     if(!this.cache.has(first)||!this.cache.has(last)){
       const lastBlock=Math.min(Math.max(last,first+7),Math.floor((m.plaintext_size-1)/BLOCK));
@@ -138,7 +205,7 @@ export class DirectReader {
     }
     // Callers keep each read inside an eight-block window.
     const output=new Uint8Array(end-start+1);let position=start;
-    while(position<=end){const block=Math.floor(position/BLOCK);if(!this.cache.has(block))return this.read(start,end,signal);const plain=this.cache.get(block)!;const offset=position%BLOCK;const count=Math.min(plain.length-offset,end-position+1);output.set(plain.subarray(offset,offset+count),position-start);position+=count}
+    while(position<=end){const block=Math.floor(position/BLOCK);if(!this.cache.has(block))return this.readRaw(start,end,signal);const plain=this.cache.get(block)!;const offset=position%BLOCK;const count=Math.min(plain.length-offset,end-position+1);output.set(plain.subarray(offset,offset+count),position-start);position+=count}
     return output;
   }
 }

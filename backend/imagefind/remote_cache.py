@@ -15,6 +15,10 @@ from .jobs import JobCancelled
 from .tls import tls_verify
 
 
+class RemoteMediaSpaceUnavailable(RuntimeError):
+    pass
+
+
 @dataclass(slots=True)
 class RemoteMediaLease:
     path: Path
@@ -122,12 +126,15 @@ class RemoteMediaCache:
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             return False
 
-    def _check_space(self, remaining: int) -> None:
+    def _check_space(self, remaining: int, *, scratch: int = 0) -> None:
+        remaining += scratch
         self.cleanup(force=False, required_bytes=max(0, remaining))
         available = shutil.disk_usage(self.root).free
         reserve = int(float(self.settings.resource_disk_reserve_gb) * 1024**3)
-        if available - max(0, remaining) < reserve:
-            raise RuntimeError("远程媒体缓存空间不足，无法在保留磁盘安全空间的前提下完成分析")
+        missing = reserve + max(0, remaining) - available
+        if missing > 0:
+            raise RemoteMediaSpaceUnavailable(f"等待磁盘空间：还需要 {(missing + 1048575) // 1048576} MiB")
+
 
     def _download(
         self,
@@ -142,7 +149,7 @@ class RemoteMediaCache:
         if expected and current > expected:
             part.unlink(missing_ok=True)
             current = 0
-        self._check_space(max(0, expected - current))
+        self._check_space(max(0, expected - current), scratch=256 * 1024**2)
         opener = getattr(self.sources, "open_remote_access", None)
         access = opener(video["source_id"], video["source_key"]) if opener is not None else None
         if access is None:
@@ -240,6 +247,7 @@ class RemoteMediaCache:
                             "created_at": time.time(),
                         },
                     )
+                self._check_space(0, scratch=256 * 1024**2)
                 now = time.time()
                 os.utime(data, (now, now))
                 self._invalidate_usage()

@@ -408,22 +408,20 @@ class ModelManager:
     def _configure_hf_http_backend(self) -> None:
         """Make the ImageFind proxy switch authoritative for HF requests."""
         try:
-            import requests
-            from huggingface_hub import configure_http_backend
+            from huggingface_hub import set_client_factory
         except ImportError as exc:
-            raise RuntimeError("安装包缺少 Hugging Face 下载运行时，请升级 ImageFind") from exc
-        proxies = self._hf_proxies()
+            raise RuntimeError("Hugging Face 下载运行时不支持 HTTPX 客户端配置") from exc
+        proxy = self._hf_proxies()
 
         def backend_factory():
-            session = requests.Session()
-            # requests otherwise reads HTTP(S)_PROXY from the fnOS service
-            # environment even when the application proxy switch is off.
-            session.trust_env = False
-            if proxies:
-                session.proxies.update(proxies)
-            return session
+            return httpx.Client(
+                trust_env=False,
+                proxy=proxy["https"] if proxy else None,
+                follow_redirects=True,
+                timeout=30.0,
+            )
 
-        configure_http_backend(backend_factory=backend_factory)
+        set_client_factory(backend_factory)
 
     def _manifest(self) -> dict:
         path = self.settings.models_dir / "manifest.json"
@@ -474,6 +472,29 @@ class ModelManager:
                 arguments,
             ).fetchone()
         return int(row["total"] if row else 0)
+
+    def pending_index_summary(self) -> dict:
+        versions = self.component_versions()
+        enabled = recognition_config(self.db)
+        operational = self.operational_components(versions=versions)
+        conditions = ["basic_fingerprint IS DISTINCT FROM fingerprint", "basic_fingerprint IS NULL"]
+        parameters = []
+        for name, version in versions.items():
+            if enabled[name]:
+                if version:
+                    conditions.append(f"{name}_model_version IS DISTINCT FROM ?")
+                    parameters.append(version)
+                else:
+                    conditions.append("TRUE")
+        with self.db.read() as conn:
+            row = conn.execute(
+                "SELECT count(*) AS total FROM videos WHERE available=1 AND (" +
+                " OR ".join(conditions) + ")", parameters,
+            ).fetchone()
+        return {
+            "pending_videos": int(row["total"]),
+            "unavailable_components": [name for name in enabled if enabled[name] and not operational.get(name)],
+        }
 
     def sources(self) -> dict:
         zoo = self.settings.model_zoo_url.rstrip("/")
@@ -890,7 +911,6 @@ class ModelManager:
                     repository,
                     local_dir=destination,
                     endpoint=self.settings.model_hf_endpoint,
-                    proxies=self._hf_proxies(),
                     ignore_patterns=ignore_patterns,
                 )
                 return
@@ -1134,8 +1154,7 @@ class ModelManager:
                         self._repo_id(self.settings.visual_image_model),
                         local_dir=image_target,
                         endpoint=self.settings.model_hf_endpoint,
-                        proxies=self._hf_proxies(),
-                        ignore_patterns=VISUAL_SNAPSHOT_IGNORE_PATTERNS,
+                            ignore_patterns=VISUAL_SNAPSHOT_IGNORE_PATTERNS,
                     )
                     break
                 except Exception as exc:
@@ -1150,8 +1169,7 @@ class ModelManager:
                         self._repo_id(self.settings.visual_text_model),
                         local_dir=text_target,
                         endpoint=self.settings.model_hf_endpoint,
-                        proxies=self._hf_proxies(),
-                        ignore_patterns=VISUAL_SNAPSHOT_IGNORE_PATTERNS,
+                            ignore_patterns=VISUAL_SNAPSHOT_IGNORE_PATTERNS,
                     )
                     break
                 except Exception as exc:

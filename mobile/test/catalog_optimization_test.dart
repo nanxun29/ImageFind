@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -16,9 +18,12 @@ class OptimizationApi extends ImageFindApi {
   OptimizationApi() : super(const FlutterSecureStorage());
   final pages = <Map<String, dynamic>>[];
   final searches = <String, Completer<List<SearchHit>>>{};
+  final searchResults = <String, List<SearchHit>>{};
+  int nextSearchId = 0;
   var imageUpload = Completer<String>();
   final imageIds = <String?>[];
   int imageUploads = 0;
+  final uploadedCrops = <Uint8List>[];
   final updates = <String, Object?>{};
   final deleted = <String>[];
   bool offline = false, saveFails = false;
@@ -28,6 +33,11 @@ class OptimizationApi extends ImageFindApi {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+    if (path == 'search-tasks') {
+      return [
+        for (final id in searchResults.keys) {'id': id, 'status': 'completed'},
+      ];
+    }
     if (path == 'series')
       return [
         {'name': 'My series', 'video_count': 145},
@@ -67,6 +77,20 @@ class OptimizationApi extends ImageFindApi {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+    if (path.startsWith('search-tasks/')) {
+      final id = path.split('/')[1];
+      if (!path.endsWith('/results')) return {'label': 'Search'};
+      return {
+        'items': [
+          for (final hit in searchResults[id]!)
+            {
+              'video_id': hit.video.id,
+              'display_name': hit.video.title,
+              'timestamp_ms': hit.positionMs,
+            },
+        ],
+      };
+    }
     if (path == 'videos/page')
       throw const ApiException('legacy fixture', statusCode: 404);
     if (path == 'people/page') return {'items': [], 'next_cursor': null};
@@ -117,6 +141,15 @@ class OptimizationApi extends ImageFindApi {
   Future<Map<String, dynamic>> postMap(String path, {Object? data}) async {
     writes.add((path, data));
     if (saveFails) throw const ApiException('save failed');
+    if (path == 'search-tasks') {
+      final body = data as Map;
+      final id = 'search-${nextSearchId++}';
+      searchResults[id] = await search(
+        body['text'] as String? ?? '',
+        imageId: body['image_id'] as String?,
+      );
+      return {'id': id};
+    }
     return {};
   }
 
@@ -135,6 +168,12 @@ class OptimizationApi extends ImageFindApi {
     imageUploads++;
     return imageUpload.future;
   }
+
+  @override
+  Future<String> uploadQueryImagePng(Uint8List png) {
+    uploadedCrops.add(png);
+    return imageUpload.future;
+  }
 }
 
 class PickImage extends ImagePickerPlatform {
@@ -144,6 +183,34 @@ class PickImage extends ImagePickerPlatform {
     required ImageSource source,
     ImagePickerOptions options = const ImagePickerOptions(),
   }) async => XFile(path);
+}
+
+Future<void> selectQueryImage(WidgetTester tester, {bool crop = false}) async {
+  await tester.tap(find.byTooltip('以图搜图'));
+  await tester.pumpAndSettle();
+  await tester.runAsync(() async {
+    await tester.tap(find.text('从照片中选择'));
+    for (var attempt = 0; attempt < 100; attempt++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      final button = crop
+          ? find.widgetWithText(FilledButton, '使用裁剪图')
+          : find.widgetWithText(OutlinedButton, '使用原图');
+      if (button.evaluate().isNotEmpty &&
+          tester.widget<ButtonStyleButton>(button).onPressed != null) {
+        await tester.tap(button);
+        if (!crop) return;
+        for (var wait = 0; wait < 100; wait++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          if (find.text('裁剪搜索图片').evaluate().isEmpty) return;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('Crop confirmation did not finish');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    fail('Image crop preview did not load');
+  });
+  await tester.pump(const Duration(milliseconds: 400));
 }
 
 Future<void> open(WidgetTester tester, OptimizationApi api, Widget page) async {
@@ -174,8 +241,12 @@ void main() {
   late Directory images;
   setUp(() {
     images = Directory.systemTemp.createTempSync('imagefind-search-');
-    PickImage.path = '${images.path}/query.jpg';
-    File(PickImage.path).writeAsBytesSync([1, 2, 3]);
+    PickImage.path = '${images.path}/query.png';
+    File(PickImage.path).writeAsBytesSync(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAZElEQVR4nNXOQREAMAjAsK7+PTMRPLhGQd7QJnESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ESJ3ES53Vg6wP6dwFfI0o0xwAAAABJRU5ErkJggg==',
+      ),
+    );
   });
   tearDown(() => images.deleteSync(recursive: true));
   testWidgets('library loads beyond 100 and builds only visible cards', (
@@ -363,10 +434,7 @@ void main() {
     addTearDown(() => ImagePickerPlatform.instance = previous);
     final api = OptimizationApi();
     await open(tester, api, const SearchScreen());
-    await tester.tap(find.byTooltip('以图搜图'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('从照片中选择'));
-    await tester.pump();
+    await selectQueryImage(tester);
     api.imageUpload.complete('image-id');
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -381,6 +449,69 @@ void main() {
     api.searches['']!.complete(hits('image result'));
     await tester.pumpAndSettle();
     expect(find.textContaining('image result'), findsWidgets);
+  });
+
+  testWidgets('crop upload retries the same cropped PNG', (tester) async {
+    final previous = ImagePickerPlatform.instance;
+    ImagePickerPlatform.instance = PickImage();
+    addTearDown(() => ImagePickerPlatform.instance = previous);
+    final api = OptimizationApi();
+    await open(tester, api, const SearchScreen());
+    await selectQueryImage(tester, crop: true);
+    expect(api.imageUploads, 0);
+    final first = api.uploadedCrops.single;
+    final header = ByteData.sublistView(first);
+    expect(header.getUint32(16), 54);
+    expect(header.getUint32(20), 42);
+    api.imageUpload.completeError(const ApiException('offline'));
+    await tester.pumpAndSettle();
+    api.imageUpload = Completer<String>();
+    await tester.tap(find.text('重试'));
+    await tester.pump();
+    expect(api.uploadedCrops, [first, first]);
+    api.imageUpload.complete('cropped-id');
+    await tester.pump();
+    expect(api.imageIds, ['cropped-id']);
+    api.searches['']!.complete(hits('cropped result'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('restored flat search hit opens its video and timestamp', (
+    tester,
+  ) async {
+    final api = OptimizationApi();
+    api.searchResults['saved'] = [
+      SearchHit(
+        video: VideoRecord.fromJson({'id': 'clip-42', 'title': 'Hit result'}),
+        positionMs: 409300,
+        evidence: '',
+        kind: 'image',
+      ),
+    ];
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) =>
+              const Scaffold(body: SearchScreen(taskId: 'saved')),
+        ),
+        GoRoute(
+          path: '/player/:id',
+          builder: (_, state) => Scaffold(body: Text(state.uri.toString())),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [apiProvider.overrideWithValue(api)],
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hit result').first);
+    await tester.pumpAndSettle();
+    expect(find.text('/player/clip-42?t=409300'), findsOneWidget);
   });
 
   testWidgets('failed search keeps results and retries submitted text', (
@@ -412,10 +543,7 @@ void main() {
       addTearDown(() => ImagePickerPlatform.instance = previous);
       final api = OptimizationApi();
       await open(tester, api, const SearchScreen());
-      await tester.tap(find.byTooltip('以图搜图'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('从照片中选择'));
-      await tester.pump();
+      await selectQueryImage(tester);
       api.imageUpload.completeError(const ApiException('upload failed'));
       await tester.pumpAndSettle();
       api.imageUpload = Completer<String>();
@@ -471,10 +599,7 @@ void main() {
     addTearDown(() => ImagePickerPlatform.instance = previous);
     final api = OptimizationApi();
     await open(tester, api, const SearchScreen());
-    await tester.tap(find.byTooltip('以图搜图'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('从照片中选择'));
-    await tester.pump();
+    await selectQueryImage(tester);
     await tester.pump(const Duration(milliseconds: 400));
     await search(tester, 'text');
     api.imageUpload.complete('image');
@@ -541,7 +666,7 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets('hiding the retained search branch cancels its request', (
+  testWidgets('hiding the retained search branch preserves its task', (
     tester,
   ) async {
     final api = OptimizationApi();
@@ -560,13 +685,12 @@ void main() {
     await search(tester, 'pending');
     toggle(() => visible = false);
     await tester.pump();
-    expect(api.cancellations, hasLength(1));
-    expect(api.cancellations.single, isNotNull);
+    expect(api.cancellations, isEmpty);
     api.searches['pending']!.complete(hits('late result'));
     await tester.pump();
     toggle(() => visible = true);
     await tester.pumpAndSettle();
-    expect(find.textContaining('late result'), findsNothing);
+    expect(find.textContaining('late result'), findsWidgets);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 }

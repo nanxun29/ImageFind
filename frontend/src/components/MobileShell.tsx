@@ -108,6 +108,7 @@ type MobileShellProps = {
   /** 以图搜视频：由 App 提供搜索实现，这里只负责选文件。 */
   onImageSearch?: (file: File) => void;
   onOpenImageSearch?: () => void;
+  onOpenRecentSearch?: () => void;
   imageInputRef?: React.RefObject<HTMLInputElement | null>;
   /** 顶栏上传状态控件：桌面由侧栏承担，手机放在顶栏。 */
   uploadStatus?: ReactNode;
@@ -117,7 +118,7 @@ export function MobileShell({
   page, title, groups, profile, profileLoading, accessMode,
   activeChannelKey, query = "", searchBusy = false, canGoBack,
   onBack, onNavigate, onChannel, onSearch, onToggleTheme, resolvedDark, onLogout,
-  onUpload, uploadLabel = "上传", uploadStatus, onOpenPanel, onImageSearch, onOpenImageSearch, imageInputRef,
+  onUpload, uploadLabel = "上传", uploadStatus, onOpenPanel, onImageSearch, onOpenImageSearch, onOpenRecentSearch, imageInputRef,
 }: MobileShellProps) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [searchText, setSearchText] = useState(query);
@@ -270,6 +271,7 @@ export function MobileShell({
           })}
         </nav>
         <div className="mobile-account-extra"><button type="button" onClick={()=>dismiss(()=>{sessionStorage.setItem("imagefind:profile-tab","account");window.history.replaceState({...window.history.state,profileTab:"account"},"");onNavigate("profile");window.dispatchEvent(new Event("imagefind-profile-tab"))})}><Settings/><span>编辑资料</span></button>
+          {onOpenRecentSearch&&<button type="button" onClick={()=>dismiss(onOpenRecentSearch)}>近期搜索</button>}
           <button type="button" onClick={() => dismiss(onToggleTheme)}>
             {resolvedDark ? <Moon /> : <Sun />}<span>切换主题</span>
           </button>

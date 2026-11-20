@@ -1,3 +1,4 @@
+import { mockCompletedSearch } from "./fixtures/search-tasks";
 import {expect,test,type Page} from '@playwright/test';
 
 async function openPlayerSetting(page:Page,name:string){
@@ -184,7 +185,7 @@ test('player fixes: a late direct response cannot replace a newer proxy selectio
 for (const width of [320,390,768,1440]) test(`search keeps results and retries submitted conditions at ${width}`,async({page})=>{
   await page.setViewportSize({width,height:900});await fixtures(page);
   const requests:Record<string,unknown>[]=[];let failed=false;
-  await page.route('**/api/v1/search',route=>{
+  await mockCompletedSearch(page,route=>{
     const body=route.request().postDataJSON();requests.push(body);
     if(body.text==='second'&&!failed){failed=true;return route.fulfill({status:503,json:{detail:'temporary offline'}})}
     return route.fulfill({json:{items:[{frame_id:'f',video_id:'v0',display_name:'测试视频 0',timestamp_ms:1000,segment_start_ms:1000,segment_end_ms:2000,match_sources:['subtitle'],score:.9,match_details:[]}],next_cursor:null,total_candidates:1}});
@@ -218,7 +219,7 @@ for (const width of [320,390,768,1440]) test(`search keeps results and retries s
   await page.setViewportSize({width:1440,height:900});await fixtures(page);
   let uploads=0;const requests:Record<string,unknown>[]=[];
   await page.route('**/api/v1/query-images',route=>{uploads++;return route.fulfill({json:{id:'query-image'}})});
-  await page.route('**/api/v1/search',route=>{
+  await mockCompletedSearch(page,route=>{
     requests.push(route.request().postDataJSON());
     return requests.length===1?route.fulfill({status:503,json:{detail:'offline'}}):route.fulfill({json:{items:[],next_cursor:null,total_candidates:0}});
   });

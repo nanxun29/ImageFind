@@ -1,3 +1,4 @@
+import 'media_types.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -17,6 +18,8 @@ import 'system_api.dart';
 import 'upload_api.dart';
 import 'transfer_progress.dart';
 
+part 'archive_worker.dart';
+
 const workerChannel = MethodChannel('imagefind/transfer_worker');
 const terminalStates = {
   'completed',
@@ -25,6 +28,30 @@ const terminalStates = {
   'cancelled',
   'deleting',
 };
+const successfulTransferStates = {'completed', 'registered', 'deduplicated'};
+
+bool clearableTransferHistory(Map<String, dynamic> row) {
+  if (row['history_hidden'] == true) return false;
+  if (row['archive_parent'] != null && row['archive_group_completed'] != true)
+    return false;
+  final status = row['status'];
+  if (status == 'registered' ||
+      (status == 'deduplicated' && row['registration_id'] != null)) {
+    return row['video_id'] != null && row['organization_status'] == 'completed';
+  }
+  if (status == 'failed' && row['promoted'] == true) return false;
+  return successfulTransferStates.contains(status) ||
+      status == 'failed' ||
+      status == 'cancelled';
+}
+
+void clearSuccessfulTransferError(Map<String, dynamic> row) {
+  if (!successfulTransferStates.contains(row['status'])) return;
+  row.remove('error');
+  row.remove('retries');
+  row.remove('retry_at');
+}
+
 bool pendingTask(Map<String, dynamic> task) =>
     !terminalStates.contains(task['status']) &&
     !{'paused', 'failed'}.contains(task['status']);
@@ -62,6 +89,10 @@ class TransferWorker {
   Future<void> initialize() async {
     await reload();
     for (final row in store.all()) {
+      if (successfulTransferStates.contains(row['status'])) {
+        clearSuccessfulTransferError(row);
+        store.put(row);
+      }
       if (pendingTask(row)) {
         row['status'] = 'waiting_system';
         store.put(row);
@@ -103,12 +134,15 @@ class TransferWorker {
 
   bool owned(Map<String, dynamic> row) =>
       row['kind'] == 'local' ||
+      (row['kind'] == 'archive' && row['target_local'] == true) ||
       row['server'] == api.root &&
           row['source_id'] == config['source_id'] &&
           row['cloud_root_id'] == config['cloud_root_id'] &&
           row['cloud_account'] == config['cloud_account'];
   String? blocked(Map<String, dynamic> row) {
-    if (row['kind'] == 'local') return null;
+    if (row['kind'] == 'local' ||
+        (row['kind'] == 'archive' && row['target_local'] == true))
+      return null;
     if (api.root.isEmpty || !owned(row)) return 'login_required';
     if (row['kind'] == 'download' &&
         row['download_path'] != null &&
@@ -162,6 +196,7 @@ class TransferWorker {
             'done': 0,
           });
           if (row['kind'] != 'local' &&
+              !(row['kind'] == 'archive' && row['target_local'] == true) &&
               (config['binding_id'] == null || api.root.isEmpty))
             throw StateError('请先完成库目录绑定');
           store.put(row);
@@ -176,6 +211,29 @@ class TransferWorker {
               (row['export_generation'] as int? ?? 0) + 1;
           store.put(row);
         }
+      } else if (action == 'clearHistory') {
+        final keys = (args['keys'] as List? ?? []).whereType<String>().toSet();
+        final removed = <String>{};
+        for (final id in keys) {
+          final row = store.get(id);
+          if (row == null ||
+              running.containsKey(id) ||
+              !clearableTransferHistory(row))
+            continue;
+          row['status_before_delete'] = row['status'];
+          row['status'] = 'deleting';
+          row['delete_local'] = false;
+          row['history_hidden'] = true;
+          row.remove('error');
+          store.put(row);
+          removed.add(id);
+        }
+        await tick();
+        await publish();
+        return {
+          'cleared': removed.where((id) => store.get(id) == null).length,
+          'pending': removed.where((id) => store.get(id) != null).length,
+        };
       } else if (action == 'deleteTasks') {
         for (final id in (args['keys'] as List? ?? [])) {
           final row = store.get('$id');
@@ -208,11 +266,23 @@ class TransferWorker {
             row['collection_id'] = args['collection_id'];
             row['collection_parent_id'] = args['parent_id'];
             row.remove('organization_error');
+            row['organization_status'] = 'pending';
             store.put(row);
           }
           if (action == 'pause') await change(row, 'paused');
           if (action == 'cancel') await change(row, 'cancelled');
           if (action == 'resume' && !terminalStates.contains(row['status'])) {
+            if (row['kind'] == 'archive') {
+              for (final child in store.all().where(
+                (c) =>
+                    c['archive_parent'] == row['id'] &&
+                    {'failed', 'paused'}.contains(c['status']),
+              )) {
+                child['status'] = 'queued';
+                child.remove('error');
+                store.put(child);
+              }
+            }
             row['status'] = 'queued';
             row.remove('error');
             store.put(row);
@@ -247,6 +317,15 @@ class TransferWorker {
       {'registered', 'deduplicated'}.contains(row['status_before_delete']);
 
   Future<void> deleteTask(Map<String, dynamic> row) async {
+    if (row['kind'] == 'archive') {
+      for (final child in store.all().where(
+        (c) =>
+            c['archive_parent'] == row['id'] &&
+            !terminalStates.contains(c['status']),
+      )) {
+        await change(child, 'cancelled');
+      }
+    }
     if (row['kind'] == 'upload' &&
         row['promoted'] != true &&
         !{'registered', 'deduplicated'}.contains(row['status_before_delete'])) {
@@ -379,13 +458,27 @@ class TransferWorker {
               !owned(row))
             continue;
           try {
-            final state = await api.map(
-              'direct-transfers/${row['registration_id']}',
-            );
-            row['media_status'] = state['media_status'] ?? 'pending';
-            row['video_id'] = state['video_id'];
-            row['organization_error'] = state['organization_error'];
-            store.put(row);
+            final endpoint = 'direct-transfers/${row['registration_id']}';
+            var state = await api.map(endpoint);
+            if (state['organization_status'] == 'pending' &&
+                (state['video_id'] != null || state['job_id'] == null)) {
+              state = await api.map('$endpoint/organize', method: 'POST');
+            }
+            final current = store.get(row['id'] as String);
+            if (current == null ||
+                !successfulTransferStates.contains(current['status']))
+              continue;
+            current['media_status'] = state['media_status'] ?? 'pending';
+            current['video_id'] = state['video_id'];
+            current['organization_status'] =
+                state['organization_status'] ??
+                (state['video_id'] != null &&
+                        state['organization_error'] == null
+                    ? 'completed'
+                    : 'pending');
+            current['organization_error'] = state['organization_error'];
+            clearSuccessfulTransferError(current);
+            store.put(current);
           } catch (_) {
             /* File transfer is already committed. */
           }
@@ -435,7 +528,7 @@ class TransferWorker {
     }
 
     await workerChannel.invokeMethod<void>('progress', {
-      'tasks': rows,
+      'tasks': rows.where((row) => row['history_hidden'] != true).toList(),
       'networkEpoch': epoch,
       'active': running.length,
       'runnable': pending.where((r) => blocked(r) == null).length,
@@ -463,6 +556,7 @@ class TransferWorker {
       row['status_before_delete'] = latest['status_before_delete'];
     }
     row['cellular'] = latest['cellular'] ?? row['cellular'];
+    clearSuccessfulTransferError(row);
     store.put(row);
   }
 
@@ -473,6 +567,10 @@ class TransferWorker {
     Cloud139? provider;
     Timer? heartbeat;
     try {
+      if (row['kind'] == 'archive') {
+        await runArchive(row, token);
+        return;
+      }
       if (row['kind'] == 'local') {
         save(row, status: 'copying');
         await copyToTarget(row, token);
@@ -558,7 +656,7 @@ class TransferWorker {
           row['registration_id'] = plan['registration_id'];
           row['done'] = row['size'];
           save(row, status: 'deduplicated');
-          await discardLocal(row);
+          await discardLocal(row).catchError((Object _) {});
           return;
         }
         if (plan['status'] == 'waiting_duplicate') {
@@ -737,10 +835,13 @@ class TransferWorker {
         },
       );
       row['media_status'] = receipt['media_status'] ?? 'pending';
+      row['video_id'] = receipt['video_id'];
+      row['organization_status'] = receipt['organization_status'] ?? 'pending';
+      row['organization_error'] = receipt['organization_error'];
       row['done'] = row['size'];
       row['speed'] = 0;
       save(row, status: 'registered');
-      await discardLocal(row);
+      await discardLocal(row).catchError((Object _) {});
     } catch (error) {
       final state = store.get(row['id'] as String)?['status'];
       if ({'paused', 'cancelled'}.contains(state)) {
@@ -829,6 +930,7 @@ class TransferWorker {
           'target': row['target_uri'],
           'name': row['name'],
           'relativePath': row['relative_path'] ?? '',
+          'conflict': row['conflict'] ?? 'rename',
           'move': row['kind'] == 'local' && row['move'] == true,
         });
     row['export_uri'] = result?['uri'];
@@ -870,7 +972,7 @@ class TransferWorker {
         'url': await provider.downloadUrl('${file['fileId']}'),
         'headers': <String, String>{},
         'file_name': row['name'],
-        'content_type': 'video/mp4',
+        'content_type': fileMime('${row['name']}'),
         'plaintext_size': row['size'],
         'ciphertext_size': file['size'],
         'crypt': current['crypt'],
