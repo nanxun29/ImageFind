@@ -1,0 +1,24 @@
+import {defineStore} from 'pinia'
+import {computed,reactive,ref} from 'vue'
+import {api,setCSRF,requestID,type Location,type Connection,type Entry,type Task} from './api'
+export type Pane={location:Location;rows:Entry[];total:number;more:boolean;query:string;recursive:boolean;sort:string;desc:boolean;selected:string[];loading:boolean;error:string;capabilities:{write:boolean;cut:boolean;reason?:string};history:Location[]}
+const createPane=():Pane=>({location:{kind:'local',path:''},rows:[],total:0,more:false,query:'',recursive:false,sort:'name',desc:false,selected:[],loading:false,error:'',capabilities:{write:true,cut:true},history:[]})
+export const useWorkspace=defineStore('workspace',()=>{
+ const authed=ref(false),ready=ref(false),roots=ref<{id:string;name:string}[]>([]),connections=ref<Connection[]>([]),tasks=ref<Task[]>([]),active=ref(0),eventError=ref(false),version=ref('0.1.1')
+ const panes=reactive([createPane(),createPane()]);const clipboard=ref<{source:Location;entries:Entry[];cut:boolean;taskID?:string}|null>(null);let events:EventSource|undefined
+ const activePane=computed(()=>panes[active.value]!)
+ function persist(){localStorage.setItem('transfer-panes:v1',JSON.stringify(panes.map(p=>({location:p.location,query:p.query,sort:p.sort,desc:p.desc,recursive:p.recursive}))))}
+ async function refreshLocations(){const data=await api<{roots:{id:string;name:string}[];connections:Connection[]}>('locations');roots.value=data.roots;connections.value=data.connections;for(const p of panes){if(p.location.kind==='local'&&!roots.value.some(r=>r.id===p.location.root_id))p.location={kind:'local',root_id:roots.value[0]?.id,path:''}}}
+ async function boot(){try{const session=await api('auth/session');setCSRF(session.csrf);version.value=session.version;authed.value=true;await initialize()}catch{authed.value=false}finally{ready.value=true}}
+ async function initialize(){await refreshLocations();try{const saved=JSON.parse(localStorage.getItem('transfer-panes:v1')||'null');if(Array.isArray(saved))saved.slice(0,2).forEach((v,i)=>Object.assign(panes[i]!,v))}catch{};await Promise.all(panes.map((_,i)=>load(i)));connectEvents()}
+ function connectEvents(){events?.close();events=new EventSource('/api/v1/events');events.onmessage=(event)=>{tasks.value=JSON.parse(event.data);eventError.value=false;const clip=clipboard.value;if(clip?.cut&&clip.taskID){const task=tasks.value.find(t=>t.id===clip.taskID);if(task){clip.entries=clip.entries.filter(entry=>!task.plan?.some(item=>item.path===entry.path&&item.source_deleted));if(!clip.entries.length)clipboard.value=null}}};events.onerror=()=>{eventError.value=true}}
+ async function login(password:string){const data=await api('auth/login','POST',{password});setCSRF(data.csrf);authed.value=true;await initialize()}
+ async function logout(){await api('auth/logout','POST',{});events?.close();authed.value=false;clipboard.value=null;setCSRF('')}
+ async function load(index:number,append=false){const p=panes[index]!;if(!p.location.root_id&&p.location.kind==='local'){p.rows=[];return};p.loading=true;p.error='';p.selected=[];const snapshot=JSON.stringify(p.location);try{const params=new URLSearchParams({location:snapshot,q:p.query,recursive:String(p.recursive),sort:p.sort,desc:String(p.desc),offset:String(append?p.rows.length:0),limit:'200'});const data=await api('entries?'+params);if(snapshot!==JSON.stringify(p.location))return;p.rows=append?[...p.rows,...data.items]:data.items;p.total=data.total;p.more=data.more;p.capabilities=data.capabilities;persist()}catch(error){p.error=String((error as Error).message)}finally{p.loading=false}}
+ async function navigate(index:number,location:Location){const p=panes[index]!;p.history.push({...p.location});p.location={...location};p.query='';p.selected=[];await load(index)}
+ function locationName(l:Location){if(l.kind==='archive')return l.archive_name||'压缩包';if(l.kind==='local')return roots.value.find(r=>r.id===l.root_id)?.name||'挂载目录';return connections.value.find(c=>c.id===l.connection_id)?.name||'已移除的连接'}
+ function selected(index=active.value){const p=panes[index]!;return p.rows.filter(e=>p.selected.includes(e.path))}
+ function copy(cut:boolean){const p=activePane.value;const entries=selected();if(!entries.length)return;if(cut&&!p.capabilities.cut)throw new Error(p.capabilities.reason||'此位置仅支持复制');clipboard.value={source:{...p.location},entries:entries.map(e=>({...e})),cut};p.selected=[]}
+ async function submit(action:string,entries:Entry[],source:Location,target?:Location,name?:string,conflict='rename'){const task=await api<Task>('tasks','POST',{action,source,target:target||source,entries,name:name||`${entries.length} 项文件`,conflict,request_id:requestID()});return task}
+ return {authed,ready,roots,connections,tasks,active,activePane,eventError,version,panes,clipboard,boot,login,logout,refreshLocations,load,navigate,locationName,selected,copy,submit,persist}
+})

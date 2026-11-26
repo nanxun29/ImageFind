@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:imagefind_mobile/src/api.dart';
@@ -61,7 +62,7 @@ class OptimizationApi extends ImageFindApi {
           'video_count': 145,
         },
       ];
-    if (path != 'videos') return [];
+    if (path != 'videos' && path != 'media') return [];
     pages.add({...?query});
     if (offline) throw const ApiException('offline');
     final start = query?['offset'] as int? ?? 0;
@@ -91,7 +92,7 @@ class OptimizationApi extends ImageFindApi {
         ],
       };
     }
-    if (path == 'videos/page')
+    if (path == 'videos/page' || path == 'media/page')
       throw const ApiException('legacy fixture', statusCode: 404);
     if (path == 'people/page') return {'items': [], 'next_cursor': null};
     if (path.startsWith('people/'))
@@ -101,8 +102,21 @@ class OptimizationApi extends ImageFindApi {
             (updates[path] as Map?)?['name'] ??
             (path.endsWith('p-one') ? 'One' : 'Two'),
       };
+    if (path.endsWith('/directory')) {
+      pages.add({'directory': path, ...?query});
+      return {
+        'collection': {
+          'id': 'c',
+          'name': collectionName,
+          'description': 'Description',
+        },
+        'breadcrumbs': [],
+        'items': [],
+        'next_cursor': null,
+      };
+    }
     if (path.startsWith('collections/')) {
-      expect(query, {'summary_only': true});
+      expect(query, {'summary_only': true, 'media_type': 'all'});
       return {
         'id': 'c',
         'name': collectionName,
@@ -240,6 +254,7 @@ Future<void> search(WidgetTester tester, String text) async {
 void main() {
   late Directory images;
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
     images = Directory.systemTemp.createTempSync('imagefind-search-');
     PickImage.path = '${images.path}/query.png';
     File(PickImage.path).writeAsBytesSync(
@@ -270,7 +285,7 @@ void main() {
     final requests = api.pages.length;
     await tester.tap(find.text('系列'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('视频'));
+    await tester.tap(find.text('媒体'));
     await tester.pumpAndSettle();
     expect(api.pages.length, requests);
     expect(
@@ -336,8 +351,11 @@ void main() {
   ) async {
     final api = OptimizationApi();
     await open(tester, api, const CollectionDetailScreen(id: 'c'));
-    expect(api.pages.first, containsPair('collection_id', 'c'));
-    expect(api.pages.first, containsPair('sort', 'collection'));
+    expect(
+      api.pages.first,
+      containsPair('directory', 'collections/c/directory'),
+    );
+    expect(api.pages.first['parent_id'], isNull);
     await tester.tap(find.byTooltip('合集操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('编辑合集'));
@@ -354,7 +372,7 @@ void main() {
       'name': 'New collection',
       'description': 'Description',
     });
-    expect(find.text('New collection'), findsOneWidget);
+    expect(find.text('New collection'), findsWidgets);
   });
 
   testWidgets(

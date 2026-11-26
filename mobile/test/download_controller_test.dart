@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import 'package:drift/native.dart';
@@ -13,7 +14,8 @@ import 'upload_test_support.dart';
 
 class DownloadApi extends ImageFindApi {
   DownloadApi() : super(const FlutterSecureStorage());
-  bool finish = false;
+  bool finish = false, failDirect = false, integrityFailure = false;
+  final routes = <bool>[];
   final offsets = <int>[];
   Completer<void> wrote = Completer<void>();
   @override
@@ -26,6 +28,14 @@ class DownloadApi extends ImageFindApi {
     void Function(int, int?)? onProgress,
     UploadCancellationToken? cancelled,
   }) async {
+    routes.add(proxy);
+    if (!proxy && failDirect) {
+      await File(partialPath).writeAsBytes([99, 98, 97]);
+      onProgress?.call(3, 8);
+      if (integrityFailure)
+        throw const DirectDownloadException('下载内容校验失败', fallbackAllowed: false);
+      throw const DirectDownloadException('云盘连接超时', fallbackAllowed: true);
+    }
     offsets.add(offset);
     final file = File(partialPath);
     await file.writeAsBytes([1, 2, 3, 4], mode: FileMode.append);
@@ -59,6 +69,35 @@ void main() {
     await sandbox.delete(recursive: true);
   });
 
+  test(
+    'direct failure automatically restarts proxy and persists actual route',
+    () async {
+      api
+        ..finish = true
+        ..failDirect = true;
+      await controller.download(video);
+      expect(api.routes, [false, true]);
+      expect(api.offsets, [0]);
+      final entry = (await db.downloadFor(video.id))!;
+      expect(await File(entry.localPath).readAsBytes(), [1, 2, 3, 4]);
+      final context = await db.transferContext('download', video.id);
+      final payload = jsonDecode(context!['payload'] as String) as Map;
+      expect(payload['actual_transport'], 'proxy');
+      expect(payload['fallback_reason'], '云盘连接超时');
+    },
+  );
+  test('integrity failure never silently changes transport', () async {
+    api
+      ..finish = true
+      ..failDirect = true
+      ..integrityFailure = true;
+    await expectLater(
+      controller.download(video),
+      throwsA(isA<DirectDownloadException>()),
+    );
+    expect(api.routes, [false]);
+    expect((await db.downloadFor(video.id))!.status, 'failed');
+  });
   test(
     'pause interrupts IO, preserves partial bytes and resumes at actual offset',
     () async {

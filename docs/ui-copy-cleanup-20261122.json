@@ -1,0 +1,724 @@
+{
+  "policy": "仅保留标签、状态、错误、输入约束和必要后果确认；不处理业务数据",
+  "reviewed_changes": [
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 526,
+      "old": "{configured ? PAGE_HEAD.login.subtitle : \"设置独立密码，保护本机私有媒体库。\"}",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 739,
+      "old": "{video.description || \"这个视频尚未添加简介。可以编辑演员、番号、片商、合集和标签，AI 画面索引不受文件资料影响。\"}",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 1260,
+      "old": "铺满会裁切边缘；原始比例保留完整画面。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 1327,
+      "old": "还没有合集，可以在下方直接创建。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 1413,
+      "old": "上传目录内的视频，保留子目录结构（不包含空目录）",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 1418,
+      "old": "应用到本次上传的视频",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 1451,
+      "old": "编辑资料不会重命名或移动源文件。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2079,
+      "old": "{showUploads?\"调整筛选条件，或点击顶栏的“上传视频”导入新视频。\":\"支持 HTTP/HTTPS/FTP、磁力链接和 Torrent。\"}",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2315,
+      "old": "进入管理模式添加媒体。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2377,
+      "old": "备份使用独立密码加密。恢复入口与完整的安全检查位于当前备份设置页。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2701,
+      "old": "管理账户资料与统一登录。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2706,
+      "old": "管理 REST API 与 WebDAV 专用 Token",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2706,
+      "old": "Token 仅在创建时显示一次。为外部脚本按需授予业务权限。",
+      "decision": "缩短",
+      "new": "Token 仅显示一次"
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2708,
+      "old": "让支持 WebDAV 的手机或电脑软件把文件直接上传到 ImageFind；第一层目录作为合集，后续目录自动映射为章节或小节。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2720,
+      "old": "OpenList 没有提供可靠配额时，可手工填写云盘页面显示的数值。这里只影响容量展示，不会限制上传。",
+      "decision": "缩短",
+      "new": "手动容量仅用于展示"
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2742,
+      "old": "平衡档默认限制后台总带宽，并在 I/O、CPU、内存或剩余空间达到阈值时自动让行。播放和前台 API 不限速，紧急保护不可关闭。",
+      "decision": "缩短",
+      "new": "前台播放优先；紧急保护始终启用"
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 3114,
+      "old": "上传与下载进度请在上传中心查看。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 3674,
+      "old": "{searchFilters.source_ids.length||searchFilters.tag_ids.length||searchFilters.recognition_types.length||searchFilters.min_width||searchFilters.has_people!==undefined||searchFilters.min_duration_ms?\"当前筛选条件下没有匹配片段，可清除筛选后重试。\":\"可尝试其他关键词，或在任务中心查看媒体处理进度。\"}",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 526,
+      "old": "设置独立密码，保护本机私有媒体库。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2167,
+      "old": "影片结束后继续推荐列表",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2167,
+      "old": "登录后在当前管理员偏好中生效",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2318,
+      "old": "编辑合集资料、默认分类、章节层级和播放顺序。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2686,
+      "old": "当前影片结束后播放推荐列表第一项",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 2687,
+      "old": "登录后在所有设备使用同一隐私偏好",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "line_before": 3600,
+      "old": "隐藏首页、合集和影片列表中的代表画面",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/copy.ts",
+      "line_before": 66,
+      "old": "登录，继续探索你的影像世界。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/copy.ts",
+      "line_before": 150,
+      "old": "选择适合此刻的观看氛围。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/copy.ts",
+      "line_before": 151,
+      "old": "识别视频中的画面、文字与人物。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/DuplicateSuggestionsPanel.tsx",
+      "line_before": 31,
+      "old": "手动检查本地缩略图和已有识别特征。结果供你对比决定，不会自动删除文件。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/DuplicateSuggestionsPanel.tsx",
+      "line_before": 40,
+      "old": "已检查 {result.run.stats.indexed_videos||0} / {result.run.stats.total_videos||0} 个视频的有效画面序列。短片、静态画面、缺失索引或未匹配片段不能据此排除重复。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/DuplicateSuggestionsPanel.tsx",
+      "line_before": 41,
+      "old": "部分特征过于常见或达到检查预算，本次结果不覆盖全部候选。",
+      "decision": "缩短",
+      "new": "本次检查未覆盖全部候选"
+    },
+    {
+      "file": "frontend/src/components/DuplicateSuggestionsPanel.tsx",
+      "line_before": 43,
+      "old": "{result.run?'当前没有可展示的建议。索引不足时可在完成识别后手动重新检查。':'点击“检查重复内容”开始，已有文件不会自动删除。'}",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/MediaReadiness.tsx",
+      "line_before": 17,
+      "old": "媒体关联正在确认，可在任务中心查看处理进度。",
+      "decision": "缩短",
+      "new": "正在确认媒体关联…"
+    },
+    {
+      "file": "frontend/src/components/MediaReadiness.tsx",
+      "line_before": 21,
+      "old": "检索处理与播放分开进行，传输完成不表示 AI 检索已就绪。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/PersonManagement.tsx",
+      "line_before": 43,
+      "old": "选择其实是同一个人的其他条目，确认后用于今后识别。",
+      "decision": "缩短",
+      "new": "选择要合并的人物"
+    },
+    {
+      "file": "frontend/src/components/PersonManagement.tsx",
+      "line_before": 50,
+      "old": "选出误归入的人脸，将它们拆分为另一个人物。",
+      "decision": "缩短",
+      "new": "选择要拆分的人脸"
+    },
+    {
+      "file": "frontend/src/components/ServerDirectoryUpload.tsx",
+      "line_before": 34,
+      "old": "选择 ImageFind 所在机器的目录。一级子目录各生成独立合集，更深目录生成分组；根目录视频不加入合集，原文件保留。单批最多 10000 个视频。",
+      "decision": "缩短",
+      "new": "单批最多 10000 个视频；原文件保留"
+    },
+    {
+      "file": "frontend/src/components/ServerDirectoryUpload.tsx",
+      "line_before": 37,
+      "old": "没有可浏览的子目录，可预览当前目录中的视频。",
+      "decision": "缩短",
+      "new": "暂无子目录"
+    },
+    {
+      "file": "frontend/src/components/ServerUploadBatches.tsx",
+      "line_before": 15,
+      "old": "最近 20 个批次。准备完成的视频将继续出现在下方上传列表。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/StorageLocationsPanel.tsx",
+      "line_before": 41,
+      "old": "填写服务器 / NAS 上的目录，勾选需要迁移的数据。未勾选的分类继续使用原位置。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/StorageLocationsPanel.tsx",
+      "line_before": 50,
+      "old": "AI 索引由 PostgreSQL 数据库服务管理，当前不支持在此迁移。",
+      "decision": "缩短",
+      "new": "AI 索引不可迁移"
+    },
+    {
+      "file": "frontend/src/components/StorageLocationsPanel.tsx",
+      "line_before": 58,
+      "old": "同一存储连接内按完整内容查重。旧媒体需要先补全内容指纹；补全时会读取文件，远程媒体会使用缓存。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/TagExamplesEditor.tsx",
+      "line_before": 62,
+      "old": "选择代表画面，无需编写文字描述。相似度不是准确率，匹配结果需确认。",
+      "decision": "缩短",
+      "new": "匹配结果需人工确认"
+    },
+    {
+      "file": "frontend/src/components/TagExamplesEditor.tsx",
+      "line_before": 71,
+      "old": "没有可用画面索引。建立索引后再重新选择这部视频。",
+      "decision": "缩短",
+      "new": "暂无画面索引"
+    },
+    {
+      "file": "frontend/src/components/VideoDownload.tsx",
+      "line_before": 39,
+      "old": "文件已传给浏览器，请查看浏览器下载记录。",
+      "decision": "缩短",
+      "new": "文件已交给浏览器下载"
+    },
+    {
+      "file": "frontend/src/components/VideoDownload.tsx",
+      "line_before": 39,
+      "old": "已开始下载，请查看浏览器下载记录。",
+      "decision": "缩短",
+      "new": "已开始下载"
+    },
+    {
+      "file": "frontend/src/components/ui/ImageSearchDialog.tsx",
+      "line_before": 12,
+      "old": "放入一张画面，寻找媒体库中相似的瞬间。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/ui/primitives.tsx",
+      "line_before": 45,
+      "old": "跟随系统时会随手机或电脑的外观自动切换",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/components/ui/VideoOrganizeDialog.tsx",
+      "line_before": 62,
+      "old": "暂无可选{kind==='tags'?'分类':'合集'}，可在这里创建后继续整理。",
+      "decision": "缩短",
+      "new": "暂无可选{kind==='tags'?'分类':'合集'}"
+    },
+    {
+      "file": "frontend/src/components/ui/VideoOrganizeDialog.tsx",
+      "line_before": 67,
+      "old": "创建后会选中此项，点击“加入所选”完成整理。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/media_readiness.dart",
+      "line_before": 43,
+      "old": "传输与入库、AI 检索分别处理，请稍后查看任务进度。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/player_surface.dart",
+      "line_before": 387,
+      "old": "长按画面临时以 2× 播放，松手恢复原速度。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/player_surface.dart",
+      "line_before": 514,
+      "old": "关闭面板后可拖动画面调整位置",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/player_surface.dart",
+      "line_before": 527,
+      "old": "铺满会裁切边缘；原始比例保留完整画面。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/auth_screens.dart",
+      "line_before": 127,
+      "old": "支持局域网 HTTP；公网地址必须使用有效的 HTTPS 证书。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/auth_screens.dart",
+      "line_before": 304,
+      "old": "保存在本机安全存储，过期后可一键登录",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/collection_browser.dart",
+      "line_before": 629,
+      "old": "当前层级为空，可新建分组或添加媒体。",
+      "decision": "缩短",
+      "new": "当前层级为空"
+    },
+    {
+      "file": "mobile/lib/src/screens/collection_cover.dart",
+      "line_before": 251,
+      "old": "来自当前层级及下级媒体，使用完整画面作为封面。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/collection_cover.dart",
+      "line_before": 254,
+      "old": "暂无人物画面，可上传图片设置封面。",
+      "decision": "缩短",
+      "new": "暂无人物画面"
+    },
+    {
+      "file": "mobile/lib/src/screens/core_screens.dart",
+      "line_before": 899,
+      "old": "可以把相关视频整理到同一个合集中。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/core_screens.dart",
+      "line_before": 1595,
+      "old": "创建或整理后会显示在这里。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/core_screens.dart",
+      "line_before": 2121,
+      "old": "创建标签后会直接显示在这里。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/core_screens.dart",
+      "line_before": 379,
+      "old": "搜索正在后台进行，可以离开此页",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/core_screens.dart",
+      "line_before": 1245,
+      "old": "数据源、传输、索引和系统维护",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/duplicate_suggestions.dart",
+      "line_before": 202,
+      "old": "手动检查本地缩略图和已有识别特征。结果供你对比决定，不会自动删除文件。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/offline_catalog_screen.dart",
+      "line_before": 31,
+      "old": "仅显示曾浏览并保存到本机的资料。未下载的视频无法离线播放；内容可能不是服务器最新状态。",
+      "decision": "缩短",
+      "new": "离线资料可能不是最新版本"
+    },
+    {
+      "file": "mobile/lib/src/screens/offline_catalog_screen.dart",
+      "line_before": 159,
+      "old": "识别状态来自上次缓存，联网后可获取最新结果。",
+      "decision": "缩短",
+      "new": "离线识别状态"
+    },
+    {
+      "file": "mobile/lib/src/screens/offline_catalog_screen.dart",
+      "line_before": 178,
+      "old": "未下载到本机，联网后可播放或下载。",
+      "decision": "缩短",
+      "new": "未下载到本机"
+    },
+    {
+      "file": "mobile/lib/src/screens/offline_screen.dart",
+      "line_before": 35,
+      "old": "暂无已下载视频\\n联网后可将视频下载到本机",
+      "decision": "缩短",
+      "new": "暂无已下载视频"
+    },
+    {
+      "file": "mobile/lib/src/screens/person_management.dart",
+      "line_before": 247,
+      "old": "选择其实是同一个人的其他条目，确认后用于今后识别。",
+      "decision": "缩短",
+      "new": "选择要合并的人物"
+    },
+    {
+      "file": "mobile/lib/src/screens/person_management.dart",
+      "line_before": 318,
+      "old": "选出误归入的人脸，将它们拆分为另一个人物。",
+      "decision": "缩短",
+      "new": "选择要拆分的人脸"
+    },
+    {
+      "file": "mobile/lib/src/screens/player_screen.dart",
+      "line_before": 1999,
+      "old": "播放到想记住的位置，再点击“记住此刻”。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 283,
+      "old": "隐私相册未显示时尝试此入口",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 295,
+      "old": "包含子文件夹，保留目录结构",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 304,
+      "old": "由 NAS 后台下载",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 313,
+      "old": "本地目录、WebDAV 与 AList",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 249,
+      "old": "选择视频文件、创建服务器下载，或管理媒体来源。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 483,
+      "old": "正在读取所选视频…\\n首次选择大文件时，系统会先在本机建立一份副本，请耐心等待。",
+      "decision": "缩短",
+      "new": "正在读取所选视频…"
+    },
+    {
+      "file": "mobile/lib/src/screens/shell.dart",
+      "line_before": 576,
+      "old": "先确认目标，再选择视频；大文件在本机的首次副本可能耗时较久。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/storage_locations.dart",
+      "line_before": 127,
+      "old": "填写服务器 / NAS 上的目录。仅迁移勾选分类，其他数据继续使用原位置。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/storage_locations.dart",
+      "line_before": 157,
+      "old": "AI 索引由 PostgreSQL 数据库服务管理，当前不支持在此迁移。",
+      "decision": "缩短",
+      "new": "AI 索引不可迁移"
+    },
+    {
+      "file": "mobile/lib/src/screens/storage_locations.dart",
+      "line_before": 209,
+      "old": "旧媒体需要先补全内容指纹，才能在同一个存储连接内秒传。补全会读取媒体文件，远程文件使用缓存。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/tag_ai.dart",
+      "line_before": 399,
+      "old": "选择示例画面 → 试运行 → 生成建议 → 确认添加",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/tag_ai.dart",
+      "line_before": 449,
+      "old": "选择代表画面，无需填写文字描述。相似度不是准确率，结果需确认。",
+      "decision": "缩短",
+      "new": "匹配结果需人工确认"
+    },
+    {
+      "file": "mobile/lib/src/screens/video_editor.dart",
+      "line_before": 240,
+      "old": "暂无可选标签，请先在资料库中创建标签",
+      "decision": "缩短",
+      "new": "暂无可选标签"
+    },
+    {
+      "file": "mobile/lib/src/screens/video_editor.dart",
+      "line_before": 422,
+      "old": "还没有合集，请先在资料库中创建合集",
+      "decision": "缩短",
+      "new": "暂无合集"
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 146,
+      "old": "查看后台任务和失败项",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 158,
+      "old": "检查数据库、推理和存储",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 897,
+      "old": "启动上传或下载后会记录任务接管与停止原因",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 1710,
+      "old": "跳过服务器已收到的分块",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 1717,
+      "old": "重新核验原文件并继续上传",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 110,
+      "old": "管理数据源、索引任务和设备资源。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "mobile/lib/src/screens/workbench_screens.dart",
+      "line_before": 344,
+      "old": "只记录在你的 ImageFind 服务中",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "transfer-app/lib/src/app.dart",
+      "line_before": 1926,
+      "old": "网页登录无法自动识别时使用",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "transfer-app/lib/src/app.dart",
+      "line_before": 1819,
+      "old": "系统：$systemConnection",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "transfer-app/lib/src/app.dart",
+      "line_before": 1898,
+      "old": "移动云盘：$cloudConnection${cloudAccount.isEmpty ? ",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "transfer-app/lib/src/app.dart",
+      "line_before": 2000,
+      "old": "默认仅使用 Wi-Fi，已有任务可单独修改",
+      "decision": "缩短",
+      "new": "新任务默认使用 Wi-Fi"
+    },
+    {
+      "file": "transfer-app/lib/src/app.dart",
+      "line_before": 2125,
+      "old": "选择系统数据源根路径对应的目录",
+      "decision": "缩短",
+      "new": "数据源对应目录"
+    },
+    {
+      "file": "transfer-linux/web/src/components/Pane.vue",
+      "line_before": 34,
+      "old": "请在设置中查看可用位置。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "transfer-linux/web/src/components/Pane.vue",
+      "line_before": 36,
+      "old": "{{pane.query?'尝试其他名称，或包含子目录搜索。':'可从另一栏复制文件，或上传到这里。'}}",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "transfer-linux/web/src/views/Tasks.vue",
+      "line_before": 19,
+      "old": "从文件页选择来源，再粘贴到目标目录。",
+      "decision": "删除",
+      "new": ""
+    },
+    {
+      "file": "frontend/src/App.tsx",
+      "old": "AI 识别与来源扫描的进度在任务中心",
+      "decision": "缩短导航操作名",
+      "new": "AI 与扫描任务"
+    }
+  ],
+  "preserved": [
+    "文件和合集名称、路径、真实计数与时间",
+    "上传和媒体处理状态、失败原因和恢复入口",
+    "剪切回写、删除、备份密钥、权限和 HTTPS 风险确认",
+    "输入格式、文件大小限制、单选多选及操作范围"
+  ]
+}

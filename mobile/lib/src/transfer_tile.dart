@@ -16,8 +16,10 @@ class TransferTile extends StatelessWidget {
     this.actionIcon,
     this.actionLabel,
     this.onMore,
+    this.transport,
   });
   final String title, subtitle;
+  final String? transport;
   final Widget cover;
   final VoidCallback onTap, onSelect;
   final bool selecting, selected;
@@ -45,11 +47,48 @@ class TransferTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                      if (transport != null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Tooltip(
+                            message: transport == 'direct'
+                                ? '来源直连'
+                                : transport == 'proxy'
+                                ? '服务器中转'
+                                : '链路尚未记录',
+                            child: Semantics(
+                              label: transport == 'direct'
+                                  ? '来源直连'
+                                  : transport == 'proxy'
+                                  ? '服务器中转'
+                                  : '链路尚未记录',
+                              child: Icon(
+                                transport == 'direct'
+                                    ? Icons.link
+                                    : transport == 'proxy'
+                                    ? Icons.alt_route
+                                    : Icons.help_outline,
+                                size: 16,
+                                color: transport == 'direct'
+                                    ? Theme.of(context).colorScheme.primary
+                                    : Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 5),
                   Text(

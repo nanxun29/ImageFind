@@ -299,6 +299,7 @@ void main() {
                     textScaler: const TextScaler.linear(2),
                   ),
                   child: TransferTile(
+                    transport: 'direct',
                     title: '很长的视频文件名'.padRight(120, '长'),
                     subtitle: '421 MB · 已完成',
                     cover: const SizedBox(width: 88, height: 58),

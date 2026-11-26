@@ -120,7 +120,7 @@ class SectionHeading extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(title, style: context.text.titleLarge),
-              if (subtitle != null) ...[
+              if (subtitle?.isNotEmpty ?? false) ...[
                 const SizedBox(height: 3),
                 Text(
                   subtitle!,
@@ -208,6 +208,37 @@ class MediaGrid extends StatelessWidget {
       },
     );
   }
+}
+
+class MediaListTile extends StatelessWidget {
+  const MediaListTile({
+    super.key,
+    required this.video,
+    required this.api,
+    this.onTap,
+    this.onLongPress,
+    this.trailing,
+  });
+  final VideoRecord video;
+  final ImageFindApi api;
+  final VoidCallback? onTap, onLongPress;
+  final Widget? trailing;
+  @override
+  Widget build(BuildContext context) => ListTile(
+    contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+    leading: SizedBox(
+      width: 80,
+      height: 56,
+      child: MediaCover(api: api, url: video.thumbnailUrl),
+    ),
+    title: Text(video.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+    subtitle: Text(
+      '${video.isImage ? '图片' : formatDuration(video.durationMs)} · ${(video.sizeBytes / 1048576).toStringAsFixed(1)} MB${video.updatedAt.isEmpty ? '' : '\n${video.updatedAt.split('T').first.split(' ').first}'}',
+    ),
+    trailing: trailing,
+    onTap: onTap,
+    onLongPress: onLongPress,
+  );
 }
 
 class MediaCard extends StatelessWidget {
@@ -447,7 +478,7 @@ class AsyncPane<T> extends StatelessWidget {
     required this.value,
     required this.data,
     this.onRetry,
-    this.emptyMessage = '这里还没有内容',
+    this.emptyMessage = '暂无内容',
   });
   final AsyncValue<T> value;
   final Widget Function(T value) data;
@@ -587,13 +618,13 @@ class AppListTile extends StatelessWidget {
       title,
       style: context.text.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
     ),
-    subtitle: subtitle == null && progress == null
+    subtitle: (subtitle == null || subtitle!.isEmpty) && progress == null
         ? null
         : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (subtitle != null)
+              if (subtitle?.isNotEmpty ?? false)
                 Text(
                   subtitle!,
                   maxLines: 2,

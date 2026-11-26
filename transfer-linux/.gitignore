@@ -1,0 +1,9 @@
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+server/transferd
+server/transferd.exe
+.data/
+secrets/
+.env

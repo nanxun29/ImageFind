@@ -395,8 +395,7 @@ class _TagAiScreenState extends State<TagAiScreen> {
             padding: const EdgeInsets.all(16),
             children: [
               if (widget.initialExamples) const Text('保存后将启用示例画面匹配，替换原识别方式。'),
-              if (_method == 'examples')
-                const Text('选择示例画面 → 试运行 → 生成建议 → 确认添加'),
+
               if (_error != null)
                 Text(
                   _error!,
@@ -446,7 +445,7 @@ class _TagAiScreenState extends State<TagAiScreen> {
                       }),
               ),
               if (_method == 'examples') ...[
-                const Text('选择代表画面，无需填写文字描述。相似度不是准确率，结果需确认。'),
+                const Text('匹配结果需人工确认'),
                 for (final frame in _examples)
                   ListTile(
                     leading: SizedBox(

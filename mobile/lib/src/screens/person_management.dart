@@ -244,7 +244,7 @@ class _PersonManagementScreenState extends State<PersonManagementScreen> {
         ),
         const SizedBox(height: 24),
         Text('合并重复人物', style: Theme.of(context).textTheme.titleLarge),
-        const Text('选择其实是同一个人的其他条目，确认后用于今后识别。'),
+        const Text('选择要合并的人物'),
         TextField(
           controller: _search,
           enabled: !_busy && _ready,
@@ -315,7 +315,7 @@ class _PersonManagementScreenState extends State<PersonManagementScreen> {
         ),
         const SizedBox(height: 24),
         Text('纠正人脸归属', style: Theme.of(context).textTheme.titleLarge),
-        const Text('选出误归入的人脸，将它们拆分为另一个人物。'),
+        const Text('选择要拆分的人脸'),
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),

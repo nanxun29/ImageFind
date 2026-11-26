@@ -106,16 +106,20 @@ class PlatformDocumentStager implements DocumentStager {
       {'uri': uri},
     );
     if (value == null) return null;
-    return ReadableDocument(
-      '${value['path']}',
-      (value['size'] as num).toInt(),
-      () async {
+    final path = value['path']?.toString() ?? '';
+    final size = (value['size'] as num?)?.toInt() ?? 0;
+    if (path.isEmpty || size <= 0 || value['handle'] == null) {
+      if (value['handle'] != null)
         await _channel.invokeMethod<void>('closeDocument', {
           'handle': value['handle'],
         });
-      },
-      identity: value['identity'] as String?,
-    );
+      return null;
+    }
+    return ReadableDocument(path, size, () async {
+      await _channel.invokeMethod<void>('closeDocument', {
+        'handle': value['handle'],
+      });
+    }, identity: value['identity'] as String?);
   }
 
   @override

@@ -1,3 +1,5 @@
+import '../seek_coordinator.dart';
+import '../back_navigation.dart';
 import '../overlay_sheet.dart';
 import 'dart:async';
 import 'dart:io';
@@ -37,6 +39,10 @@ class PlayerScreen extends ConsumerStatefulWidget {
     this.queue = const [],
     this.startMs,
     this.collectionId,
+    this.collectionLevel = false,
+    this.collectionParentId,
+    this.collectionSort = 'default',
+    this.collectionDescending = false,
     this.offlineOnly = false,
   });
   final bool offlineOnly;
@@ -45,6 +51,9 @@ class PlayerScreen extends ConsumerStatefulWidget {
   final List<VideoRecord> queue;
   final int? startMs;
   final String? collectionId;
+  final bool collectionLevel, collectionDescending;
+  final String? collectionParentId;
+  final String collectionSort;
   @override
   ConsumerState<PlayerScreen> createState() => _PlayerScreenState();
 }
@@ -294,6 +303,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   Future<void> _loadEpisodes() async {
     try {
+      if (widget.collectionLevel) {
+        final episodes = <VideoRecord>[];
+        String? cursor;
+        final cursors = <String>{};
+        do {
+          final page = await ref
+              .read(apiProvider)
+              .getMap(
+                'collections/${widget.collectionId}/directory',
+                query: {
+                  'parent_id': widget.collectionParentId?.isNotEmpty == true
+                      ? widget.collectionParentId
+                      : null,
+                  'sort': widget.collectionSort,
+                  'descending': widget.collectionDescending,
+                  'media_type': 'video',
+                  'cursor': cursor,
+                },
+              );
+          if (!mounted) return;
+          episodes.addAll(
+            asJsonList(page['items'])
+                .where((i) => i['video'] != null)
+                .map(
+                  (i) =>
+                      VideoRecord.fromJson(i['video'] as Map<String, dynamic>),
+                ),
+          );
+          cursor = page['next_cursor'] as String?;
+        } while (cursor != null && cursors.add(cursor));
+        if (mounted)
+          setState(() {
+            _episodes = episodes;
+            _episodeError = null;
+          });
+        return;
+      }
       final episodes = <VideoRecord>[];
       final cursors = <String>{};
       String? cursor;
@@ -328,13 +374,39 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (index < 0 || next < 0 || next >= _episodes.length) return;
     unawaited(_saveProgress());
     final video = _episodes[next];
+    final parameters = <String, String>{
+      if (widget.collectionId != null) 'collection': widget.collectionId!,
+      if (widget.collectionLevel) ...{
+        'scope': 'level',
+        'parent': widget.collectionParentId ?? '',
+        'sort': widget.collectionSort,
+        'desc': '${widget.collectionDescending}',
+      },
+    };
+    final query = parameters.isEmpty
+        ? ''
+        : '?${Uri(queryParameters: parameters).query}';
     context.pushReplacement(
-      '/player/${video.id}${widget.collectionId == null ? '' : '?collection=${Uri.encodeComponent(widget.collectionId!)}'}',
+      '/player/${video.id}$query',
       extra: PlaybackListEntry(video, _episodes),
     );
   }
 
-  Future<void> _seekSource(Duration position) async {
+  Stopwatch? _seekRecoveryWatch;
+  late final _seekCoordinator = LatestSeekCoordinator(_applySeekSource);
+  Future<void> _seekSource(Duration position) {
+    _seekRequest++;
+    if (const bool.fromEnvironment('IMAGEFIND_PLAYBACK_DIAGNOSTICS'))
+      _seekRecoveryWatch = Stopwatch()..start();
+    if (mounted)
+      setState(() {
+        _seekTarget = position;
+        _cachedSeek = false;
+      });
+    return _seekCoordinator.submit(position);
+  }
+
+  Future<void> _applySeekSource(Duration position) async {
     final preview = _previewClient?.active;
     if (preview != null && position.inMilliseconds < preview.startMs) {
       await _openHlsFallback(position: position);
@@ -350,7 +422,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (_seekTarget == null &&
           (_player.state.position - local).inMilliseconds.abs() < 30)
         return;
-      final request = ++_seekRequest;
+      final request = _seekRequest;
       final native = _player.platform;
       final cached =
           native is NativePlayer && playbackCacheContains(native, local);
@@ -365,6 +437,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         setState(() => _playbackError = '跳转长时间未完成，请重试或切换中转');
       });
       try {
+        if (!cached) await _directSession?.beginSeek();
+        if (!mounted || request != _seekRequest) return;
         await _player.seek(local);
         if (mounted &&
             request == _seekRequest &&
@@ -626,6 +700,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (seek != null) {
         if ((source - seek).inMilliseconds.abs() > 350) return;
         _seekDeadline?.cancel();
+        if (_seekRecoveryWatch != null) {
+          debugPrint(
+            'playback_seek_recovered elapsed_ms=${_seekRecoveryWatch!.elapsedMilliseconds}',
+          );
+          _seekRecoveryWatch = null;
+        }
         _stablePosition = source;
         setState(() {
           _seekTarget = null;
@@ -884,6 +964,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _openMedia(Media media, {bool play = true}) async {
     _currentMedia = media;
     _seekRequest++;
+    _seekCoordinator.close();
     _seekDeadline?.cancel();
     _readDeadline?.cancel();
     _bufferTail = Duration.zero;
@@ -1320,6 +1401,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             onQualityRetry: () => unawaited(_switchQuality(_qualityRetry)),
             positionOffsetMs: _qualityOffsetMs,
             onSeek: _seekSource,
+            onQuickMarker:
+                _engineReady && !_waitingForMedia && _seekTarget == null
+                ? () => unawaited(_addMarker())
+                : null,
+            markerSaving: _markerSaving,
             waitingForMedia: _waitingForMedia,
             seeking: _seekTarget != null,
             cachedSeek: _cachedSeek,
@@ -1388,6 +1474,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       onTab: (value) => setState(() => _tab = value),
       onFavorite: _toggleFavorite,
       onMarker: _addMarker,
+      markerRevision: _markerRevision,
       onOffline: _downloadOffline,
       onMore: _more,
       onEdit: _edit,
@@ -1402,10 +1489,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         detailPane,
       ],
     );
+    final backScope = AppBackScope.maybeOf(context);
+    backScope?.beforeBack = () async {
+      if (!_fullscreen) return false;
+      await _toggleFullscreen();
+      return true;
+    };
     return PopScope(
       canPop: !_fullscreen,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _fullscreen) unawaited(_toggleFullscreen());
+        if (!didPop && _fullscreen && backScope == null)
+          unawaited(_toggleFullscreen());
       },
       child: Scaffold(
         backgroundColor: _fullscreen
@@ -1482,21 +1576,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
+  bool _markerSaving = false;
+  int _markerRevision = 0;
   Future<void> _addMarker() async {
-    if (!_engineReady) return;
+    if (!_engineReady ||
+        _markerSaving ||
+        _seekTarget != null ||
+        _waitingForMedia)
+      return;
+    final positionMs = _sourcePosition.inMilliseconds;
+    setState(() => _markerSaving = true);
     try {
-      await ref
-          .read(apiProvider)
-          .addMarker(widget.videoId, _sourcePosition.inMilliseconds);
+      await ref.read(apiProvider).addMarker(widget.videoId, positionMs);
       if (mounted) {
-        showMessage(
-          context,
-          '已记住 ${formatDuration(_sourcePosition.inMilliseconds)}',
-        );
-        setState(() => _tab = 0);
+        setState(() => _markerRevision++);
+        showMessage(context, '已记住 ${formatDuration(positionMs)}');
       }
     } on ApiException catch (error) {
       if (mounted) showMessage(context, error.message, error: true);
+    } finally {
+      if (mounted) setState(() => _markerSaving = false);
     }
   }
 
@@ -1734,6 +1833,7 @@ class _DetailPane extends ConsumerWidget {
     required this.onTab,
     required this.onFavorite,
     required this.onMarker,
+    this.markerRevision = 0,
     required this.onOffline,
     required this.onMore,
     required this.onEdit,
@@ -1742,6 +1842,7 @@ class _DetailPane extends ConsumerWidget {
   final Player? player;
   final Future<void> Function(Duration) onSeek;
   final int tab;
+  final int markerRevision;
   final bool favorited;
   final ValueChanged<int> onTab;
   final VoidCallback onFavorite;
@@ -1824,7 +1925,12 @@ class _DetailPane extends ConsumerWidget {
         ),
         const SizedBox(height: 14),
         if (tab == 0 && player != null)
-          _MarkersTab(videoId: video.id, player: player!, onSeek: onSeek),
+          _MarkersTab(
+            key: ValueKey((video.id, markerRevision)),
+            videoId: video.id,
+            player: player!,
+            onSeek: onSeek,
+          ),
         if (tab == 0 && player == null) const Text('播放器就绪后可查看收藏时刻'),
         if (tab == 1) _InfoTab(video: video, onEdit: onEdit),
       ],
@@ -1903,6 +2009,7 @@ class _PlayerAction extends StatelessWidget {
 
 class _MarkersTab extends ConsumerStatefulWidget {
   const _MarkersTab({
+    super.key,
     required this.videoId,
     required this.player,
     required this.onSeek,
@@ -1940,7 +2047,6 @@ class _MarkersTabState extends ConsumerState<_MarkersTab> {
         return const EmptyState(
           icon: Icons.bookmark_add_outlined,
           title: '还没有收藏时刻',
-          message: '播放到想记住的位置，再点击“记住此刻”。',
         );
       return GroupSurface(
         children: items

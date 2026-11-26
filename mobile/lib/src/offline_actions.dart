@@ -83,69 +83,30 @@ Future<bool> downloadOfflineWithFallback(
     )) {
       return false;
     }
-    if (video.isImage || !{'direct', 'encrypted'}.contains(video.sourceMode)) {
-      if (context.mounted) showMessage(context, '已开始下载，可在传输中心查看');
-      await controller.download(video, proxy: true);
-      if (context.mounted)
-        showMessage(
-          context,
-          AndroidTransferHost.supported ? '已加入后台下载队列' : '已保存到本机离线内容',
-        );
-      return true;
-    }
-    final access = await ref
-        .read(apiProvider)
-        .createDirectAccess(video.id, purpose: 'download');
-    if (context.mounted) showMessage(context, '已开始云盘直连下载');
-    await controller.download(video, directAccess: access);
+    final current = video.sourceMode.isEmpty
+        ? await ref.read(apiProvider).video(video.id, force: true)
+        : video;
+    if (!context.mounted) return false;
+    if (current.sourceMode == 'encrypted' &&
+        video.sourceMode.isEmpty &&
+        !await confirmInsecureEncryptedAccess(context, ref, encrypted: true))
+      return false;
+    await controller.download(current);
     if (context.mounted)
       showMessage(
         context,
-        AndroidTransferHost.supported ? '已加入后台下载队列，可在传输中心查看' : '已保存到本机离线内容',
+        AndroidTransferHost.supported ? '已加入后台下载队列' : '已保存到本机离线内容',
       );
     return true;
   } on UploadPaused {
     return false;
   } catch (error) {
-    if (!context.mounted) return false;
-    final proxy = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        title: const Text('直连下载失败'),
-        content: Text(
-          '${error is ApiException ? error.message : '无法读取云盘直链。'}\n\n是否改为经 ImageFind 服务器下载？',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('经服务器下载'),
-          ),
-        ],
-      ),
-    );
-    if (proxy != true || !context.mounted) return false;
-    try {
-      await controller.download(video, proxy: true);
-      if (context.mounted)
-        showMessage(
-          context,
-          AndroidTransferHost.supported ? '已加入后台下载队列，可在传输中心查看' : '已保存到本机离线内容',
-        );
-      return true;
-    } on UploadPaused {
-      return false;
-    } catch (_) {
-      if (context.mounted) {
-        showMessage(context, '服务器下载失败，请稍后重试。', error: true);
-      }
-      return false;
-    }
+    if (context.mounted)
+      showMessage(
+        context,
+        error is ApiException ? error.message : '下载失败，请在传输中心重试',
+        error: true,
+      );
+    return false;
   }
 }

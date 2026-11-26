@@ -115,6 +115,9 @@ class CoverService:
         await asyncio.to_thread(self.generate, job_id, payload)
 
     def generate(self, job_id, payload):
+        if 'collection_id' in payload:
+            from .collection_covers import CollectionCovers
+            return CollectionCovers(self).generate(job_id, payload)
         version, video_id = payload["version"], payload["video_id"]
         target = self.root / f"{version}.webp"
         upload = self.root / f"{version}.upload"
@@ -258,6 +261,13 @@ class CoverService:
             if not row:
                 return
             payload = json.loads(row["payload_json"])
+            if 'collection_id' in payload:
+                conn.execute(
+                    'UPDATE collection_covers SET pending_version=NULL WHERE target_id=? AND pending_version=?',
+                    (payload.get('group_id') or payload['collection_id'], payload['version']),
+                )
+                (self.root / f"{payload['version']}.upload").unlink(missing_ok=True)
+                return
             conn.execute(
                 "UPDATE video_covers SET pending_version=NULL WHERE video_id=? AND pending_version=?",
                 (payload["video_id"], payload["version"]),

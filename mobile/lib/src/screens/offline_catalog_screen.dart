@@ -26,10 +26,6 @@ class _OfflineCatalogState extends ConsumerState<OfflineCatalogScreen> {
     appBar: AppBar(title: const Text('已缓存资料')),
     body: Column(
       children: [
-        const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text('仅显示曾浏览并保存到本机的资料。未下载的视频无法离线播放；内容可能不是服务器最新状态。'),
-        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: TextField(
@@ -155,8 +151,7 @@ class OfflineCatalogDetailScreen extends ConsumerWidget {
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Text('${row['description']}'),
                 ),
-              if (row['index_state'] != null)
-                const Text('识别状态来自上次缓存，联网后可获取最新结果。'),
+
               const SizedBox(height: 16),
               FutureBuilder<bool>(
                 future: () async {
@@ -175,7 +170,7 @@ class OfflineCatalogDetailScreen extends ConsumerWidget {
                         icon: const Icon(Icons.play_arrow),
                         label: const Text('播放本机下载'),
                       )
-                    : const Text('未下载到本机，联网后可播放或下载。'),
+                    : const Text('未下载到本机'),
               ),
             ],
           );

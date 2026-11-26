@@ -37,6 +37,9 @@ android {
     // Android's API 37 package leaves the `android-37.0` preview naming scheme.
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

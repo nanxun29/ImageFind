@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 DEFAULT_TAG_GROUP_ID = "00000000-0000-0000-0000-000000000001"
 
 
@@ -1595,5 +1595,13 @@ CREATE TABLE IF NOT EXISTS playback_event_receipts (
     result_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY(video_id,event_id)
+);
+CREATE TABLE IF NOT EXISTS collection_covers (
+    target_id TEXT PRIMARY KEY,
+    collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    group_id TEXT REFERENCES collection_items(id) ON DELETE CASCADE,
+    path TEXT,
+    version TEXT,
+    pending_version TEXT
 );
 """

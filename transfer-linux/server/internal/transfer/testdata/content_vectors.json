@@ -1,0 +1,21 @@
+{
+  "oracle": "libsodium crypto_secretbox_easy",
+  "cases": [
+    {
+      "length": 1,
+      "sha256": "5ea94c077241462350726d7cd51095d66de60a93dc6e852294e3c8ff6927b364"
+    },
+    {
+      "length": 65536,
+      "sha256": "6d727ecd67aef0cdcb5a8cfabfeb22573e40e2f629aa38f34d9092478e0ebfa1"
+    },
+    {
+      "length": 65537,
+      "sha256": "40f881153836fe73895afe4bd982b0c3a120fa6bf5e0787792689276cf589e80"
+    },
+    {
+      "length": 131079,
+      "sha256": "8d3773668d304f9bcd27682da993b3b549383e8f1837d8284d5ff8d22ff9e1ff"
+    }
+  ]
+}

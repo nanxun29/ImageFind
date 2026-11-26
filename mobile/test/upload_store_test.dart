@@ -388,7 +388,7 @@ void main() {
     );
 
     test(
-      'an abandoned retry payload is pruned after the retention window',
+      'failed retry payload is retained beyond the retention window',
       () async {
         final payload = await writePayload(sandbox, 'source.mp4', 16);
         final staged = await store.adoptFile(
@@ -403,11 +403,11 @@ void main() {
         await store.patch('k1', error: '网络中断');
 
         expect(await store.pruneStalePayloads(), 0, reason: 'too recent');
-        expect(await store.pruneStalePayloads(maxAge: Duration.zero), 1);
+        expect(await store.pruneStalePayloads(maxAge: Duration.zero), 0);
         final row = (await store.row('k1'))!;
-        expect(row.localPath, isEmpty);
-        expect(row.error, uploadReselectMessage);
-        expect(await File(staged.path).exists(), isFalse);
+        expect(row.localPath, staged.path);
+        expect(row.error, '网络中断');
+        expect(await File(staged.path).exists(), isTrue);
       },
     );
   });

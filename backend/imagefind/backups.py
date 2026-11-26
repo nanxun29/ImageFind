@@ -27,7 +27,7 @@ from .security import SecretStore
 
 BACKUP_MAGIC = b"IFBACKUP"
 BACKUP_FORMAT_VERSION = 1
-LOGICAL_SCHEMA_VERSION = 8
+LOGICAL_SCHEMA_VERSION = 9
 KDF_MEMORY_KIB = 64 * 1024
 KDF_TIME_COST = 3
 KDF_PARALLELISM = 2
@@ -336,7 +336,19 @@ CREATE TABLE video_covers (
 """
 LOGICAL_COLUMNS_V7 = {**LOGICAL_COLUMNS_V6, "video_covers": ("video_id", "version", "image_blob")}
 LOGICAL_COLUMNS_V8 = {**LOGICAL_COLUMNS_V7, "video_state": (*LOGICAL_COLUMNS_V7["video_state"], "favorited_at")}
-LOGICAL_COLUMNS = LOGICAL_COLUMNS_V8
+LOGICAL_DDL += """
+CREATE TABLE collection_covers (
+    target_id TEXT PRIMARY KEY,
+    collection_id TEXT NOT NULL REFERENCES collections(id),
+    group_id TEXT REFERENCES collection_items(id),
+    version TEXT NOT NULL,
+    image_blob BLOB NOT NULL
+);
+"""
+LOGICAL_COLUMNS_V9 = {**LOGICAL_COLUMNS_V8, 'collection_covers': (
+    'target_id', 'collection_id', 'group_id', 'version', 'image_blob',
+)}
+LOGICAL_COLUMNS = LOGICAL_COLUMNS_V9
 LOGICAL_COLUMNS_BY_VERSION = {
     1: LEGACY_LOGICAL_COLUMNS,
     2: LOGICAL_COLUMNS_V2,
@@ -346,6 +358,7 @@ LOGICAL_COLUMNS_BY_VERSION = {
     6: LOGICAL_COLUMNS_V6,
     7: LOGICAL_COLUMNS_V7,
     8: LOGICAL_COLUMNS_V8,
+    9: LOGICAL_COLUMNS_V9,
 }
 COUNTED_TABLES = tuple(name for name in LOGICAL_COLUMNS if name != "manifest")
 FULL_TABLES = (
@@ -365,6 +378,7 @@ FULL_TABLES = (
     "video_markers",
     "video_tombstones",
     "video_covers",
+    "collection_covers",
 )
 
 
@@ -615,6 +629,14 @@ class BackupService:
                         destination.execute(
                             "INSERT INTO video_covers(video_id,version,image_blob) VALUES(?,?,?)",
                             (cover["video_id"], cover["version"], path.read_bytes()),
+                        )
+                for cover in source.execute('SELECT * FROM collection_covers WHERE path IS NOT NULL'):
+                    path = Path(cover['path'])
+                    if path.is_file():
+                        destination.execute(
+                            'INSERT INTO collection_covers VALUES(?,?,?,?,?)',
+                            (cover['target_id'], cover['collection_id'], cover['group_id'],
+                             cover['version'], path.read_bytes()),
                         )
             counts = {
                 table: int(destination.execute(f"SELECT count(*) FROM {table}").fetchone()[0])
@@ -1114,6 +1136,18 @@ class BackupService:
                         destination.execute(
                             "INSERT INTO video_covers(video_id,path,version) VALUES(?,?,?)",
                             (row["video_id"], str(path), version),
+                        )
+                if logical_schema_version >= 9:
+                    from .covers import CoverService
+                    for row in source.execute('SELECT * FROM collection_covers'):
+                        version = uuid.uuid4().hex
+                        path = self.settings.covers_dir / f'{version}.webp'
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(CoverService.normalize(bytes(row['image_blob'])))
+                        destination.execute(
+                            'INSERT INTO collection_covers(target_id,collection_id,group_id,path,version) '
+                            'VALUES(?,?,?,?,?)',
+                            (row['target_id'], row['collection_id'], row['group_id'], str(path), version),
                         )
                 for row in source.execute("SELECT * FROM settings ORDER BY key"):
                     if row["key"] in {"speech_config", "storage_paths", "storage_target_root", "storage_migration"}:

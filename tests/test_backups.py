@@ -419,6 +419,8 @@ def downgrade_to_v1_logical_backup(
     counts.pop("video_markers")
     counts.pop("video_tombstones")
     counts.pop("video_covers")
+    counts.pop("collection_covers")
+    connection.execute("DROP TABLE collection_covers")
     connection.execute("ALTER TABLE video_state DROP COLUMN favorited_at")
     connection.execute("DROP TABLE video_covers")
     connection.execute("DROP TABLE video_tombstones")
@@ -726,6 +728,10 @@ def test_v7_favorites_restore_with_approximate_timestamp(tmp_path: Path):
     with sqlite3.connect(logical) as conn:
         conn.execute("ALTER TABLE video_state DROP COLUMN favorited_at")
         conn.execute("UPDATE manifest SET logical_schema_version=7")
+        counts = json.loads(conn.execute('SELECT counts_json FROM manifest').fetchone()[0])
+        counts.pop('collection_covers')
+        conn.execute('DROP TABLE collection_covers')
+        conn.execute('UPDATE manifest SET counts_json=?', (json.dumps(counts),))
     recompressed = work / "v7.gz"
     source.backups._compress(logical, recompressed)
     legacy = work / "legacy.ifbackup"

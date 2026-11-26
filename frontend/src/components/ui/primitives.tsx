@@ -31,7 +31,7 @@ export function AsyncBoundary({ status, label, onRetry, children }: { status: Lo
 
 /** 开关偏好项：保留 role=switch 语义与"开／关"文字状态。 */
 export function PreferenceSwitch({ title, description, checked, onChange, disabled = false }: { title: string; description: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
-  return <div className={`preference-item ${disabled ? "disabled" : ""}`}><span><strong>{title}</strong><small>{description}</small></span><button type="button" role="switch" aria-checked={checked} aria-label={title} disabled={disabled} className={`preference-switch ${checked ? "on" : ""}`} onClick={() => onChange(!checked)}><i /><b>{checked ? "开" : "关"}</b></button></div>;
+  return <div className={`preference-item ${disabled ? "disabled" : ""}`}><span><strong>{title}</strong>{description && <small>{description}</small>}</span><button type="button" role="switch" aria-checked={checked} aria-label={title} disabled={disabled} className={`preference-switch ${checked ? "on" : ""}`} onClick={() => onChange(!checked)}><i /><b>{checked ? "开" : "关"}</b></button></div>;
 }
 
 /** 主题选择：浅色、深色、跟随系统。
@@ -42,7 +42,7 @@ export function PreferenceSwitch({ title, description, checked, onChange, disabl
  * 只把视觉换成原型那套预览卡。 */
 export function ThemeSelector({ value, onChange }: { value: ThemePreference; onChange: (value: ThemePreference) => void }) {
   const options: Array<[ThemePreference, string]> = [["light", "浅色"], ["dark", "深色"], ["system", "跟随系统"]];
-  return <div className="theme-preference"><span><strong>外观主题</strong><small>跟随系统时会随手机或电脑的外观自动切换</small></span><div className="theme-options" role="radiogroup" aria-label="外观主题">{options.map(([key, label]) => <button type="button" role="radio" aria-checked={value === key} className={`theme-option ${value === key ? "active" : ""}`} key={key} onClick={() => onChange(key)}><span className={`theme-preview ${key}`} aria-hidden="true" /><span>{label}</span></button>)}</div></div>;
+  return <div className="theme-preference"><span><strong>外观主题</strong></span><div className="theme-options" role="radiogroup" aria-label="外观主题">{options.map(([key, label]) => <button type="button" role="radio" aria-checked={value === key} className={`theme-option ${value === key ? "active" : ""}`} key={key} onClick={() => onChange(key)}><span className={`theme-preview ${key}`} aria-hidden="true" /><span>{label}</span></button>)}</div></div>;
 }
 
 /** 导航角标：只表达"有多少条坏了"，数量上限显示为 99+。 */

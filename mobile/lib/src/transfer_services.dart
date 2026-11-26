@@ -176,12 +176,20 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
         video.id,
         _api.serverRoot!,
         cellular: remote!.defaultCellular,
-        payload: jsonEncode({'video': video.toJson(), 'proxy': proxy}),
+        payload: jsonEncode({
+          'video': video.toJson(),
+          'proxy': proxy,
+          'requested_transport': proxy ? 'proxy' : 'auto',
+        }),
       );
       await _database.updateTransfer(
         'download',
         video.id,
-        payload: jsonEncode({'video': video.toJson(), 'proxy': proxy}),
+        payload: jsonEncode({
+          'video': video.toJson(),
+          'proxy': proxy,
+          'requested_transport': proxy ? 'proxy' : 'auto',
+        }),
       );
       await _database.syncProgressBatch(_api.serverRoot!, 'download', [
         {
@@ -267,6 +275,34 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
         ),
       );
       await _database.hideDownloadHistory(video.id, hidden: false);
+      final owner = await _database.transferContext('download', video.id);
+      final transport = Map<String, dynamic>.from(
+        jsonDecode('${owner?['payload'] ?? '{}'}') as Map,
+      );
+      transport['requested_transport'] = proxy ? 'proxy' : 'auto';
+      transport['proxy'] = proxy;
+      await _database.bindTransfer(
+        'download',
+        video.id,
+        _api.serverRoot ?? '',
+        payload: jsonEncode(transport),
+      );
+      bool usingProxy = proxy || video.isImage;
+      void recordTransport(String actual, {String? reason}) {
+        transport['actual_transport'] = actual;
+        if (reason != null)
+          transport['fallback_reason'] = reason.replaceAll(
+            RegExp(r'https?://\S+'),
+            '[链接]',
+          );
+        transport['transport_updated_at'] = DateTime.now().toIso8601String();
+        final payload = jsonEncode(transport);
+        progressWrite = progressWrite.then(
+          (_) =>
+              _database.updateTransfer('download', video.id, payload: payload),
+        );
+      }
+
       final rate = _rates[video.id] = TransferRate();
       rate.sample(offset);
       void onProgress(int received, int? total) {
@@ -274,8 +310,12 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
           return;
         lastProgressReceived = received;
         lastProgressTotal = total;
+        final actual = usingProxy ? 'proxy' : 'direct';
+        if (transport['actual_transport'] != actual) recordTransport(actual);
         rate.sample(received);
         _liveProgress[video.id] = {
+          'actual_transport': transport['actual_transport'],
+          'fallback_reason': transport['fallback_reason'],
           'done': received,
           'size': total ?? 0,
           'bytesPerSecond': rate.bytesPerSecond,
@@ -302,31 +342,60 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
         );
       }
 
+      Future<void> attempt(int start) => _api.downloadVideoToFile(
+        video: video,
+        partialPath: partialPath,
+        offset: start,
+        proxy: usingProxy,
+        directAccess: usingProxy ? null : directAccess,
+        onProgress: onProgress,
+        cancelled: token,
+      );
       try {
-        await _api.downloadVideoToFile(
-          video: video,
-          partialPath: partialPath,
-          offset: offset,
-          proxy: proxy,
-          directAccess: directAccess,
-          onProgress: onProgress,
-          cancelled: token,
-        );
-      } on ApiException catch (error) {
-        if (offset <= 0 ||
-            error.statusCode != HttpStatus.requestedRangeNotSatisfiable) {
-          rethrow;
+        try {
+          await attempt(offset);
+        } on ApiException catch (error) {
+          if (offset <= 0 ||
+              error.statusCode != HttpStatus.requestedRangeNotSatisfiable)
+            rethrow;
+          await partial.writeAsBytes(const []);
+          await attempt(0);
         }
-        await partial.writeAsBytes(const []);
-        await _api.downloadVideoToFile(
-          video: video,
-          partialPath: partialPath,
-          offset: 0,
-          proxy: proxy,
-          directAccess: null,
-          onProgress: onProgress,
-          cancelled: token,
+      } catch (error) {
+        if (token.isCancelled ||
+            error is UploadPaused ||
+            error is FileSystemException ||
+            !(error is ApiException ||
+                error is DirectMediaException ||
+                error is SocketException ||
+                error is TimeoutException ||
+                error is FormatException) ||
+            usingProxy ||
+            error is DirectDownloadException && !error.fallbackAllowed ||
+            error is ApiException &&
+                error is! DirectDownloadException &&
+                {401, 403}.contains(error.statusCode))
+          rethrow;
+        await progressWrite;
+        usingProxy = true;
+        recordTransport(
+          'unknown',
+          reason: error is ApiException ? error.message : '直连不可用，自动切换服务器中转',
         );
+        await progressWrite;
+        await partial.writeAsBytes(const [], flush: true);
+        for (final suffix in ['.source.json', '.source.json.tmp']) {
+          final checkpoint = File('$partialPath$suffix');
+          if (await checkpoint.exists()) await checkpoint.delete();
+        }
+        lastProgressReceived = null;
+        lastProgressTotal = null;
+        _liveProgress[video.id] = {
+          'done': 0,
+          'size': video.sizeBytes,
+          'actual_transport': 'unknown',
+        };
+        await attempt(0);
       }
       await progressWrite;
       if (token.isCancelled) throw const UploadPaused();

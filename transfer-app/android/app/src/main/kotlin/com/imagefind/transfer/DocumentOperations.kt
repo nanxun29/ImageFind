@@ -10,6 +10,42 @@ import java.security.MessageDigest
 import org.json.JSONObject
 
 class DocumentOperations(private val context: Context) {
+    fun stat(raw: String): Map<String, Any?>? {
+        val uri=Uri.parse(raw)
+        return resolver.query(uri,arrayOf(Docs.Document.COLUMN_DISPLAY_NAME,Docs.Document.COLUMN_SIZE,
+            Docs.Document.COLUMN_LAST_MODIFIED,Docs.Document.COLUMN_MIME_TYPE),null,null,null)?.use { c ->
+            if(!c.moveToFirst()) null else mapOf("uri" to raw,"name" to c.getString(0),
+                "size" to if(c.isNull(1)) 0L else c.getLong(1),"modified" to if(c.isNull(2)) 0L else c.getLong(2),
+                "kind" to if(c.getString(3)==Docs.Document.MIME_TYPE_DIR) "folder" else FileKinds.kind(c.getString(0)))
+        }
+    }
+    fun create(raw: String, name: String, folder: Boolean): String {
+        clean(name)
+        val mime=if(folder) Docs.Document.MIME_TYPE_DIR else android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+        return (Docs.createDocument(resolver,document(Uri.parse(raw)),mime,name) ?: throw IOException("目录不可写，请重新授权")).toString()
+    }
+    fun rename(raw: String, name: String): String {
+        clean(name)
+        val uri = Uri.parse(raw)
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            val path = Docs.findDocumentPath(resolver, uri)?.path
+                ?: throw IOException("无法确定父目录，请重新授权后重试")
+            require(path.size >= 2) { "不支持重命名授权根目录" }
+            val parent = Docs.buildDocumentUriUsingTree(uri, path[path.size - 2])
+            val existing = child(parent, name)
+            require(existing == null || existing == uri) { "目标名称已存在，请换一个名称" }
+        }
+        return (Docs.renameDocument(resolver,uri,name) ?: throw IOException("重命名失败")).toString()
+    }
+    fun delete(raw: String) { if(!Docs.deleteDocument(resolver,Uri.parse(raw))) throw IOException("删除失败，请检查目录授权") }
+    fun write(raw: String, source: String, cancelled: () -> Boolean = { false }) {
+        val file=File(source).canonicalFile
+        require(file.path.startsWith(File(context.applicationInfo.dataDir).canonicalPath+File.separator)) { "仅允许应用内暂存文件" }
+        file.inputStream().use { from -> (resolver.openOutputStream(Uri.parse(raw),"wt") ?: throw IOException("目标不可写")).use { to ->
+            val bytes=ByteArray(1024*1024)
+            while(true) { if(cancelled()) throw IOException("操作已暂停"); val n=from.read(bytes); if(n<0) break; to.write(bytes,0,n) }
+        } }
+    }
     private val resolver get() = context.contentResolver
     private val extensions = setOf("mp4","mkv","mov","avi","webm","m4v","3gp","mpeg","mpg","ts","mts","m2ts","wmv","flv","vob","ogv","asf")
     private fun id(uri: Uri) = if (Docs.isDocumentUri(context, uri)) Docs.getDocumentId(uri) else Docs.getTreeDocumentId(uri)
@@ -19,13 +55,13 @@ class DocumentOperations(private val context: Context) {
         val children = Docs.buildChildDocumentsUriUsingTree(tree, id(tree))
         val rows = mutableListOf<Map<String, Any?>>()
         val cursor = resolver.query(children, arrayOf(Docs.Document.COLUMN_DOCUMENT_ID, Docs.Document.COLUMN_DISPLAY_NAME,
-            Docs.Document.COLUMN_MIME_TYPE, Docs.Document.COLUMN_SIZE), null, null, null)
+            Docs.Document.COLUMN_MIME_TYPE, Docs.Document.COLUMN_SIZE, Docs.Document.COLUMN_LAST_MODIFIED), null, null, null)
             ?: throw IOException("无法读取目录，请重新授权或改用相册选择")
         cursor.use { c -> while(c.moveToNext()) {
             val name = c.getString(1) ?: continue
             val folder = c.getString(2) == Docs.Document.MIME_TYPE_DIR
             rows.add(mapOf("uri" to Docs.buildDocumentUriUsingTree(tree,c.getString(0)).toString(), "name" to name,
-                "kind" to if(folder) "folder" else FileKinds.kind(name), "size" to if(c.isNull(3)) 0L else c.getLong(3)))
+                "kind" to if(folder) "folder" else FileKinds.kind(name), "size" to if(c.isNull(3)) 0L else c.getLong(3), "modified" to if(c.isNull(4)) 0L else c.getLong(4)))
         } }
         return rows.sortedWith(compareBy<Map<String, Any?>> { it["kind"] != "folder" }.thenBy { it["name"].toString().lowercase() })
     }

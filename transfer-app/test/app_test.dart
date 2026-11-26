@@ -11,8 +11,10 @@ import 'package:imagefind_transfer/src/app.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    final font = Platform.environment['IMAGEFIND_TEST_FONT'];
-    if (font != null) {
+    final font =
+        Platform.environment['IMAGEFIND_TEST_FONT'] ??
+        '${Platform.environment['SystemRoot']}/Fonts/msyh.ttc';
+    if (await File(font).exists()) {
       final data = await File(font).readAsBytes();
       await (FontLoader(
         'Roboto',
@@ -75,6 +77,8 @@ void main() {
       });
       await tester.pumpWidget(const TransferApp());
       await tester.pumpAndSettle();
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
       final fields = tester
           .widgetList<TextField>(find.byType(TextField))
           .toList();
@@ -126,6 +130,150 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'system back returns to files and paused tasks have bulk resume',
+    (tester) async {
+      final commands = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async {
+              if (call.method == 'settings') return {'cellular': false};
+              if (call.method == 'snapshot')
+                return {
+                  'tasks': [
+                    {
+                      'id': 'p',
+                      'name': '暂停任务.mp4',
+                      'kind': 'upload',
+                      'status': 'paused',
+                      'size': 10,
+                      'done': 5,
+                    },
+                  ],
+                };
+              if (call.method == 'command') {
+                commands.add((call.arguments as Map)['action'] as String);
+                return <String, dynamic>{};
+              }
+              return null;
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      expect(find.byType(FloatingActionButton), findsNothing);
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全部恢复'));
+      await tester.pumpAndSettle();
+      expect(commands, contains('resumeAll'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('授权本机目录'), findsOneWidget);
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('授权本机目录'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'grouped tasks keep children collapsed and fit dark large-text screens',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async {
+              if (call.method == 'settings') return {'cellular': false};
+              if (call.method == 'snapshot')
+                return {
+                  'tasks': [
+                    {
+                      'id': 'p',
+                      'name': '需要保留目录层级的长文件夹名称',
+                      'kind': 'file',
+                      'status': 'paused',
+                      'size': 100,
+                      'done': 50,
+                    },
+                    {
+                      'id': 'c',
+                      'name': 'child.mp4',
+                      'file_parent': 'p',
+                      'kind': 'upload',
+                      'status': 'paused',
+                      'size': 100,
+                      'done': 50,
+                    },
+                  ],
+                };
+              return null;
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      expect(find.text('1 项任务'), findsOneWidget);
+      expect(find.text('child.mp4'), findsNothing);
+      await tester.tap(find.text('1 个子任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('child.mp4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'bulk resume reports server mismatch without blaming the cloud account',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async {
+              if (call.method == 'settings') return {'cellular': false};
+              if (call.method == 'snapshot')
+                return {
+                  'tasks': [
+                    {
+                      'id': 'p',
+                      'name': '暂停任务.mp4',
+                      'kind': 'upload',
+                      'status': 'paused',
+                    },
+                  ],
+                };
+              if (call.method == 'command')
+                return {
+                  'skipped': 317,
+                  'resumed': 0,
+                  'blocked_reasons': {'server': 317},
+                };
+              return null;
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全部恢复'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('需连接任务原服务器 317 个'), findsOneWidget);
+      expect(find.textContaining('需切换任务所属云盘账号'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final size in [
     const Size(390, 844),
     const Size(840, 1000),
@@ -142,6 +290,8 @@ void main() {
         await tester.pumpWidget(
           RepaintBoundary(key: key, child: const TransferApp()),
         );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('设置').last);
         await tester.pumpAndSettle();
         expect(find.text('系统连接'), findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -168,18 +318,20 @@ void main() {
         expect(find.text('库内已有，已跳过'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await capture('transfers');
-        await tester.tap(find.text('选择').last);
+        await tester.tap(find.byTooltip('传输操作'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('全选').last);
+        await tester.tap(find.text('选择任务'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('全选'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         await capture('transfers-selected');
-        await tester.tap(find.text('取消选择').last);
+        await tester.tap(find.byTooltip('退出选择'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('文件').last);
         await tester.pumpAndSettle();
         expect(find.text('授权本机目录'), findsOneWidget);
-        expect(find.text('云端合集'), findsOneWidget);
+        expect(find.text('媒体库'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await capture('files');
         await tester.pumpWidget(const SizedBox.shrink());

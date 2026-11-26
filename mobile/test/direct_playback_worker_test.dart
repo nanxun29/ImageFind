@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -12,8 +13,12 @@ class _TestSodium extends SodiumPlatform {
   @override
   Future<SodiumSumo> loadSodiumSumo() => throw UnimplementedError();
   @override
-  Future<Sodium> loadSodium() =>
-      native.SodiumInit.init(() => DynamicLibrary.open('libsodium.so.23'));
+  Future<Sodium> loadSodium() => native.SodiumInit.init(
+    () => DynamicLibrary.open(
+      Platform.environment['IMAGEFIND_TEST_SODIUM_LIBRARY'] ??
+          'libsodium.so.23',
+    ),
+  );
 }
 
 void main() {
@@ -27,7 +32,7 @@ void main() {
       addTearDown(key.dispose);
       final nonce = Uint8List(24);
       final plain = Uint8List.fromList(
-        List.generate(20 * 65536 + 37, (i) => i % 251),
+        List.generate(64 * 65536 + 37, (i) => i % 251),
       );
       final cipher = BytesBuilder()
         ..add(ascii.encode('RCLONE\x00\x00'))
@@ -49,22 +54,37 @@ void main() {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));
       final requests = <String>[];
+      var delayOld = false;
+      final oldStarted = Completer<void>(), releaseOld = Completer<void>();
+      addTearDown(() {
+        if (!releaseOld.isCompleted) releaseOld.complete();
+      });
       server.listen((request) async {
-        final range = request.headers.value('range')!;
-        requests.add(range);
-        if (request.uri.path == '/expired' && range != 'bytes=0-31') {
-          request.response.statusCode = 403;
-        } else {
-          final parts = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
-          final start = int.parse(parts[1]!), end = int.parse(parts[2]!);
-          request.response.statusCode = 206;
-          request.response.headers.set(
-            'content-range',
-            'bytes $start-$end/${bytes.length}',
-          );
-          request.response.add(Uint8List.sublistView(bytes, start, end + 1));
+        try {
+          final range = request.headers.value('range')!;
+          requests.add(range);
+          if (request.uri.path == '/expired' && range != 'bytes=0-31') {
+            request.response.statusCode = 403;
+          } else {
+            final parts = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+            final start = int.parse(parts[1]!), end = int.parse(parts[2]!);
+            if (delayOld && start == 32 + 8 * 65552) {
+              if (!oldStarted.isCompleted) oldStarted.complete();
+              await releaseOld.future;
+            }
+            request.response.statusCode = 206;
+            request.response.headers.set(
+              'content-range',
+              'bytes $start-$end/${bytes.length}',
+            );
+            request.response.add(Uint8List.sublistView(bytes, start, end + 1));
+          }
+          await request.response.close();
+        } on HttpException {
+          // Expected when a seek closes a response before its declared length.
+        } on SocketException {
+          // The obsolete client deliberately disconnects.
         }
-        await request.response.close();
       });
       DirectAccessManifest manifest(String path) => DirectAccessManifest(
         encoding: 'rclone-crypt',
@@ -111,6 +131,24 @@ void main() {
       expect(results[1], plain.sublist(plain.length - 37));
       expect(refreshes, 1);
       expect(requests.length, lessThan(10));
+      delayOld = true;
+      final obsolete = read(
+        'bytes=${8 * 65536}-${9 * 65536}',
+      ).then((_) => false, onError: (Object _) => true);
+      await oldStarted.future.timeout(const Duration(seconds: 5));
+      await session.beginSeek();
+      delayOld = false;
+      final target = await read(
+        'bytes=${16 * 65536}-${17 * 65536}',
+      ).timeout(const Duration(seconds: 5));
+      expect(target, plain.sublist(16 * 65536, 17 * 65536 + 1));
+      expect(await obsolete.timeout(const Duration(seconds: 3)), true);
+      final stats = await session.diagnostics();
+      expect(stats['generation'], 1);
+      expect(stats['cancelled_requests'], greaterThanOrEqualTo(1));
+      expect(stats['peak_reads'], lessThanOrEqualTo(2));
+      releaseOld.complete();
+
       await session.close();
       await session.close();
       final fresh = HttpClient();

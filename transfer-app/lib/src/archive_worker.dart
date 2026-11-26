@@ -21,7 +21,7 @@ extension ArchiveWorker on TransferWorker {
       final result = await native.invokeListMethod<dynamic>('archiveExtract', {
         ...args,
         'paths': row['archive_paths'],
-        'media_only': row['target_local'] != true,
+        'media_only': row['target_local'] != true && row['file_target'] == null,
       });
       row['archive_entries'] = result ?? [];
       row['size'] = (result ?? []).fold<int>(
@@ -36,6 +36,78 @@ extension ArchiveWorker on TransferWorker {
     final entries = (row['archive_entries'] as List)
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
+    if ((row['file_target'] as Map?)?['connection_id'] != null) {
+      final extracted = ExtractedFiles(entries);
+      row['file_source'] = {'local': true, 'uri': '/'};
+      row['file_entries'] ??= await extracted.list('/');
+      final cut = row['move'] == true;
+      final runner = FileTaskRunner(
+        store,
+        (r, s) => save({
+          ...r,
+          'move': cut,
+        }, status: s == 'completed' ? 'archive_rebuilding' : s),
+        api,
+        openProvider: (location) async => location['connection_id'] == null
+            ? extracted
+            : await providerForLocation(location),
+      );
+      // Generic copy verifies every file. Only the archive engine may remove
+      // source entries, after rechecking the original archive fingerprint.
+      row['move'] = false;
+      try {
+        await runner.run(row, token);
+      } finally {
+        row['move'] = cut;
+      }
+      if (cut) {
+        final destination = await providerForLocation(
+          Map<String, dynamic>.from(row['file_target'] as Map),
+        );
+        final remove = <String>[];
+        try {
+          for (final raw in row['file_plan'] as List) {
+            final entry = Map<String, dynamic>.from(raw as Map);
+            if (entry['committed'] != true ||
+                entry['skipped'] == true ||
+                entry['kind'] == 'folder')
+              continue;
+            if (await runner.digest(destination, '${entry['target']}', token) !=
+                entry['sha256'])
+              throw StateError('目标内容已变化，原包保留');
+            remove.add('${entry['source']}'.replaceFirst(RegExp(r'^/'), ''));
+          }
+          for (final folder in entries.where((e) => e['kind'] == 'folder')) {
+            final path = '${folder['archive_path']}';
+            final result = (row['file_plan'] as List)
+                .whereType<Map>()
+                .where((e) => e['source'] == '/$path')
+                .firstOrNull;
+            if (result?['committed'] != true || result?['skipped'] == true)
+              continue;
+            if (entries
+                .where(
+                  (e) =>
+                      e['kind'] != 'folder' &&
+                      '${e['archive_path']}'.startsWith('$path/'),
+                )
+                .every((e) => remove.contains(e['archive_path'])))
+              remove.add(path);
+          }
+          if (remove.isNotEmpty) {
+            save(row, status: 'archive_rebuilding');
+            await native.invokeMapMethod<String, dynamic>('archiveCommit', {
+              ...args,
+              'paths': remove,
+            });
+          }
+        } finally {
+          destination.close();
+        }
+      }
+      save(row, status: 'completed');
+      return;
+    }
     final processed = Set<String>.from(row['archive_processed'] as List? ?? []);
     final remove = Set<String>.from(row['archive_remove'] as List? ?? []);
     if (row['target_local'] == true) {

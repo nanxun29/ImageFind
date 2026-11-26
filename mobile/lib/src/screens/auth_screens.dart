@@ -125,7 +125,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                         const SizedBox(width: 9),
                         Expanded(
                           child: Text(
-                            '支持局域网 HTTP；公网地址必须使用有效的 HTTPS 证书。',
+                            '公网连接需使用 HTTPS',
                             style: context.text.bodySmall?.copyWith(
                               color: context.colors.onSurfaceVariant,
                             ),
@@ -301,7 +301,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       SwitchListTile.adaptive(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('记住密码'),
-                        subtitle: const Text('保存在本机安全存储，过期后可一键登录'),
+
                         value: _savePassword,
                         onChanged: session.busy
                             ? null

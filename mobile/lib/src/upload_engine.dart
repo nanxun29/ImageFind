@@ -446,6 +446,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     List<UploadCandidate> candidates, {
     required String sourceId,
     String conflict = 'rename',
+    Map<String, dynamic> target = const {},
   }) async {
     if (candidates.isEmpty) return;
     if (remote != null) await remote!.initialize();
@@ -453,7 +454,35 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     final keys = <String>[];
     final sizes = <String, int>{};
     for (final candidate in candidates) {
-      final size = await candidate.length();
+      int size;
+      try {
+        size = await candidate.length();
+      } catch (error) {
+        final key = UploadStore.newKey();
+        await _store.saveTarget(key, target);
+        await _store.save(
+          UploadEntriesCompanion.insert(
+            key: key,
+            sourceId: sourceId,
+            filename: candidate.filename,
+            sizeBytes: 0,
+            sourcePath: Value(candidate.sourcePath),
+            status: const Value('failed'),
+            error: Value('来源读取失败：${_describe(error)}'),
+          ),
+        );
+        if (remote != null) {
+          await _database.bindTransfer(
+            'upload',
+            key,
+            (_api as ImageFindApi).serverRoot!,
+            cellular: remote!.defaultCellular,
+          );
+        }
+        keys.add(key);
+        sizes[key] = 0;
+        continue;
+      }
       final isDocument = candidate.sourcePath.startsWith('content://');
       // SAF may not report a size for a provider-backed document; the real size
       // is known once it is copied into staging.
@@ -462,6 +491,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
         continue;
       }
       final key = UploadStore.newKey();
+      await _store.saveTarget(key, target);
       if (remote != null) {
         await _database.bindTransfer(
           'upload',
@@ -994,7 +1024,10 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
       await _run(entry, runtime);
     } on FileSystemException catch (error) {
       final row = await _store.row(entry.key);
-      if (row == null || !row.localPath.startsWith('content://')) rethrow;
+      if (row == null ||
+          (!row.localPath.startsWith('content://') &&
+              !row.sourcePath.startsWith('content://')))
+        rethrow;
       if (runtime.userPaused || _suspended || !_online)
         throw const UploadPaused();
       // A provider may allow open/seek but fail midway through a read. Retry
@@ -1008,7 +1041,9 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
       try {
         staged = await _store.adoptDocument(
           key: row.key,
-          uri: row.localPath,
+          uri: row.sourcePath.startsWith('content://')
+              ? row.sourcePath
+              : row.localPath,
           filename: row.filename,
           allowDirect: false,
           expectedSize: row.sizeBytes,
@@ -1225,19 +1260,31 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     runtime.retryNote = null;
     await _store.patch(row.key, status: 'creating');
     await _reloadRows();
+    final target = await _store.targetFor(row.key);
     final created = await _retrying(
       row.key,
       runtime,
       'task-create',
-      () => _api.createUpload(
-        sourceId: row.sourceId,
-        relativePath: row.relativePath,
-        filename: row.filename,
-        sizeBytes: row.sizeBytes,
-        conflict: row.conflict,
-        sha256: digest,
-        clientTaskId: '${row.key}:$digest',
-      ),
+      () => _api is ImageFindApi
+          ? _api.createUpload(
+              sourceId: row.sourceId,
+              relativePath: row.relativePath,
+              filename: row.filename,
+              sizeBytes: row.sizeBytes,
+              conflict: row.conflict,
+              sha256: digest,
+              clientTaskId: '${row.key}:$digest',
+              target: target,
+            )
+          : _api.createUpload(
+              sourceId: row.sourceId,
+              relativePath: row.relativePath,
+              filename: row.filename,
+              sizeBytes: row.sizeBytes,
+              conflict: row.conflict,
+              sha256: digest,
+              clientTaskId: '${row.key}:$digest',
+            ),
     );
     await _rememberServer(row, created);
     if (created.handedOff) {

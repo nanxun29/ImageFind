@@ -19,6 +19,7 @@ class PagedCatalog<T> extends StatefulWidget {
     this.cacheKey,
     this.header,
     this.toolbar,
+    this.listMode = false,
   });
   final Future<CatalogPage<T>> Function(String? cursor) load;
   final String Function(T) identity;
@@ -27,6 +28,7 @@ class PagedCatalog<T> extends StatefulWidget {
   final Widget? header;
   final Widget Function(BuildContext, List<T>)? toolbar;
   final bool people, active;
+  final bool listMode;
   final CatalogMemory? memory;
   final String? cacheKey;
   @override
@@ -348,6 +350,20 @@ class _PagedCatalogState<T> extends State<PagedCatalog<T>> {
                   padding: const EdgeInsets.fromLTRB(6, 8, 6, 16),
                   sliver: SliverLayoutBuilder(
                     builder: (context, constraints) {
+                      if (widget.listMode)
+                        return SliverList(
+                          delegate: SliverChildBuilderDelegate(
+                            (context, index) => KeyedSubtree(
+                              key: ValueKey(widget.identity(_items[index])),
+                              child: widget.itemBuilder(
+                                context,
+                                _items[index],
+                                index,
+                              ),
+                            ),
+                            childCount: _items.length,
+                          ),
+                        );
                       final width = constraints.crossAxisExtent;
                       final columns = widget.people
                           ? (width >= 900

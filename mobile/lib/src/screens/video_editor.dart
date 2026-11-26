@@ -237,7 +237,7 @@ class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
                     if (groups.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(16),
-                        child: Text('暂无可选标签，请先在资料库中创建标签'),
+                        child: Text('暂无可选标签'),
                       ),
                     for (final group in groups)
                       if (group.tags.any(
@@ -419,7 +419,7 @@ class _VideoCollectionScreenState extends ConsumerState<VideoCollectionScreen> {
           ],
           if (collections == null && error == null)
             const Center(child: CircularProgressIndicator()),
-          if (collections?.isEmpty == true) const Text('还没有合集，请先在资料库中创建合集'),
+          if (collections?.isEmpty == true) const Text('暂无合集'),
           if (collections?.isNotEmpty == true)
             DropdownButtonFormField<String>(
               isExpanded: true,

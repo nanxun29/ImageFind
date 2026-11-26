@@ -44,12 +44,18 @@ ROUTES_BY_SCOPE = {
         "POST /v1/videos/{video_id}/markers",
     ),
     "collections:read": (
+        "GET /v1/collections/{collection_id}/directory",
+        "GET /v1/collections/{collection_id}/cover",
+        "GET /v1/collections/{collection_id}/cover/candidates",
+        "GET /v1/collections/{collection_id}/cover/pending",
         "GET /v1/collections",
         "GET /v1/collections/{collection_id}",
         "GET /v1/collections/{collection_id}/tags",
         "GET /v1/collections/{collection_id}/unassigned-videos",
     ),
     "collections:write": (
+        "POST /v1/collections/{collection_id}/cover",
+        "DELETE /v1/collections/{collection_id}/cover",
         "DELETE /v1/collections/{collection_id}",
         "DELETE /v1/collections/{collection_id}/groups/{group_id}",
         "DELETE /v1/collections/{collection_id}/videos/{video_id}",

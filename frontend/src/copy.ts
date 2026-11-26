@@ -63,7 +63,7 @@ export const PAGE_HEAD = {
   tasks: { title: "任务中心", subtitle: "" },
   settings: { title: "设置", subtitle: "" },
   profile: { subtitle: "" },
-  login: { title: "欢迎回家", subtitle: "登录，继续探索你的影像世界。" },
+  login: { title: "登录", subtitle: "" },
 } as const;
 
 /** 页头操作按钮文案。 */
@@ -147,25 +147,25 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 
 export const SETTINGS_ROWS = {
-  appearance: { heading: "让空间，合你心意", hint: "选择适合此刻的观看氛围。" },
-  ai: { heading: "AI 识别", hint: "识别视频中的画面、文字与人物。" },
-  network: { heading: "网络与来源", hint: "连接你的媒体来源。" },
+  appearance: { heading: "外观", hint: "" },
+  ai: { heading: "AI 识别", hint: "" },
+  network: { heading: "网络与来源", hint: "" },
   themeOptions: [
     ["light", "浅色"],
     ["dark", "深色"],
     ["system", "跟随系统"],
   ] as const,
-  comfortable: { title: "舒适浏览", desc: "默认保留充分留白，便于浏览封面和阅读文字。" },
-  reduceMotion: { title: "减少动态效果", desc: "关闭页面进入和封面缩放效果。" },
-  scene: { title: "画面语义识别", desc: "为视频片段生成可搜索的场景信息。" },
-  ocr: { title: "字幕与画面文字", desc: "识别字幕及画面中的文字内容。" },
-  face: { title: "人物识别", desc: "将相似面孔整理到人物页面，由你确认。" },
+  comfortable: { title: "舒适浏览", desc: "" },
+  reduceMotion: { title: "减少动态效果", desc: "" },
+  scene: { title: "画面语义识别", desc: "" },
+  ocr: { title: "字幕与画面文字", desc: "" },
+  face: { title: "人物识别", desc: "" },
 } as const;
 
 /** 登录与网关。 */
 export const AUTH = {
-  loginHeroTitle: "世界很大。喜欢的片刻，留在这里。",
-  loginHeroCaption: "ImageFind · 属于你的私人媒体空间",
+  loginHeroTitle: "ImageFind",
+  loginHeroCaption: "",
   usernamePlaceholder: "请输入用户名",
   passwordPlaceholder: "请输入密码",
   usernameLabel: "用户名",
@@ -183,7 +183,7 @@ export const AUTH = {
  * —— 那是演示免责声明，正式版没有人脸识别、头像来自本地聚类，因此改为陈述真实行为：
  * 命名、合并、拆分都在本地完成，不上传人脸。区块标题沿用原型的「人物识别说明」。
  */
-export const PEOPLE_NOTE = "人物信息由本地聚类生成；命名、合并与拆分都在本机完成，不会上传人脸。";
+
 
 /**
  * 空状态文案。
@@ -194,5 +194,5 @@ export const PEOPLE_NOTE = "人物信息由本地聚类生成；命名、合并�
  * 其余空状态沿用各页原本更具体的文案，不强行套用原型。
  */
 export const EMPTY = {
-  libraryEmpty: { title: "媒体库还是空的", desc: "添加本地目录或网盘等媒体来源，然后上传或扫描视频。", action: "添加媒体来源" },
+  libraryEmpty: { title: "媒体库还是空的", desc: "", action: "添加媒体来源" },
 } as const;

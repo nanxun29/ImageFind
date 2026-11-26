@@ -108,6 +108,11 @@ def operate(conn, *, action, source_collection_id, item_ids, target_collection_i
         if target_collection_id:
             name = _available_group_name(conn, target_collection_id, parent, row["name"], "")
             dest = create_group(conn, target_collection_id, name, parent)
+            conn.execute(
+                'INSERT INTO collection_covers(target_id,collection_id,group_id,path,version) '
+                'SELECT ?,?,?,path,version FROM collection_covers WHERE target_id=? AND path IS NOT NULL',
+                (dest, target_collection_id, dest, row['id']),
+            )
         for child in rows:
             if child["parent_id"] == row["id"]:
                 transfer(child, dest)

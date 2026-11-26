@@ -123,8 +123,7 @@ class _StorageLocationsControlsState
       padding: const EdgeInsets.all(16),
       children: [
         Text('程序数据存储位置', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 8),
-        const Text('填写服务器 / NAS 上的目录。仅迁移勾选分类，其他数据继续使用原位置。'),
+
         const SizedBox(height: 16),
         TextField(
           controller: _target,
@@ -154,7 +153,7 @@ class _StorageLocationsControlsState
                     }
                   }),
           ),
-        const Text('AI 索引由 PostgreSQL 数据库服务管理，当前不支持在此迁移。'),
+        const Text('AI 索引不可迁移'),
         const SizedBox(height: 16),
         FilledButton(
           onPressed:
@@ -206,7 +205,7 @@ class _StorageLocationsControlsState
         ],
         const SizedBox(height: 24),
         Text('重复文件检查', style: Theme.of(context).textTheme.titleLarge),
-        const Text('旧媒体需要先补全内容指纹，才能在同一个存储连接内秒传。补全会读取媒体文件，远程文件使用缓存。'),
+
         Text(
           '已核验 ${_hashes?['verified'] ?? 0} / ${_hashes?['total'] ?? 0} 个文件',
         ),

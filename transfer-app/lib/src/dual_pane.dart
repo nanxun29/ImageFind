@@ -1,3 +1,7 @@
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+import 'file_provider.dart';
+import 'file_connections_screen.dart';
 import 'media_types.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -5,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'saf_documents.dart';
 import 'system_api.dart';
+
+part 'dual_pane_tools.dart';
 
 typedef PaneAction =
     Future<void> Function(
@@ -16,7 +22,10 @@ typedef PaneAction =
 class PaneLocation {
   PaneLocation({required this.local});
   bool local;
-  String? uri, collection, parent, archiveId;
+  String? uri, collection, parent, archiveId, connectionId, connectionIdentity;
+  String remotePath = '/', connectionName = '', query = '', sort = 'name';
+  bool descending = false;
+  List<Map<String, dynamic>>? searchRows;
   bool canMoveArchive = false;
   String archivePath = '', archiveName = '';
   String label = '根目录';
@@ -26,9 +35,18 @@ class PaneLocation {
   List<Map<String, dynamic>> rows = [];
   final scroll = ScrollController();
   bool loading = false;
+  bool parentKnown = false;
+  String? parentUri;
   String? error;
   int generation = 0;
   Map<String, dynamic> get location => {
+    'connection_id': connectionId,
+    'connection_identity': connectionIdentity,
+    'path': remotePath,
+    'connection_name': connectionName,
+    'query': query,
+    'sort': sort,
+    'descending': descending,
     'archive_id': archiveId,
     'archive_path': archivePath,
     'archive_name': archiveName,
@@ -41,6 +59,16 @@ class PaneLocation {
     'path_label': pathLabel,
   };
   void restore(Map<String, dynamic> value) {
+    parentKnown = false;
+    parentUri = null;
+    connectionId = value['connection_id'] as String?;
+    connectionIdentity = value['connection_identity'] as String?;
+    remotePath = '${value['path'] ?? '/'}';
+    connectionName = '${value['connection_name'] ?? ''}';
+    query = '${value['query'] ?? ''}';
+    sort = '${value['sort'] ?? 'name'}';
+    descending = value['descending'] == true;
+    searchRows = null;
     archiveId = value['archive_id'] as String?;
     archivePath = '${value['archive_path'] ?? ''}';
     archiveName = '${value['archive_name'] ?? ''}';
@@ -61,15 +89,19 @@ class DualPaneBrowser extends StatefulWidget {
     required this.api,
     required this.sourceId,
     required this.onTransfer,
+    this.onFileOperation,
     required this.onSetup,
     required this.onDestinationChanged,
     required this.onCollectionOperation,
+    this.onBackStateChanged,
   });
   final TransferApi api;
   final String sourceId;
   final PaneAction onTransfer;
+  final Future<String> Function(Map<String, dynamic>)? onFileOperation;
   final Future<void> Function(Map<String, dynamic>) onCollectionOperation;
   final VoidCallback onSetup;
+  final VoidCallback? onBackStateChanged;
   final ValueChanged<Map<String, dynamic>> onDestinationChanged;
   @override
   State<DualPaneBrowser> createState() => DualPaneBrowserState();
@@ -80,8 +112,67 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
   final panes = [PaneLocation(local: true), PaneLocation(local: false)];
   int active = 0;
   String mediaFilter = 'all';
+  Map<String, dynamic>? clipboardSource;
+  List<Map<String, dynamic>> clipboardRows = [];
+  bool clipboardCut = false;
+  String pasteConflict = "rename";
+  String? clipboardTaskId;
+  void repaint(VoidCallback change) {
+    setState(change);
+    notifyBackState();
+  }
+
+  bool? lastBackState;
+  void notifyBackState() {
+    if (lastBackState == canHandleBack) return;
+    lastBackState = canHandleBack;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onBackStateChanged?.call();
+    });
+  }
+
+  bool canGoUp(PaneLocation p) =>
+      p.archiveId != null ||
+      p.history.isNotEmpty ||
+      p.connectionId != null && p.remotePath != '/' ||
+      !p.local && p.connectionId == null && p.collection != null ||
+      p.local && p.uri != null && (!p.parentKnown || p.parentUri != null);
+  bool get canHandleBack {
+    final p = panes[active];
+    return p.selected.isNotEmpty || p.query.isNotEmpty || canGoUp(p);
+  }
+
+  bool handlingBack = false;
+  Future<void> handleBack() async {
+    if (handlingBack || working) return;
+    handlingBack = true;
+    final p = panes[active];
+    try {
+      if (p.selected.isNotEmpty) {
+        setState(() => p.selected.clear());
+      } else if (p.query.isNotEmpty) {
+        setState(() {
+          p.query = '';
+          p.searchRows = null;
+        });
+        await persist();
+        await load(p);
+      } else {
+        await back(p);
+      }
+    } catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(errorMessage(e))));
+    } finally {
+      handlingBack = false;
+      notifyBackState();
+    }
+  }
+
   bool expanded = false, working = false;
-  String get storageKey => 'dual_panes:${widget.api.root}:${widget.sourceId}';
+  String get storageKey => 'dual_panes:v2';
   @override
   void initState() {
     super.initState();
@@ -91,7 +182,16 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
   @override
   void didUpdateWidget(covariant DualPaneBrowser oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sourceId != widget.sourceId) restore();
+    if (oldWidget.sourceId != widget.sourceId ||
+        oldWidget.api.root != widget.api.root) {
+      for (final pane in panes.where(
+        (p) => !p.local && p.connectionId == null,
+      )) {
+        pane.history.clear();
+        pane.restore({'local': false});
+        unawaited(load(pane));
+      }
+    }
   }
 
   @override
@@ -112,11 +212,20 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
       if (!pane.local) pane.restore({'local': false});
     }
     try {
-      final raw = await TransferApi.storage.read(key: storageKey);
+      final raw =
+          await TransferApi.storage.read(key: storageKey) ??
+          await TransferApi.storage.read(
+            key: 'dual_panes:${widget.api.root}:${widget.sourceId}',
+          );
       if (raw != null) {
         final saved = jsonDecode(raw) as List;
         for (var i = 0; i < 2; i++) {
           panes[i].restore(Map<String, dynamic>.from(saved[i]));
+          panes[i].history.addAll(
+            (saved[i]['history'] as List? ?? []).map(
+              (v) => Map<String, dynamic>.from(v as Map),
+            ),
+          );
         }
       }
     } catch (_) {
@@ -137,7 +246,9 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
 
   Future<void> persist() => TransferApi.storage.write(
     key: storageKey,
-    value: jsonEncode(panes.map((p) => p.location).toList()),
+    value: jsonEncode(
+      panes.map((p) => {...p.location, 'history': p.history}).toList(),
+    ),
   );
   String key(Map<String, dynamic> row) =>
       '${row['archive_path'] ?? row['uri'] ?? row['item_id'] ?? row['id']}';
@@ -175,14 +286,30 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
   }
 
   Future<void> load(PaneLocation pane) async {
+    notifyBackState();
     final generation = ++pane.generation;
-    if (!pane.local) widget.onDestinationChanged(pane.location);
+    if (!pane.local && pane.connectionId == null)
+      widget.onDestinationChanged(pane.location);
     if (mounted)
       setState(() {
         pane.loading = true;
         pane.error = null;
       });
     try {
+      if (pane.local && pane.uri != null && pane.archiveId == null) {
+        pane.parentKnown = false;
+        try {
+          pane.parentUri = await channel.invokeMethod<String>(
+            'documentParent',
+            {'uri': pane.uri},
+          );
+          pane.parentKnown = true;
+        } on PlatformException {
+          // Some document providers cannot resolve parents. Existing history
+          // still works; a failed parent lookup must not hide readable files.
+          pane.parentUri = null;
+        }
+      }
       Map<String, dynamic>? archiveResult;
       if (pane.archiveId != null) {
         archiveResult = await channel
@@ -199,6 +326,8 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
           ? (archiveResult['items'] as List)
                 .map((r) => Map<String, dynamic>.from(r as Map))
                 .toList()
+          : pane.connectionId != null
+          ? await networkRows(pane)
           : pane.local
           ? pane.uri == null
                 ? <Map<String, dynamic>>[]
@@ -215,6 +344,7 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
         setState(() {
           pane.rows = rows;
           pane.selected.removeWhere((id) => !rows.any((r) => key(r) == id));
+          notifyBackState();
         });
     } catch (e) {
       if (mounted && generation == pane.generation)
@@ -248,6 +378,8 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     pane.selected.clear();
     if (pane.archiveId != null) {
       pane.archivePath = '${row['archive_path']}';
+    } else if (pane.connectionId != null) {
+      pane.remotePath = cleanRemotePath('${row['path']}');
     } else if (pane.local) {
       pane.uri = '${row['uri']}';
     } else {
@@ -271,6 +403,8 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     final selected = pane.rows.firstWhere(
       (r) => pane.selected.contains(key(r)),
     );
+    if (!{'image', 'video'}.contains(selected['kind']))
+      throw StateError('此类文件可复制后打开，暂不支持直接预览');
     Future<String> local(Map<String, dynamic> row) async {
       if (pane.archiveId == null) return '${row['uri']}';
       final rows = await channel.invokeListMethod<dynamic>('archiveExtract', {
@@ -494,7 +628,57 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
   }
 
   Future<void> back(PaneLocation pane) async {
-    if (pane.history.isEmpty) return;
+    if (pane.history.isEmpty) {
+      if (pane.archiveId != null) {
+        if (pane.archivePath.isNotEmpty) {
+          pane.archivePath = parentPath(
+            '/${pane.archivePath}',
+          ).replaceFirst(RegExp(r'^/'), '');
+        } else {
+          pane.archiveId = null;
+          pane.archivePath = '';
+          pane.archiveName = '';
+        }
+        await load(pane);
+        await persist();
+      } else if (!pane.local &&
+          pane.connectionId == null &&
+          pane.collection != null) {
+        if (pane.parent != null) {
+          final result = await widget.api.map(
+            'collections/${pane.collection}/directory?parent_id=${Uri.encodeComponent(pane.parent!)}',
+          );
+          final crumbs = (result['breadcrumbs'] as List? ?? []);
+          pane.parent = crumbs.length > 1
+              ? '${(crumbs[crumbs.length - 2] as Map)['id']}'
+              : null;
+        } else {
+          pane.collection = null;
+        }
+        pane.label = pane.parent == null
+            ? (pane.collection == null ? '根目录' : '合集')
+            : '上级目录';
+        pane.pathLabel = pane.collection == null ? '' : pane.label;
+        await load(pane);
+        await persist();
+      } else if (pane.connectionId != null && pane.remotePath != '/') {
+        pane.remotePath = parentPath(pane.remotePath);
+        pane.label = pane.remotePath;
+        await load(pane);
+        await persist();
+      } else if (pane.local && pane.uri != null) {
+        final parent = await channel.invokeMethod<String>('documentParent', {
+          'uri': pane.uri,
+        });
+        if (parent != null) {
+          pane.uri = parent;
+          pane.label = '本机目录';
+          await load(pane);
+          await persist();
+        }
+      }
+      return;
+    }
     final previous = pane.history.removeLast();
     pane.restore(previous);
     await persist();
@@ -524,7 +708,16 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
         result.add({...row, 'relativePath': prefix});
         continue;
       }
-      final children = pane.local
+      final children = pane.connectionId != null
+          ? await (() async {
+              final provider = await providerForLocation(pane.location);
+              try {
+                return await provider.list(entryPath(row));
+              } finally {
+                provider.close();
+              }
+            })()
+          : pane.local
           ? (await channel.invokeListMethod<dynamic>('browseDirectory', {
                       'uri': row['uri'],
                     }) ??
@@ -552,12 +745,20 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     return result;
   }
 
-  Future<void> operate(bool move) async {
+  Future<void> operate(
+    bool move, {
+    Map<String, dynamic>? savedSource,
+    List<Map<String, dynamic>>? savedRows,
+  }) async {
     if (working) return;
-    final source = panes[active], target = panes[1 - active];
-    final selected = source.rows
-        .where((r) => source.selected.contains(key(r)))
-        .toList();
+    final source = savedSource == null
+        ? panes[active]
+        : (PaneLocation(local: savedSource['local'] == true)
+            ..restore(savedSource));
+    final target = savedSource == null ? panes[1 - active] : panes[active];
+    final selected =
+        savedRows ??
+        source.rows.where((r) => source.selected.contains(key(r))).toList();
     if (selected.isEmpty) return;
     setState(() => working = true);
     try {
@@ -565,12 +766,49 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
         await chooseLocal(target);
         if (target.uri == null) return;
       }
-      if (!target.local && widget.sourceId.isEmpty) {
+      if (!target.local &&
+          target.connectionId == null &&
+          widget.sourceId.isEmpty) {
         widget.onSetup();
         return;
       }
       if (target.archiveId != null) throw StateError('暂不支持向压缩包内粘贴，请在目标栏返回本机目录');
-      if (source.archiveId != null) {
+      if (source.archiveId == null &&
+          (source.connectionId != null ||
+              target.connectionId != null ||
+              source.local && target.local ||
+              widget.onFileOperation != null &&
+                  (source.local || target.local))) {
+        if (widget.onFileOperation == null) throw StateError('文件任务不可用');
+        final entries = source.connectionId == null && !source.local
+            ? selected
+                  .map(
+                    (r) => {
+                      ...r,
+                      'path': libraryReference(r, source.location),
+                      if (isDirectoryRow(r)) 'kind': 'folder',
+                    },
+                  )
+                  .toList()
+            : selected;
+        final confirmed = await confirmPaste(target, entries, move);
+        if (!confirmed) return;
+        clipboardTaskId = await widget.onFileOperation!({
+          'file_source': {
+            ...source.location,
+            'source_id': widget.sourceId,
+            'server': widget.api.root,
+          },
+          'file_target': {
+            ...target.location,
+            'source_id': widget.sourceId,
+            'server': widget.api.root,
+          },
+          'file_entries': entries,
+          'move': move,
+          'conflict': pasteConflict,
+        });
+      } else if (source.archiveId != null) {
         if (move && !source.canMoveArchive) throw StateError('此压缩包仅支持解压复制');
         await widget.onTransfer(selected, {
           ...target.location,
@@ -636,14 +874,21 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
 
   Widget pane(int index) {
     final p = panes[index];
-    final visibleRows = p.rows
-        .where(
-          (r) =>
-              mediaFilter == 'all' ||
-              isDirectoryRow(r) ||
-              r['kind'] == mediaFilter,
-        )
-        .toList();
+    final visibleRows =
+        (p.searchRows ?? p.rows)
+            .where(
+              (r) =>
+                  mediaFilter == 'all' ||
+                  isDirectoryRow(r) ||
+                  r['kind'] == mediaFilter,
+            )
+            .where(
+              (r) =>
+                  p.query.isEmpty ||
+                  '${r['name']}'.toLowerCase().contains(p.query.toLowerCase()),
+            )
+            .toList()
+          ..sort((a, b) => compareRows(p, a, b));
     final selected = active == index;
     final colors = Theme.of(context).colorScheme;
     return GestureDetector(
@@ -659,7 +904,27 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                     tooltip: '切换位置',
                     onSelected: (value) async {
                       setState(() => active = index);
-                      if (value == 'local') {
+                      if (value == 'network') {
+                        final connection = await Navigator.push<FileConnection>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const FileConnectionsScreen(),
+                          ),
+                        );
+                        if (connection != null && mounted) {
+                          p.history.clear();
+                          p.restore({
+                            'local': false,
+                            'connection_id': connection.id,
+                            'connection_identity': connection.identity,
+                            'connection_name': connection.name,
+                            'path': connection.initialPath,
+                            'label': connection.initialPath,
+                          });
+                          await persist();
+                          await load(p);
+                        }
+                      } else if (value == 'local') {
                         await chooseLocal(p);
                       } else {
                         p.history.clear();
@@ -670,7 +935,8 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                     },
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: 'local', child: Text('本机授权目录')),
-                      PopupMenuItem(value: 'cloud', child: Text('云端合集')),
+                      PopupMenuItem(value: 'network', child: Text('网络连接')),
+                      PopupMenuItem(value: 'cloud', child: Text('系统媒体库')),
                     ],
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
@@ -688,7 +954,11 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                           const SizedBox(width: 4),
                           Expanded(
                             child: Text(
-                              p.local ? '本机' : '云端合集',
+                              p.connectionId != null
+                                  ? p.connectionName
+                                  : p.local
+                                  ? '本机'
+                                  : '媒体库',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -699,9 +969,44 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                     ),
                   ),
                 ),
+                PopupMenuButton<String>(
+                  tooltip: '本栏工具',
+                  onSelected: (action) => paneAction(p, action),
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'search', child: Text('搜索')),
+                    const PopupMenuItem(value: 'sort', child: Text('排序')),
+                    const PopupMenuItem(
+                      value: 'address',
+                      child: Text('粘贴路径打开'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'mkdir',
+                      child: Text('新建目录 / 分组'),
+                    ),
+                    const PopupMenuItem(value: 'select_all', child: Text('全选')),
+                    const PopupMenuItem(value: 'refresh', child: Text('刷新')),
+                    const PopupMenuItem(
+                      value: 'expand',
+                      child: Text('展开 / 恢复双栏'),
+                    ),
+                  ],
+                ),
                 IconButton(
                   tooltip: '上一级',
-                  onPressed: p.history.isEmpty ? null : () => back(p),
+                  onPressed: !canGoUp(p)
+                      ? null
+                      : () async {
+                          active = index;
+                          try {
+                            await back(p);
+                          } catch (e) {
+                            if (mounted)
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(errorMessage(e))),
+                              );
+                          }
+                          notifyBackState();
+                        },
                   icon: const Icon(Icons.arrow_upward, size: 19),
                 ),
               ],
@@ -749,7 +1054,7 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                       child: const Text('授权本机目录'),
                     ),
                   )
-                : !p.local && widget.sourceId.isEmpty
+                : !p.local && p.connectionId == null && widget.sourceId.isEmpty
                 ? Center(
                     child: TextButton(
                       onPressed: widget.onSetup,
@@ -758,7 +1063,7 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                   )
                 : visibleRows.isEmpty
                 ? const Center(
-                    child: Text('暂无视频或文件夹', textAlign: TextAlign.center),
+                    child: Text('此目录为空', textAlign: TextAlign.center),
                   )
                 : ListView.builder(
                     controller: p.scroll,
@@ -776,25 +1081,25 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                         child: InkWell(
                           onTap: () {
                             setState(() => active = index);
-                            if (row['kind'] == 'archive' &&
-                                p.archiveId == null &&
-                                p.selected.isEmpty) {
-                              openArchive(p, row);
-                            } else if (folder && p.selected.isEmpty) {
-                              navigate(p, row);
-                            } else {
+                            if (p.selected.isNotEmpty) {
                               setState(
                                 () => checked
                                     ? p.selected.remove(id)
                                     : p.selected.add(id),
                               );
+                            } else if (row['kind'] == 'archive' &&
+                                p.local &&
+                                p.archiveId == null) {
+                              openArchive(p, row);
+                            } else if (folder) {
+                              navigate(p, row);
+                            } else {
+                              openEntry(p, row);
                             }
                           },
                           onLongPress: () => setState(() {
                             active = index;
-                            checked
-                                ? p.selected.remove(id)
-                                : p.selected.add(id);
+                            p.selected.add(id);
                           }),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -803,41 +1108,44 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                             ),
                             child: Row(
                               children: [
-                                IconButton(
-                                  tooltip:
-                                      '${checked ? '取消选择' : '选择'} ${row['name']}',
-                                  onPressed: () => setState(() {
+                                GestureDetector(
+                                  onLongPress: () => setState(() {
+                                    active = index;
+                                    p.selected.add(id);
+                                  }),
+                                  onTap: () => setState(() {
                                     active = index;
                                     checked
                                         ? p.selected.remove(id)
                                         : p.selected.add(id);
                                   }),
-                                  icon: Icon(
-                                    checked
-                                        ? Icons.check_circle
-                                        : folder
-                                        ? Icons.folder_outlined
-                                        : row['kind'] == 'image'
-                                        ? Icons.image_outlined
-                                        : row['kind'] == 'archive'
-                                        ? Icons.folder_zip_outlined
-                                        : row['kind'] == 'video'
-                                        ? Icons.video_file_outlined
-                                        : Icons.insert_drive_file_outlined,
-                                    size: 20,
-                                    color: checked ? colors.primary : null,
+                                  child: SizedBox(
+                                    width: 48,
+                                    height: 48,
+                                    child: Icon(
+                                      checked
+                                          ? Icons.check_circle
+                                          : folder
+                                          ? Icons.folder_outlined
+                                          : row['kind'] == 'image'
+                                          ? Icons.image_outlined
+                                          : row['kind'] == 'archive'
+                                          ? Icons.folder_zip_outlined
+                                          : row['kind'] == 'video'
+                                          ? Icons.video_file_outlined
+                                          : Icons.insert_drive_file_outlined,
+                                      size: 20,
+                                      color: checked ? colors.primary : null,
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 6),
                                 Expanded(
-                                  child: Tooltip(
-                                    message: '${row['name']}',
-                                    child: Text(
-                                      '${row['name']}',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 13),
-                                    ),
+                                  child: Text(
+                                    '${row['name']}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13),
                                   ),
                                 ),
                               ],
@@ -855,96 +1163,10 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
 
   @override
   Widget build(BuildContext context) {
-    final source = panes[active], target = panes[1 - active];
-    final localCopy = source.local && target.local;
-    final archiveCopy = source.archiveId != null;
-    final cloudCopy = !source.local && !target.local;
-    final label = archiveCopy
-        ? (target.local ? '解压复制' : '解压并上传')
-        : localCopy
-        ? '复制到另一栏'
-        : cloudCopy
-        ? '复制引用'
-        : source.local
-        ? '上传到另一栏'
-        : '下载到另一栏';
+    notifyBackState();
+    final source = panes[active];
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TextButton(
-                onPressed: () => setState(() => active = 1 - active),
-                child: Text('当前：${active == 0 ? '左' : '右'}栏'),
-              ),
-              IconButton(
-                tooltip: expanded ? '显示双栏' : '展开当前栏',
-                onPressed: () => setState(() => expanded = !expanded),
-                icon: Icon(
-                  expanded ? Icons.view_column_outlined : Icons.open_in_full,
-                ),
-              ),
-              IconButton(
-                tooltip: '刷新两栏',
-                onPressed: working ? null : () => Future.wait(panes.map(load)),
-                icon: const Icon(Icons.refresh),
-              ),
-              TextButton(
-                onPressed: () => setState(() {
-                  final visible = source.rows
-                      .where(
-                        (r) =>
-                            mediaFilter == 'all' ||
-                            isDirectoryRow(r) ||
-                            r['kind'] == mediaFilter,
-                      )
-                      .toList();
-                  if (visible.every((r) => source.selected.contains(key(r))))
-                    source.selected.clear();
-                  else
-                    source.selected.addAll(visible.map(key));
-                }),
-                child: const Text('全选'),
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Wrap(
-            spacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final filter in const {
-                'all': '全部',
-                'video': '视频',
-                'image': '图片',
-              }.entries)
-                ChoiceChip(
-                  label: Text(filter.value),
-                  selected: mediaFilter == filter.key,
-                  onSelected: (_) => setState(() {
-                    mediaFilter = filter.key;
-                    for (final pane in panes) {
-                      pane.selected.clear();
-                    }
-                  }),
-                ),
-              if (source.selected.length == 1 &&
-                  source.rows.any(
-                    (r) => source.selected.contains(key(r)) && isMediaRow(r),
-                  ))
-                TextButton.icon(
-                  onPressed: working ? null : () => previewSelection(source),
-                  icon: const Icon(Icons.visibility_outlined),
-                  label: const Text('预览'),
-                ),
-            ],
-          ),
-        ),
         Expanded(
           child: expanded
               ? pane(active)
@@ -957,49 +1179,99 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                 ),
         ),
         if (working) const LinearProgressIndicator(),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: working || source.selected.isEmpty
-                      ? null
-                      : () => operate(false),
-                  icon: const Icon(Icons.copy, size: 18),
-                  label: Text(
-                    '$label · ${source.selected.length} 项 → ${target.label}',
+        if (source.selected.isNotEmpty)
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('已选 ${selectionSummary(selectedRows(source))}'),
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: working ? null : () => copySelection(false),
+                        icon: const Icon(Icons.copy),
+                        label: const Text('复制'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed:
+                            working ||
+                                source.archiveId != null &&
+                                    !source.canMoveArchive
+                            ? null
+                            : () => copySelection(true),
+                        icon: const Icon(Icons.content_cut),
+                        label: const Text('剪切'),
+                      ),
+                      PopupMenuButton<String>(
+                        tooltip: '所选项操作',
+                        onSelected: (a) => selectionAction(source, a),
+                        itemBuilder: (_) => [
+                          if (source.selected.length == 1)
+                            const PopupMenuItem(
+                              value: 'open',
+                              child: Text('打开方式'),
+                            ),
+                          if (source.selected.length == 1)
+                            const PopupMenuItem(
+                              value: 'rename',
+                              child: Text('重命名'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Text('删除 / 移出合集'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'path',
+                            child: Text('复制路径'),
+                          ),
+                          const PopupMenuItem(value: 'all', child: Text('全选')),
+                        ],
+                      ),
+                      TextButton(
+                        onPressed: () => setState(source.selected.clear),
+                        child: const Text('取消'),
+                      ),
+                    ],
                   ),
-                ),
-                if (localCopy || cloudCopy || archiveCopy)
-                  OutlinedButton(
-                    onPressed:
-                        working ||
-                            source.selected.isEmpty ||
-                            (archiveCopy && !source.canMoveArchive)
-                        ? null
-                        : () => operate(true),
-                    child: Text(
-                      archiveCopy && !source.canMoveArchive
-                          ? '此压缩包仅支持复制'
-                          : archiveCopy
-                          ? '剪切到目标'
-                          : '移动到目标',
-                    ),
-                  ),
-                if (source.selected.isNotEmpty)
-                  TextButton(
-                    onPressed: () => setState(() => source.selected.clear()),
-                    child: const Text('取消选择'),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
+        if (clipboardSource != null)
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${clipboardCut ? '剪切' : '复制'} ${selectionSummary(clipboardRows)}\n${clipboardSource!['label'] ?? '来源'} → ${source.label}',
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: working ? null : paste,
+                    child: const Text('粘贴'),
+                  ),
+                  IconButton(
+                    tooltip: '清空剪贴板',
+                    onPressed: () => setState(() {
+                      clipboardSource = null;
+                      clipboardRows = [];
+                    }),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

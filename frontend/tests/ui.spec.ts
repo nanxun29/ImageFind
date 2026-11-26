@@ -3,6 +3,22 @@ import { expect, Page, test } from "@playwright/test";
 import { installRedesignFixtures } from "./redesign-fixtures";
 import { mkdir, readFile } from "node:fs/promises";
 
+test('copy cleanup keeps empty states actionable without requirement prose',async({page})=>{
+  await mockApi(page);
+  await page.setViewportSize({width:1440,height:900});
+  await openAuditPage(page,'uploads',1440);
+  await expect(page.locator('.transfer-list .empty h3')).toBeVisible();
+  await expect(page.getByText('调整筛选条件，或点击顶栏的“上传视频”导入新视频。',{exact:true})).toHaveCount(0);
+  await expect(page.getByText('支持 HTTP/HTTPS/FTP、磁力链接和 Torrent。',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'上传视频',exact:true}).first()).toBeVisible();
+  await openAuditPage(page,'settings',1440);
+  await openSettingsSection(page,'外观');
+  await expect(page.getByText('选择适合此刻的观看氛围。',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('radio',{name:'浅色',exact:true})).toBeVisible();
+  await openAuditPage(page,'actors',1440);
+  await expect(page.locator('.people-note')).toHaveCount(0);
+});
+
 test('round3 cover proportions remain contained',async({page})=>{
  await page.setViewportSize({width:1440,height:900});await mockApi(page);await installRedesignFixtures(page,videos);
   const shapes=[[640,360],[360,640],[500,500],[1000,200]];
@@ -158,7 +174,8 @@ async function mockApi(page: Page, accessMode: "direct"|"gateway"="direct", gate
       unorganized:null,
     };
     else if (path === "/files") body = [];
-    else if (path === "/videos") body = videos;
+    else if (path === "/search-tasks") body = [];
+    else if (path === "/videos" || path === "/media") body = videos;
     else if (/^\/videos\/[^/]+\/markers$/.test(path)) {
       if (route.request().method() === "POST") {
         const request = route.request().postDataJSON() as {position_ms:number;title?:string};
@@ -3468,7 +3485,7 @@ for (const theme of ["light", "dark"] as const) {
       for (const setup of [false, true]) {
         configured = !setup;
         await page.goto("/");
-        await expect(page.locator(".login-form > h1")).toHaveText(setup ? "创建管理员" : "欢迎回家");
+        await expect(page.locator(".login-form > h1")).toHaveText(setup ? "创建管理员" : "登录");
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         const boxes = await page.evaluate(() => {
           const art = document.querySelector<HTMLElement>(".login-art")!;

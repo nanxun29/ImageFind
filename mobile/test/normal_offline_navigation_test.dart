@@ -77,6 +77,21 @@ void main() {
     },
   );
   test(
+    'media endpoints restore cached images without a network request',
+    () async {
+      final scope = api.offlineNamespace!;
+      await catalog.save(scope, {
+        ...video,
+        'id': 'image',
+        'media_type': 'image',
+        'duration_ms': null,
+      });
+      api.markNetworkUnavailable();
+      expect((await api.video('image')).isImage, isTrue);
+      expect((await api.videos()).single.id, 'image');
+    },
+  );
+  test(
     'cache is isolated by query and server and never stores credentials',
     () async {
       final scope = api.offlineNamespace!;

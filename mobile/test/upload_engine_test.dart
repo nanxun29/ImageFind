@@ -875,6 +875,77 @@ void main() {
     expect(api.chunkLog.length, 3);
   });
 
+  test('queued empty local path reopens the original content URI', () async {
+    const uri =
+        'content://com.android.providers.media.documents/document/video%3A72721';
+    await store.save(
+      UploadEntriesCompanion.insert(
+        key: 'content-recovery',
+        sourceId: 's1',
+        filename: '4301(0).mp4',
+        sizeBytes: 8,
+        sourcePath: const Value(uri),
+        localPath: const Value(''),
+      ),
+    );
+    final documents = FakeDocumentStager(sandbox: sandbox);
+    final engine = buildEngine(documents: documents);
+    addTearDown(engine.dispose);
+    engine.onAuthenticated();
+    await waitFor(() => engine.state.any((t) => t.received));
+    expect(documents.staged, ['content-recovery|$uri']);
+    expect(api.completeCount, 1);
+  });
+
+  test(
+    'one unreadable selection does not abort later files or lose target context',
+    () async {
+      final good = await writePayload(sandbox, 'good.mp4', 8);
+      final engine = buildEngine();
+      addTearDown(engine.dispose);
+      await engine.setConnectivity(false);
+      final target = <String, dynamic>{
+        'collection_id': 'c1',
+        'collection_parent_id': 'nested',
+      };
+      await engine.enqueueCandidates(
+        [
+          UploadCandidate(
+            filename: 'missing.mp4',
+            file: FakePlatformFile(
+              '${sandbox.path}/missing.mp4',
+              name: 'missing.mp4',
+            ),
+          ),
+          UploadCandidate(
+            filename: 'good.mp4',
+            sourcePath: good.path,
+            declaredSize: 8,
+          ),
+        ],
+        sourceId: 's1',
+        target: target,
+      );
+      target['collection_parent_id'] = 'elsewhere';
+      final rows = await database.uploadQueue();
+      expect(rows, hasLength(2));
+      expect(
+        rows.singleWhere((r) => r.filename == 'missing.mp4').status,
+        'failed',
+      );
+      final valid = rows.singleWhere((r) => r.filename == 'good.mp4');
+      expect(
+        (await store.targetFor(valid.key))['collection_parent_id'],
+        'nested',
+      );
+      engine.onAuthenticated();
+      await engine.setConnectivity(true);
+      await waitFor(
+        () => engine.state.any((t) => t.filename == 'good.mp4' && t.received),
+      );
+    },
+  );
+
   test('a row whose source vanished asks for a re-selection', () async {
     await store.save(
       UploadEntriesCompanion.insert(

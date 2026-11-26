@@ -32,6 +32,15 @@ class ApiException implements Exception {
   String toString() => message;
 }
 
+class DirectDownloadException extends ApiException {
+  const DirectDownloadException(
+    super.message, {
+    super.statusCode,
+    required this.fallbackAllowed,
+  });
+  final bool fallbackAllowed;
+}
+
 /// The server, or something in front of it, answered with a non-JSON body.
 ///
 /// A flaky path (router error page, captive portal, fnOS gateway HTML) can
@@ -823,6 +832,20 @@ class ImageFindApi implements UploadApi {
         'collections',
         force: force,
       )).map(CollectionRecord.fromJson).toList();
+
+  Future<Map<String, dynamic>> setCollectionCover(
+    String collectionId, {
+    String? groupId,
+    Uint8List? imageBytes,
+    String? frameId,
+  }) => postMap(
+    'collections/$collectionId/cover${groupId == null ? '' : '?group_id=${Uri.encodeComponent(groupId)}'}',
+    data: FormData.fromMap({
+      'frame_id': ?frameId,
+      if (imageBytes != null)
+        'file': MultipartFile.fromBytes(imageBytes, filename: 'cover.webp'),
+    }),
+  );
   Future<List<PersonRecord>> people() async =>
       (await catalogList('people')).map(PersonRecord.fromJson).toList();
 
@@ -942,10 +965,17 @@ class ImageFindApi implements UploadApi {
     required String conflict,
     String? sha256,
     String? clientTaskId,
+    Map<String, dynamic> target = const {},
   }) async {
     final created = await postMap(
       'uploads',
       data: {
+        for (final field in [
+          'collection_id',
+          'collection_parent_id',
+          'tag_ids',
+        ])
+          if (target.containsKey(field)) field: target[field],
         'source_id': sourceId,
         'relative_path': relativePath,
         'filename': filename,
@@ -1074,7 +1104,13 @@ class ImageFindApi implements UploadApi {
         );
         return;
       } on DirectMediaException catch (error) {
-        throw ApiException(error.message, statusCode: error.statusCode);
+        throw DirectDownloadException(
+          error.message,
+          statusCode: error.statusCode,
+          fallbackAllowed: !RegExp(
+            r'校验|已变化|密文大小|解密|加密参数|不是有效的 rclone',
+          ).hasMatch(error.message),
+        );
       } on FormatException catch (error) {
         throw ApiException('直连响应无效：${error.message}');
       }
@@ -1349,7 +1385,7 @@ class ImageFindApi implements UploadApi {
   }
 
   bool _cacheableCatalogPath(String path) => RegExp(
-    r'^(home(?:/feed)?|videos(?:/page|/[^/]+)?|collections(?:/[^/]+)?|people(?:/page|/[^/]+)?|actors(?:/page)?|tags|tag-groups|preferences|profile)$',
+    r'^(home(?:/feed)?|(?:videos|media)(?:/page|/[^/]+)?|collections(?:/[^/]+)?|people(?:/page|/[^/]+)?|actors(?:/page)?|tags|tag-groups|preferences|profile)$',
   ).hasMatch(path);
 
   Future<dynamic> _cachedResponse(
@@ -1361,7 +1397,9 @@ class ImageFindApi implements UploadApi {
       return null;
     final cached = await store.view(scope, catalogKey(path, query));
     if (cached != null) return cached;
-    if (RegExp(r'^videos/[^/]+$').hasMatch(path) && path != 'videos/page') {
+    if (RegExp(r'^(videos|media)/[^/]+$').hasMatch(path) &&
+        path != 'videos/page' &&
+        path != 'media/page') {
       return store.record(scope, path.split('/').last);
     }
     // Upgrades can already have video metadata but no saved list envelope.
@@ -1378,7 +1416,7 @@ class ImageFindApi implements UploadApi {
     }
     // A previous version may have cached records without a page snapshot.
     if ((query == null || query.isEmpty) &&
-        (path == 'home' || path == 'videos')) {
+        (path == 'home' || path == 'videos' || path == 'media')) {
       final rows = await store.records(scope);
       if (rows.isEmpty) return null;
       return path == 'home'
@@ -1431,8 +1469,9 @@ class ImageFindApi implements UploadApi {
           (path == 'home' ||
               path == 'home/feed' ||
               path == 'videos' ||
+              path == 'media' ||
               path == 'videos/page' ||
-              RegExp(r'^videos/[^/]+$').hasMatch(path))) {
+              RegExp(r'^(videos|media)/[^/]+$').hasMatch(path))) {
         final root = _serverRoot!,
             headers = Map<String, String>.from(mediaHeaders);
         unawaited(
@@ -1521,7 +1560,7 @@ class ImageFindApi implements UploadApi {
         count: (value) => value.length,
       )
       .then(
-        (items) => path == 'videos'
+        (items) => path == 'videos' || path == 'media'
             ? items
                   .where(
                     (item) =>

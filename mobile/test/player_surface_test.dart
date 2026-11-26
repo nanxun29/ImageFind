@@ -15,6 +15,61 @@ class FakeVideoController extends Mock implements VideoController {}
 
 void main() {
   setUpAll(() => registerFallbackValue(Duration.zero));
+  testWidgets('fullscreen quick marker follows controls and respects lock', (
+    tester,
+  ) async {
+    final player = FakePlayer(),
+        streams = FakeStreams(),
+        controller = FakeVideoController();
+    when(() => player.state).thenReturn(
+      const PlayerState(playing: true, duration: Duration(minutes: 2)),
+    );
+    when(() => player.stream).thenReturn(streams);
+    when(() => streams.position).thenAnswer((_) => const Stream.empty());
+    when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+    when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+    when(() => streams.buffer).thenAnswer((_) => const Stream.empty());
+    when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+    var marked = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            height: 390,
+            child: PlayerSurface(
+              player: player,
+              controller: controller,
+              title: '视频',
+              loading: false,
+              fullscreen: true,
+              onBack: () {},
+              onFullscreen: () {},
+              onRecovery: () {},
+              onQuickMarker: () => marked++,
+              frameBuilder: (_) => const ColoredBox(
+                key: Key('marker-frame'),
+                color: Colors.black,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byTooltip('快速标记当前时间'), findsOneWidget);
+    await tester.tap(find.byTooltip('快速标记当前时间'));
+    expect(marked, 1);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('快速标记当前时间'), findsNothing);
+    await tester.tap(find.byKey(const Key('marker-frame')));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('锁定播放器'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('快速标记当前时间'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
     'lock blocks playback gestures and buffering hides center controls',
     (tester) async {

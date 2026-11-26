@@ -313,6 +313,39 @@ class _PendingCryptRead {
   int consumers = 0;
 }
 
+/// Bounds network windows without serializing MP4 head/tail discovery.
+class PlaybackReadGate {
+  int active = 0, peak = 0;
+  final _waiters = <Completer<void>>[];
+  Future<T> run<T>(CancelToken cancel, Future<T> Function() work) async {
+    while (active >= 2) {
+      final waiter = Completer<void>();
+      _waiters.add(waiter);
+      try {
+        await Future.any([
+          waiter.future,
+          cancel.whenCancel.then<void>(
+            (_) => throw const DirectMediaException('播放读取已取消'),
+          ),
+        ]);
+      } finally {
+        _waiters.remove(waiter);
+      }
+    }
+    if (cancel.isCancelled) throw const DirectMediaException('播放读取已取消');
+    active++;
+    peak = max(peak, active);
+    try {
+      return await work();
+    } finally {
+      active--;
+      for (final waiter in List<Completer<void>>.from(_waiters)) {
+        if (!waiter.isCompleted) waiter.complete();
+      }
+    }
+  }
+}
+
 class RcloneRangeDecryptor {
   RcloneRangeDecryptor._(
     this.reader,
@@ -330,6 +363,8 @@ class RcloneRangeDecryptor {
   String get sourceNonce => base64Encode(_initialNonce);
   final LinkedHashMap<int, Uint8List> _cache = LinkedHashMap();
   final Map<int, _PendingCryptRead> _pending = {};
+  final gate = PlaybackReadGate();
+  int cacheHits = 0, mergedReads = 0, upstreamReads = 0;
   static const _maxCachedBlocks = 128;
   bool _closed = false;
 
@@ -372,6 +407,7 @@ class RcloneRangeDecryptor {
     }
     final cached = _cache.remove(index);
     if (cached != null) {
+      cacheHits++;
       _cache[index] = cached;
       return Uint8List.fromList(cached);
     }
@@ -385,6 +421,7 @@ class RcloneRangeDecryptor {
       });
       entry = next;
     }
+    if (entry.consumers > 0) mergedReads++;
     final shared = entry;
     shared.consumers++;
     StreamSubscription<void>? subscription;
@@ -418,11 +455,10 @@ class RcloneRangeDecryptor {
         min(chunk, plaintextSize - last * chunk) +
         parameters.ciphertextOverheadBytes -
         1;
-    final cipher = await reader.read(
-      cipherStart,
-      cipherEnd.toInt(),
-      cancel: cancel,
-    );
+    final cipher = await gate.run(cancel, () {
+      upstreamReads++;
+      return reader.read(cipherStart, cipherEnd.toInt(), cancel: cancel);
+    });
     if (_closed || cancel.isCancelled)
       throw const DirectMediaException('播放读取已取消');
     final blocks = <int, Uint8List>{};
@@ -582,6 +618,25 @@ class DirectPlaybackSession {
     }
   }
 
+  Future<Map<String, dynamic>> _request(String name) async {
+    if (_closing != null) return {};
+    final reply = ReceivePort();
+    try {
+      _commands.send([name, reply.sendPort]);
+      return Map<String, dynamic>.from(
+        await reply.first.timeout(const Duration(seconds: 2)) as Map,
+      );
+    } finally {
+      reply.close();
+    }
+  }
+
+  Future<void> beginSeek() async {
+    await _request('seek');
+  }
+
+  Future<Map<String, dynamic>> diagnostics() => _request('stats');
+
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     _commands.send('close');
@@ -621,7 +676,13 @@ void _directPlaybackWorker(
       },
     );
     events.send(['ready', commands.sendPort, session.uri.toString()]);
-    await commands.first;
+    await for (final command in commands) {
+      if (command == 'close') break;
+      if (command is List && command.length == 2 && command[1] is SendPort) {
+        if (command[0] == 'seek') session.beginSeek();
+        (command[1] as SendPort).send(session.diagnostics);
+      }
+    }
   } catch (error) {
     events.send(
       error is DirectMediaException
@@ -640,6 +701,29 @@ class _LocalPlaybackSession {
 
   final HttpServer _server;
   final RcloneRangeDecryptor _decryptor;
+  int generation = 0, cancelledRequests = 0, discardedBytes = 0;
+  final _active = <PlaybackReadCancellation, HttpResponse>{};
+  Map<String, dynamic> get diagnostics => {
+    'generation': generation,
+    'active_reads': _decryptor.gate.active,
+    'peak_reads': _decryptor.gate.peak,
+    'upstream_reads': _decryptor.upstreamReads,
+    'cache_hits': _decryptor.cacheHits,
+    'merged_reads': _decryptor.mergedReads,
+    'cancelled_requests': cancelledRequests,
+    'discarded_bytes': discardedBytes,
+  };
+  void beginSeek() {
+    generation++;
+    for (final entry in _active.entries.toList()) {
+      cancelledRequests++;
+      entry.key.cancel();
+      unawaited(entry.value.close().catchError((Object _) {}));
+    }
+    if (const bool.fromEnvironment('IMAGEFIND_PLAYBACK_DIAGNOSTICS'))
+      debugPrint('playback_seek $diagnostics');
+  }
+
   final Uri uri;
   bool _closed = false;
 
@@ -746,6 +830,8 @@ class _LocalPlaybackSession {
       return;
     }
     final cancel = PlaybackReadCancellation();
+    final epoch = generation;
+    _active[cancel] = response;
     try {
       const window = 512 * 1024;
       var cursor = start;
@@ -762,9 +848,18 @@ class _LocalPlaybackSession {
           },
         ),
       );
-      while (!_closed && !disconnected && cursor <= end) {
+      while (!_closed &&
+          !disconnected &&
+          !cancel.cancelled &&
+          epoch == generation &&
+          cursor <= end) {
         final windowEnd = min(end, cursor + window - 1);
-        response.add(await _decryptor.read(cursor, windowEnd, cancel: cancel));
+        final bytes = await _decryptor.read(cursor, windowEnd, cancel: cancel);
+        if (cancel.cancelled || epoch != generation) {
+          discardedBytes += bytes.length;
+          break;
+        }
+        response.add(bytes);
         await response.flush();
         cursor = windowEnd + 1;
       }
@@ -773,6 +868,7 @@ class _LocalPlaybackSession {
       return;
     } finally {
       cancel.cancel();
+      _active.remove(cancel);
     }
     await response.close();
   }
@@ -780,6 +876,7 @@ class _LocalPlaybackSession {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    beginSeek();
     await _server.close(force: true);
     _decryptor.close();
   }

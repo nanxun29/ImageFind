@@ -15,12 +15,19 @@ class MediaScreen extends ConsumerStatefulWidget {
     this.queue = const [],
     this.startMs,
     this.collectionId,
+    this.collectionLevel = false,
+    this.collectionParentId,
+    this.collectionSort = 'default',
+    this.collectionDescending = false,
   });
   final String videoId;
   final VideoRecord? initialVideo;
   final List<VideoRecord> queue;
   final int? startMs;
   final String? collectionId;
+  final bool collectionLevel, collectionDescending;
+  final String? collectionParentId;
+  final String collectionSort;
   @override
   ConsumerState<MediaScreen> createState() => _MediaScreenState();
 }
@@ -64,6 +71,10 @@ class _MediaScreenState extends ConsumerState<MediaScreen> {
           queue: widget.queue.where((item) => !item.isImage).toList(),
           startMs: widget.startMs,
           collectionId: widget.collectionId,
+          collectionLevel: widget.collectionLevel,
+          collectionParentId: widget.collectionParentId,
+          collectionSort: widget.collectionSort,
+          collectionDescending: widget.collectionDescending,
         );
       return ImageMediaScreen(initial: record, queue: widget.queue);
     },
@@ -124,6 +135,7 @@ class _ImageMediaScreenState extends ConsumerState<ImageMediaScreen> {
     final index = images.indexWhere((item) => item.id == _image.id);
     return Scaffold(
       appBar: AppBar(
+        leading: BackButton(onPressed: () => Navigator.of(context).maybePop()),
         title: Text(_image.title),
         actions: [
           IconButton(

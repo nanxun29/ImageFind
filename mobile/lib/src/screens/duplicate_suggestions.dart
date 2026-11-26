@@ -199,7 +199,6 @@ class _DuplicateSuggestionsState
             96 + MediaQuery.viewPaddingOf(context).bottom,
           ),
           children: [
-            const Text('手动检查本地缩略图和已有识别特征。结果供你对比决定，不会自动删除文件。'),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -263,9 +262,7 @@ class _DuplicateSuggestionsState
             if (!_loading && !_active && _items.isEmpty && _error == null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Text(
-                  _run == null ? '点击“检查重复内容”开始' : '当前没有可展示的建议。索引完成后可手动重新检查。',
-                ),
+                child: Text(_run == null ? '尚未检查' : '暂无建议'),
               ),
             for (final item in _items) ...[
               const Divider(height: 32),

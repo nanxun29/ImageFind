@@ -28,7 +28,7 @@ export function DuplicateSuggestionsPanel({onPlay,confirm,onChanged}:DuplicatePa
     await action(async()=>{await api(`/videos/${encodeURIComponent(video.id)}?expected_fingerprint=${encodeURIComponent(video.fingerprint)}`,{method:'DELETE'});onChanged()},'视频已移入回收站');
   }
   return <section className="duplicate-suggestions" aria-label="重复内容建议">
-    <header><h3>重复内容建议</h3><p className="muted">手动检查本地缩略图和已有识别特征。结果供你对比决定，不会自动删除文件。</p></header>
+    <header><h3>重复内容建议</h3></header>
     <div className="storage-location-actions">
       <button className="primary" disabled={busy||active} onClick={()=>void action(()=>api('/duplicate-suggestions/analyze',{method:'POST'}),'检查任务已提交')}>检查重复内容</button>
       {active&&<button className="secondary" disabled={busy} onClick={()=>void action(()=>api(`/jobs/${result.run!.id}/cancel`,{method:'POST'}),'已请求取消检查')}>取消检查</button>}
@@ -37,10 +37,10 @@ export function DuplicateSuggestionsPanel({onPlay,confirm,onChanged}:DuplicatePa
     </div>
     {result.run&&<p role="status">{result.run.message||result.run.status}{active?` · ${Math.round(result.run.progress*100)}%`:''}</p>}
     {result.run?.error&&<p role="alert" className="error">{result.run.error}</p>}
-    {result.run&&<p className="muted">已检查 {result.run.stats.indexed_videos||0} / {result.run.stats.total_videos||0} 个视频的有效画面序列。短片、静态画面、缺失索引或未匹配片段不能据此排除重复。</p>}
-    {result.run&&(!!result.run.stats.frame_budget_exhausted||Number(result.run.stats.candidate_limit_hits)>0||Number(result.run.stats.common_buckets_skipped)>0)&&<p role="status">部分特征过于常见或达到检查预算，本次结果不覆盖全部候选。</p>}
+    {result.run&&<p className="muted">已检查 {result.run.stats.indexed_videos||0} / {result.run.stats.total_videos||0} 个视频；未匹配不代表没有重复。</p>}
+    {result.run&&(!!result.run.stats.frame_budget_exhausted||Number(result.run.stats.candidate_limit_hits)>0||Number(result.run.stats.common_buckets_skipped)>0)&&<p role="status">本次检查未覆盖全部候选</p>}
     {error&&<p role="alert" className="error">{error}</p>}{notice&&<p role="status">{notice}</p>}
-    {!active&&!error&&!result.items.length&&<p>{result.run?'当前没有可展示的建议。索引不足时可在完成识别后手动重新检查。':'点击“检查重复内容”开始，已有文件不会自动删除。'}</p>}
+    {!active&&!error&&!result.items.length&&<p>{result.run?'暂无建议':'尚未检查'}</p>}
     <ul className="duplicate-results">{result.items.map(item=><li key={item.id}>
       <h4>{labels[item.kind]}</h4>{item.stale&&<p role="status">视频已变化，请重新检查后再决定是否删除。</p>}
       <div className="duplicate-comparison">{(['left','right'] as const).map(side=>{const video=item[side],start=item.evidence[`${side}_start_ms`]||0,end=item.evidence[`${side}_end_ms`];return <div key={side}>

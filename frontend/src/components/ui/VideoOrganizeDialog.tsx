@@ -59,12 +59,12 @@ export function VideoOrganizeDialog({video,kind,onClose,onSaved}:{video:{id:stri
     {loading?<p role="status"><RefreshCw className="spin"/>正在读取…</p>:<div className="organize-options">
       {kind==='tags'?groups.map(group=><fieldset key={group.id}><legend>{group.name} · {group.selection_mode==='single'?'单选':'多选'}</legend>{group.tags.map(tag=><label key={tag.id}><input type="checkbox" disabled={busy} checked={selected.includes(tag.id)} onChange={()=>toggle(tag.id,group)}/>{tag.name}{existing.includes(tag.id)&&' · 已加入'}</label>)}</fieldset>):collections.map(item=><label key={item.id}><input type="radio" name="organize-collection" disabled={busy} checked={selected.includes(item.id)} onChange={()=>toggle(item.id)}/>{item.name}{existing.includes(item.id)&&' · 已加入'}</label>)}
     </div>}
-    {canCreate&&!(kind==='tags'?groups.some(g=>g.tags.length):collections.length)&&<p>暂无可选{kind==='tags'?'分类':'合集'}，可在这里创建后继续整理。</p>}
+    {canCreate&&!(kind==='tags'?groups.some(g=>g.tags.length):collections.length)&&<p>暂无可选{kind==='tags'?'分类':'合集'}</p>}
     {canCreate&&!creating&&<button type="button" className="secondary" disabled={busy} onClick={()=>setCreating(true)}>{kind==='tags'?'创建标签':'创建合集'}</button>}
     {canCreate&&creating&&<form onSubmit={event=>void create(event)} className="organize-create">
       {kind==='tags'&&(groups.length?<label>所属分类组<select disabled={busy} value={groupId||groups[0].id} onChange={event=>setGroupId(event.target.value)}>{groups.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}</select></label>:<label>分类组名称<input required maxLength={100} disabled={busy} value={groupName} onChange={event=>setGroupName(event.target.value)}/></label>)}
       <label>{kind==='tags'?'标签名称':'合集名称'}<input required maxLength={kind==='tags'?100:200} disabled={busy} value={name} onChange={event=>setName(event.target.value)}/></label>
-      <p>创建后会选中此项，点击“加入所选”完成整理。</p>
+
       <button className="secondary" disabled={busy||!name.trim()||(kind==='tags'&&!groups.length&&!groupName.trim())}>{busy?'创建中…':'创建并选中'}</button>
       <button type="button" disabled={busy} onClick={()=>setCreating(false)}>取消创建</button>
     </form>}

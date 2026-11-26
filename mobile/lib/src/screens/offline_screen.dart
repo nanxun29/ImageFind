@@ -1,3 +1,4 @@
+import '../external_media.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,10 +33,7 @@ class OfflineScreen extends ConsumerWidget {
                 .toList();
             if (rows.isEmpty)
               return const Center(
-                child: Text(
-                  '暂无已下载视频\n联网后可将视频下载到本机',
-                  textAlign: TextAlign.center,
-                ),
+                child: Text('暂无已下载视频', textAlign: TextAlign.center),
               );
             return ListView.builder(
               itemCount: rows.length,
@@ -45,7 +43,17 @@ class OfflineScreen extends ConsumerWidget {
                   leading: const Icon(Icons.offline_pin_outlined),
                   title: Text(row.title),
                   subtitle: const Text('已下载到本机'),
-                  trailing: const Icon(Icons.play_arrow),
+                  trailing: PopupMenuButton<String>(
+                    tooltip: '下载文件操作',
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'external', child: Text('用其他应用打开')),
+                    ],
+                    onSelected: (_) => openDownloadedMedia(
+                      context,
+                      path: row.localPath,
+                      name: row.title,
+                    ),
+                  ),
                   onTap: () async {
                     final exists = await File(row.localPath).exists();
                     if (!context.mounted) return;

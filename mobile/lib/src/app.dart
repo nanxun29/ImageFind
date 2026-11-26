@@ -1,3 +1,5 @@
+import 'back_navigation.dart';
+import 'screens/collection_browser.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,29 +60,47 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
   late final GoRouter _router = GoRouter(
     initialLocation: '/splash',
     routes: [
-      GoRoute(path: '/offline', builder: (_, _) => const OfflineScreen()),
+      GoRoute(
+        path: '/offline',
+        builder: (context, state) =>
+            AppBackScope(fallback: '/home', child: const OfflineScreen()),
+      ),
       GoRoute(
         path: '/offline/catalog',
-        builder: (_, _) => const OfflineCatalogScreen(),
+        builder: (context, state) => AppBackScope(
+          fallback: '/offline',
+          child: const OfflineCatalogScreen(),
+        ),
       ),
       GoRoute(
         path: '/offline/catalog/:id',
-        builder: (_, state) =>
-            OfflineCatalogDetailScreen(videoId: state.pathParameters['id']!),
+        builder: (context, state) => AppBackScope(
+          fallback: '/offline/catalog',
+          child: OfflineCatalogDetailScreen(
+            videoId: state.pathParameters['id']!,
+          ),
+        ),
       ),
       GoRoute(
         path: '/offline/player/:id',
-        builder: (_, state) => PlayerScreen(
-          videoId: state.pathParameters['id']!,
-          offlineOnly: true,
+        builder: (context, state) => AppBackScope(
+          fallback: fallbackLocation(state.uri),
+          child: PlayerScreen(
+            videoId: state.pathParameters['id']!,
+            offlineOnly: true,
+          ),
         ),
       ),
       GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
       GoRoute(path: '/connect', builder: (_, _) => const ConnectScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       StatefulShellRoute.indexedStack(
-        builder: (_, _, navigationShell) => SearchTaskMonitor(
-          child: AppShell(navigationShell: navigationShell),
+        builder: (_, _, navigationShell) => AppBackScope(
+          fallback: '/home',
+          allowExit: navigationShell.currentIndex == 0,
+          child: SearchTaskMonitor(
+            child: AppShell(navigationShell: navigationShell),
+          ),
         ),
         branches: [
           StatefulShellBranch(
@@ -118,47 +138,72 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
       ),
       GoRoute(
         path: '/player/:id',
-        builder: (_, state) => MediaScreen(
-          key: ValueKey(state.uri.toString()),
-          collectionId: state.uri.queryParameters['collection'],
-          videoId: state.pathParameters['id']!,
-          initialVideo: state.extra is PlaybackListEntry
-              ? (state.extra! as PlaybackListEntry).video
-              : state.extra is VideoRecord
-              ? state.extra! as VideoRecord
-              : null,
-          queue: state.extra is PlaybackListEntry
-              ? (state.extra! as PlaybackListEntry).videos
-              : const [],
-          startMs: int.tryParse(state.uri.queryParameters['t'] ?? ''),
+        builder: (context, state) => AppBackScope(
+          fallback: fallbackLocation(state.uri),
+          child: MediaScreen(
+            key: ValueKey(state.uri.toString()),
+            collectionId: state.uri.queryParameters['collection'],
+            collectionLevel: state.uri.queryParameters['scope'] == 'level',
+            collectionParentId: state.uri.queryParameters['parent'],
+            collectionSort: state.uri.queryParameters['sort'] ?? 'default',
+            collectionDescending: state.uri.queryParameters['desc'] == 'true',
+            videoId: state.pathParameters['id']!,
+            initialVideo: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).video
+                : state.extra is VideoRecord
+                ? state.extra! as VideoRecord
+                : null,
+            queue: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).videos
+                : const [],
+            startMs: int.tryParse(state.uri.queryParameters['t'] ?? ''),
+          ),
         ),
       ),
-      GoRoute(path: '/favorites', builder: (_, _) => const FavoritesScreen()),
-      GoRoute(path: '/workbench', builder: (_, _) => const WorkbenchScreen()),
+      GoRoute(
+        path: '/favorites',
+        builder: (context, state) =>
+            AppBackScope(fallback: '/profile', child: const FavoritesScreen()),
+      ),
+      GoRoute(
+        path: '/workbench',
+        builder: (context, state) =>
+            AppBackScope(fallback: '/profile', child: const WorkbenchScreen()),
+      ),
       GoRoute(
         path: '/manage/:section',
-        builder: (_, state) => state.pathParameters['section'] == 'duplicates'
-            ? const DuplicateSuggestionsScreen()
-            : ManagementSectionScreen(
-                section: state.pathParameters['section']!,
-              ),
+        builder: (context, state) => AppBackScope(
+          fallback: '/profile',
+          child: state.pathParameters['section'] == 'duplicates'
+              ? const DuplicateSuggestionsScreen()
+              : ManagementSectionScreen(
+                  section: state.pathParameters['section']!,
+                ),
+        ),
       ),
       GoRoute(
         path: '/collection/:id',
-        builder: (_, state) => CollectionDetailScreen(
-          id: state.pathParameters['id']!,
-          initial: state.extra is CollectionRecord
-              ? state.extra! as CollectionRecord
-              : null,
+        builder: (context, state) => AppBackScope(
+          fallback: fallbackLocation(state.uri),
+          child: CollectionBrowserScreen(
+            id: state.pathParameters['id']!,
+            parentId: state.uri.queryParameters['parent'],
+            initial: state.extra is CollectionRecord
+                ? state.extra! as CollectionRecord
+                : null,
+          ),
         ),
       ),
       GoRoute(
         path: '/person/:id',
-        builder: (_, state) => PersonDetailScreen(
-          id: state.pathParameters['id']!,
-          initial: state.extra is PersonRecord
-              ? state.extra! as PersonRecord
-              : null,
+        builder: (context, state) => AppBackScope(
+          fallback: fallbackLocation(state.uri),
+          child: PersonDetailScreen(
+            id: state.pathParameters['id']!,
+            initial: state.extra is PersonRecord
+                ? state.extra! as PersonRecord
+                : null,
+          ),
         ),
       ),
     ],

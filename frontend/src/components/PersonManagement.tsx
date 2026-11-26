@@ -40,14 +40,14 @@ export function PersonManagement({person,onClose,onSaved}:{person:Person;onClose
     <label>人物名称<input value={name} onChange={e=>setName(e.target.value)} disabled={busy}/></label>
     <label><input type="checkbox" checked={hidden} onChange={e=>setHidden(e.target.checked)} disabled={busy}/>隐藏该人物</label>
     <button type="button" className="primary" disabled={!ready||busy||!name.trim()} onClick={()=>void run(async()=>{await api(`/people/${person.id}`,{method:'PATCH',body:JSON.stringify({name,hidden})});onSaved(person.id)})}>保存人物资料</button>
-    <fieldset disabled={busy||!ready}><legend>合并重复人物</legend><p>选择其实是同一个人的其他条目，确认后用于今后识别。</p>
+    <fieldset disabled={busy||!ready}><legend>合并重复人物</legend><p>选择要合并的人物</p>
       <label>搜索人物<input value={q} onChange={e=>{setQ(e.target.value);setCursor(null)}}/></label>
       <div className="person-candidate-list">{candidates.filter(p=>p.id!==person.id).map(p=><label key={p.id}><input type="checkbox" checked={selected.has(p.id)} onChange={e=>setSelected(old=>{const value=new Map(old);if(e.target.checked)value.set(p.id,p);else{value.delete(p.id);if(target===p.id)setTarget(person.id)}return value})}/>{p.thumbnail_url&&<img loading="lazy" src={appMediaUrl(p.thumbnail_url)} alt=""/>}<span>{p.name} · {p.face_count||0} 张人脸</span></label>)}</div>
       {loading?<p role="status">正在读取人物…</p>:next?<button type="button" onClick={()=>setCursor(next)}>继续读取人物</button>:!candidates.filter(p=>p.id!==person.id).length?<p>没有其他符合条件的人物</p>:null}
       <label>保留人物<Select value={target} onChange={e=>setTarget(e.target.value)}>{[person,...selected.values()].map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
       <p>已选择 {selected.size} 个重复人物</p><button type="button" className="primary" disabled={!selected.size||loading} onClick={()=>void merge()}>合并人物</button>
     </fieldset>
-    <fieldset disabled={busy||!ready}><legend>纠正人脸归属</legend><p>选出误归入的人脸，将它们拆分为另一个人物。</p>
+    <fieldset disabled={busy||!ready}><legend>纠正人脸归属</legend><p>选择要拆分的人脸</p>
       <div className="face-grid">{faces.map(f=><label key={f.id}><input type="checkbox" checked={faceIds.has(f.id)} onChange={e=>setFaceIds(old=>{const n=new Set(old);if(e.target.checked)n.add(f.id);else n.delete(f.id);return n})}/><img loading="lazy" src={appMediaUrl(f.thumbnail_url)} alt={f.video_title}/><span>{f.video_title} · {Math.round(f.timestamp_ms/1000)} 秒</span></label>)}</div>
       {faceMore&&<button type="button" disabled={faceBusy} onClick={()=>void loadFaces()}>{faceBusy?'正在读取…':'继续读取人脸'}</button>}
       <label>拆分后人物名称<input value={splitName} onChange={e=>setSplitName(e.target.value)} placeholder="可选"/></label>

@@ -1,3 +1,5 @@
+import 'dart:convert';
+import '../external_media.dart';
 import '../media_readiness.dart';
 import '../overlay_sheet.dart';
 import 'dart:async';
@@ -106,13 +108,7 @@ class _WorkbenchOverview extends ConsumerWidget {
           padding: const EdgeInsets.all(24),
           children: [
             Text('服务概览', style: context.text.headlineMedium),
-            const SizedBox(height: 7),
-            Text(
-              '管理数据源、索引任务和设备资源。',
-              style: context.text.bodyMedium?.copyWith(
-                color: context.colors.onSurfaceVariant,
-              ),
-            ),
+
             const SizedBox(height: 22),
             Wrap(
               spacing: 10,
@@ -143,7 +139,7 @@ class _WorkbenchOverview extends ConsumerWidget {
                 AppListTile(
                   icon: Icons.schedule_rounded,
                   title: '正在处理',
-                  subtitle: '查看后台任务和失败项',
+
                   onTap: () => context.push('/manage/jobs'),
                 ),
                 AppListTile(
@@ -155,7 +151,7 @@ class _WorkbenchOverview extends ConsumerWidget {
                 AppListTile(
                   icon: Icons.health_and_safety_outlined,
                   title: '系统诊断',
-                  subtitle: '检查数据库、推理和存储',
+
                   onTap: () => context.push('/manage/diagnostics'),
                 ),
               ],
@@ -341,12 +337,6 @@ class _ManagementSectionScreenState
           24,
         ),
         children: [
-          Text(
-            '只记录在你的 ImageFind 服务中',
-            style: context.text.bodySmall?.copyWith(
-              color: context.colors.onSurfaceVariant,
-            ),
-          ),
           const SizedBox(height: 14),
           if (videos.isEmpty)
             const EmptyState(icon: Icons.history_rounded, title: '还没有观看记录')
@@ -454,7 +444,7 @@ class _ManagementSectionScreenState
             .where((value) => value != null && '$value'.isNotEmpty)
             .map((value) => '$value')
             .toList();
-    return parts.isEmpty ? '点击查看详情与可用操作' : parts.join(' · ');
+    return parts.isEmpty ? '' : parts.join(' · ');
   }
 
   void _rowAction(Map<String, dynamic> row) {
@@ -890,13 +880,7 @@ class _DiagnosticsBody extends StatelessWidget {
                   .toList();
               return GroupSurface(
                 children: events.isEmpty
-                    ? [
-                        const AppListTile(
-                          icon: Icons.sync,
-                          title: '暂无后台运行记录',
-                          subtitle: '启动上传或下载后会记录任务接管与停止原因',
-                        ),
-                      ]
+                    ? [const AppListTile(icon: Icons.sync, title: '暂无后台运行记录')]
                     : [
                         for (final event in events)
                           AppListTile(
@@ -1417,16 +1401,33 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
         ),
       );
       final live = selected.value as Map?;
-      if (live == null) return _downloadTile(row);
-      final size = (live['size'] as num?) ?? row['size_bytes'] as num? ?? 0;
-      final done = (live['done'] as num?) ?? 0;
-      return _downloadTile({
-        ...row,
-        'size_bytes': size,
-        'bytes_downloaded': done,
-        'download_speed': live['bytesPerSecond'],
-        'progress': size > 0 ? (done / size).clamp(0.0, 1.0) : 0.0,
-      });
+      final current = {...row};
+      if (live != null) {
+        final size = (live['size'] as num?) ?? row['size_bytes'] as num? ?? 0;
+        final done = (live['done'] as num?) ?? 0;
+        current.addAll({
+          'size_bytes': size,
+          'bytes_downloaded': done,
+          'download_speed': live['bytesPerSecond'],
+          'progress': size > 0 ? (done / size).clamp(0.0, 1.0) : 0.0,
+        });
+      }
+      return FutureBuilder<Map<String, dynamic>?>(
+        future: ref
+            .read(offlineDatabaseProvider)
+            .transferContext('download', '${row['id']}'),
+        builder: (_, snapshot) {
+          final payload =
+              jsonDecode('${snapshot.data?['payload'] ?? '{}'}') as Map;
+          return _downloadTile({
+            ...current,
+            'actual_transport':
+                live?['actual_transport'] ??
+                payload['actual_transport'] ??
+                'unknown',
+          });
+        },
+      );
     },
   );
 
@@ -1556,6 +1557,9 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
         : null;
     final key = _downloadKey(row);
     return TransferTile(
+      transport: row['type'] == 'offline_download'
+          ? '${row['actual_transport'] ?? 'unknown'}'
+          : null,
       key: ValueKey(key),
       title:
           '${row['name'] ?? row['filename'] ?? row['display_name'] ?? '下载任务'}',
@@ -1707,14 +1711,14 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                   AppListTile(
                     icon: Icons.play_arrow_rounded,
                     title: row.failed ? '重试上传' : '继续上传',
-                    subtitle: '跳过服务器已收到的分块',
+
                     onTap: () => Navigator.pop(sheetContext, 'resume'),
                   ),
                 if (row.isDevice && row.requiresReselect)
                   AppListTile(
                     icon: Icons.folder_open_rounded,
                     title: '重新选择文件',
-                    subtitle: '重新核验原文件并继续上传',
+
                     onTap: () => Navigator.pop(sheetContext, 'reselect'),
                   ),
                 if (row.isDevice && row.canCancel)
@@ -1916,6 +1920,18 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
   }
 
   Future<void> _openDownloadActions(Map<String, dynamic> row) async {
+    if (row['type'] == 'offline_download') {
+      final owner = await ref
+          .read(offlineDatabaseProvider)
+          .transferContext('download', '${row['id']}');
+      row = {
+        ...row,
+        ...Map<String, dynamic>.from(
+          jsonDecode('${owner?['payload'] ?? '{}'}') as Map,
+        ),
+      };
+      if (!mounted) return;
+    }
     final status = '${row['status'] ?? row['phase']}';
     final actions = _downloadActions(row);
     final action = await showAppBottomSheet<String>(
@@ -1942,11 +1958,36 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                 SelectableText(
                   '${transferByteLabel((row['transfer_done_bytes'] ?? row['bytes_downloaded'] ?? row['completed_bytes'] ?? 0) as num, (row['transfer_total_bytes'] ?? row['size_bytes'] ?? row['total_bytes']) as num?)}\n${_statusLabel(status)}${row['error'] == null ? '' : "\n${row['error']}"}',
                 ),
+                if (row['type'] == 'offline_download') ...[
+                  Text(
+                    '下载链路：${row['actual_transport'] == 'direct'
+                        ? '来源直连'
+                        : row['actual_transport'] == 'proxy'
+                        ? '服务器中转'
+                        : '尚未记录'}',
+                  ),
+                  if (row['fallback_reason'] != null)
+                    Text('切换原因：${row['fallback_reason']}'),
+                  if (row['transport_updated_at'] != null)
+                    Text('更新时间：${row['transport_updated_at']}'),
+                  if (status != 'completed')
+                    ListTile(
+                      leading: const Icon(Icons.link),
+                      title: const Text('重新尝试直连'),
+                      onTap: () => Navigator.pop(sheetContext, 'retryDirect'),
+                    ),
+                ],
                 if (AndroidTransferHost.supported &&
                     row['type'] == 'offline_download')
                   TransferNetworkPolicy(
                     kind: 'download',
                     taskKey: '${row['id']}',
+                  ),
+                if (status == 'completed' && row['type'] == 'offline_download')
+                  ListTile(
+                    leading: const Icon(Icons.open_in_new),
+                    title: const Text('用其他应用打开'),
+                    onTap: () => Navigator.pop(sheetContext, 'openExternal'),
                   ),
                 if (status == 'completed' && row['video_id'] != null)
                   ListTile(
@@ -2115,6 +2156,28 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     Map<String, dynamic> row,
     String action,
   ) async {
+    if (action == 'retryDirect' && row['type'] == 'offline_download') {
+      try {
+        final id = '${row['video_id'] ?? row['id']}';
+        final controller = ref.read(offlineDownloadControllerProvider.notifier);
+        await controller.pause(id);
+        final video = await ref.read(apiProvider).video(id, force: true);
+        await controller.download(video);
+      } catch (error) {
+        if (mounted) showMessage(context, '$error', error: true);
+      }
+      return;
+    }
+    if (action == 'openExternal' &&
+        row['type'] == 'offline_download' &&
+        row['status'] == 'completed') {
+      await openDownloadedMedia(
+        context,
+        path: '${row['local_path'] ?? ''}',
+        name: '${row['name'] ?? row['filename'] ?? '已下载媒体'}',
+      );
+      return;
+    }
     try {
       await _performDownload(row, action);
     } catch (error) {

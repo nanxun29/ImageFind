@@ -24,6 +24,9 @@ class OfflineCatalog {
     'title',
     'display_name',
     'duration_ms',
+    'media_type',
+    'mime_type',
+    'image_format',
     'size_bytes',
     'width',
     'height',
@@ -187,7 +190,7 @@ class OfflineCatalog {
         }
         if (value is! Map) return;
         if (value['id'] is String &&
-            value['duration_ms'] is num &&
+            (value['duration_ms'] is num || value['media_type'] == 'image') &&
             (value['title'] != null || value['display_name'] != null)) {
           records.add({
             for (final key in fields)

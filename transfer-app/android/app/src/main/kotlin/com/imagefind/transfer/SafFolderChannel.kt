@@ -156,15 +156,15 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                 try {
                     val raw = requireNotNull(call.argument<String>("uri"))
                     val name = requireNotNull(call.argument<String>("name"))
-                    require(FileKinds.isMedia(name)) { "仅允许打开图片或视频" }
+
                     val uri = if (raw.startsWith("content://")) Uri.parse(raw) else {
                         val file = File(raw).canonicalFile
-                        require(file.path.startsWith(File(context.filesDir, "archives").canonicalPath + File.separator))
+                        require(file.path.startsWith(File(context.filesDir, "archives").canonicalPath + File.separator) || file.path.startsWith(File(context.cacheDir, "file_previews").canonicalPath + File.separator))
                         androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".archivefiles", file)
                     }
-                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "video/*"
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
                     val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    (activity ?: throw IOException("请在应用前台打开预览")).startActivity(intent)
+                    (activity ?: throw IOException("请在应用前台打开预览")).startActivity(if(call.argument<Boolean>("chooser")==true) Intent.createChooser(intent,"打开方式") else intent)
                     result.success(null)
                 } catch(error: Exception) { result.error("media-preview", error.message, null) }
             }
@@ -185,6 +185,44 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                 finally { cancelled.remove(key) }
             }
             "isSupported" -> result.success(true)
+            "storageSpace" -> result.success(android.os.StatFs(context.filesDir.path).availableBytes)
+            "documentParent" -> background(result) { reply ->
+                try {
+                    val uri = Uri.parse(call.argument<String>("uri"))
+                    val rootId = DocumentsContract.getTreeDocumentId(uri)
+                    val currentId = if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.getDocumentId(uri) else rootId
+                    if (rootId == currentId) {
+                        reply.success(null)
+                    } else if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        val path = DocumentsContract.findDocumentPath(context.contentResolver, uri)?.path
+                            ?: throw IllegalStateException("无法读取上级目录，请重新授权")
+                        val rootIndex = path.indexOf(rootId)
+                        if (rootIndex < 0 || path.size - 1 <= rootIndex)
+                            throw IllegalStateException("目录不在授权范围内")
+                        reply.success(DocumentsContract.buildDocumentUriUsingTree(uri, path[path.size - 2]).toString())
+                    } else {
+                        throw IllegalStateException("无法读取上级目录，请重新选择目录")
+                    }
+                } catch (error: Exception) { reply.error("document-parent", error.message, null) }
+            }
+            "documentStat", "documentCreate", "documentRename", "documentDelete", "documentWrite" -> background(result) { reply ->
+                try {
+                    val ops=DocumentOperations(context); val uri=call.argument<String>("uri").orEmpty()
+                    reply.success(when(call.method) {
+                        "documentStat" -> ops.stat(uri)
+                        "documentCreate" -> ops.create(uri,call.argument<String>("name").orEmpty(),call.argument<Boolean>("folder")==true)
+                        "documentRename" -> ops.rename(uri,call.argument<String>("name").orEmpty())
+                        "documentDelete" -> { ops.delete(uri); null }
+                        else -> { ops.write(uri,call.argument<String>("source").orEmpty()) { cancelled.contains(call.argument<String>("key").orEmpty()) }; null }
+                    })
+                } catch(error: Exception) { reply.error("document-operation",error.message,null) }
+            }
+            "smbCancel" -> { NativeSmb.cancel(call.argument<String>("key").orEmpty()); result.success(null) }
+            "smb" -> background(result) { reply ->
+                try { @Suppress("UNCHECKED_CAST") val args = call.arguments as Map<String, Any?>
+                    reply.success(NativeSmb.execute(args))
+                } catch(error: Exception) { reply.error("smb-operation", error.message, null) }
+            }
             "createLocalDirectory" -> background(result) { reply ->
                 try { reply.success(DocumentOperations(context).directory(requireNotNull(call.argument<String>("target")), call.argument<String>("path").orEmpty())) }
                 catch(error: Exception) { reply.error("directory-operation", error.message, null) }

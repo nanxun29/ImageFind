@@ -27,6 +27,7 @@ class VideoRecord {
     this.imageFormat = "",
     this.previewUrl,
     this.sizeBytes = 0,
+    this.updatedAt = '',
     this.videoBitrate = 0,
     this.containerBitrate = 0,
     this.codec = '',
@@ -51,6 +52,7 @@ class VideoRecord {
   bool get isImage => mediaType == "image";
   final String id;
   final String title;
+  final String updatedAt;
   final int durationMs;
   final int sizeBytes, videoBitrate, containerBitrate;
   final String codec;
@@ -84,6 +86,7 @@ class VideoRecord {
       previewUrl: json['preview_url']?.toString(),
       durationMs: _asInt(json['duration_ms']),
       sizeBytes: _asInt(json['size_bytes']),
+      updatedAt: '${json['updated_at'] ?? json['created_at'] ?? ''}',
       videoBitrate: _asInt(json['video_bitrate_bps']),
       containerBitrate: _asInt(json['container_bitrate_bps']),
       codec: '${json['codec'] ?? ''}',
@@ -129,6 +132,7 @@ class VideoRecord {
     'preview_url': previewUrl,
     'duration_ms': isImage ? null : durationMs,
     'size_bytes': sizeBytes,
+    'updated_at': updatedAt,
     'video_bitrate_bps': videoBitrate,
     'container_bitrate_bps': containerBitrate,
     'codec': codec,
@@ -194,12 +198,15 @@ class CollectionRecord {
     this.description = '',
     this.videoCount = 0,
     this.thumbnailUrl,
+    this.createdAt = '',
+    this.updatedAt = '',
   });
   final String id;
   final String name;
   final String description;
   final int videoCount;
   final String? thumbnailUrl;
+  final String createdAt, updatedAt;
   factory CollectionRecord.fromJson(Map<String, dynamic> json) =>
       CollectionRecord(
         id: '${json['id'] ?? ''}',
@@ -207,6 +214,8 @@ class CollectionRecord {
         description: '${json['description'] ?? ''}',
         videoCount: _asInt(json['video_count']),
         thumbnailUrl: json['thumbnail_url']?.toString(),
+        createdAt: '${json['created_at'] ?? ''}',
+        updatedAt: '${json['updated_at'] ?? ''}',
       );
 }
 

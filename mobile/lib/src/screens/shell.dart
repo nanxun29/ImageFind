@@ -245,13 +245,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('添加到 ImageFind', style: sheetContext.text.titleLarge),
-          const SizedBox(height: 6),
-          Text(
-            '选择视频文件、创建服务器下载，或管理媒体来源。',
-            style: sheetContext.text.bodyMedium?.copyWith(
-              color: sheetContext.colors.onSurfaceVariant,
-            ),
-          ),
+
           const SizedBox(height: 18),
           GroupSurface(
             children: [
@@ -268,7 +262,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
                 AppListTile(
                   icon: Icons.file_open_outlined,
                   title: '从文件管理器上传',
-                  subtitle: '长按可多选',
+
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(
@@ -280,7 +274,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
                 AppListTile(
                   icon: Icons.photo_library_outlined,
                   title: '相册兼容选择',
-                  subtitle: '隐私相册未显示时尝试此入口',
+
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(
@@ -292,7 +286,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
                 AppListTile(
                   icon: Icons.folder_copy_outlined,
                   title: '从文件夹上传',
-                  subtitle: '包含子文件夹，保留目录结构',
+
                   onTap: () {
                     Navigator.pop(sheetContext);
                     unawaited(_startFolderUpload(context, ref));
@@ -301,7 +295,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
               AppListTile(
                 icon: Icons.link_rounded,
                 title: '从链接下载',
-                subtitle: '由 NAS 后台下载',
+
                 onTap: () {
                   Navigator.pop(sheetContext);
                   context.push('/manage/transfers');
@@ -310,7 +304,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
               AppListTile(
                 icon: Icons.dns_outlined,
                 title: '管理数据源',
-                subtitle: '本地目录、WebDAV 与 AList',
+
                 onTap: () {
                   Navigator.pop(sheetContext);
                   context.push('/manage/sources');
@@ -324,6 +318,16 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
   );
 }
 
+Future<void> uploadIntoPage(
+  BuildContext context,
+  WidgetRef ref,
+  Map<String, dynamic> target,
+) => _startDeviceUpload(
+  context,
+  ref,
+  targetContext: Map<String, dynamic>.from(target),
+);
+
 /// Target first, then files.
 ///
 /// Picking used to happen before the target was known, which meant the device
@@ -335,6 +339,7 @@ Future<void> _startDeviceUpload(
   bool fromFiles = false,
   bool compatible = false,
   List<Map<String, dynamic>>? shared,
+  Map<String, dynamic> targetContext = const {},
 }) async {
   final target = await _resolveUploadTarget(context, ref);
   if (target == null || !context.mounted) return;
@@ -381,6 +386,7 @@ Future<void> _startDeviceUpload(
           candidates,
           sourceId: target.sourceId,
           conflict: target.conflict,
+          target: targetContext,
         );
     if (!context.mounted) return;
     showMessage(
@@ -467,12 +473,7 @@ Future<List<PlatformFile>?> _pickVideos(BuildContext context) async {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             const SizedBox(width: 14),
-            Expanded(
-              child: Text(
-                '正在读取所选视频…\n首次选择大文件时，系统会先在本机建立一份副本，请耐心等待。',
-                style: context.text.bodySmall,
-              ),
-            ),
+            Expanded(child: Text('正在读取所选视频…', style: context.text.bodySmall)),
           ],
         ),
       ),
@@ -559,15 +560,7 @@ Future<_UploadTarget?> _chooseUploadTarget(
               padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
               child: Text('上传到', style: sheetContext.text.titleLarge),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
-              child: Text(
-                '先确认目标，再选择视频；大文件在本机的首次副本可能耗时较久。',
-                style: sheetContext.text.bodySmall?.copyWith(
-                  color: sheetContext.colors.onSurfaceVariant,
-                ),
-              ),
-            ),
+
             for (final source in sources)
               AppListTile(
                 icon: sourceId == '${source['id']}'

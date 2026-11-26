@@ -386,6 +386,29 @@ class UploadStore {
     return Directory('${support.path}${Platform.pathSeparator}upload_queue');
   }
 
+  Future<File> _contextFile(String key) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(key))
+      throw ArgumentError('Invalid task key');
+    final directory = Directory('${(await root()).path}/targets');
+    await directory.create(recursive: true);
+    return File('${directory.path}/$key.json');
+  }
+
+  Future<void> saveTarget(String key, Map<String, dynamic> target) async {
+    final file = await _contextFile(key);
+    final pending = File('${file.path}.part');
+    await pending.writeAsString(jsonEncode(target), flush: true);
+    await pending.rename(file.path);
+  }
+
+  Future<Map<String, dynamic>> targetFor(String key) async {
+    final file = await _contextFile(key);
+    if (!await file.exists()) return {};
+    return Map<String, dynamic>.from(
+      jsonDecode(await file.readAsString()) as Map,
+    );
+  }
+
   Future<List<UploadEntry>> queue() => _database.uploadQueue();
 
   Future<List<UploadEntry>> resumable() => _database.resumableUploads();
@@ -457,6 +480,8 @@ class UploadStore {
     );
     await _database.removeUpload(key);
     await discardPayload(key);
+    final target = await _contextFile(key);
+    if (await target.exists()) await target.delete();
     final hash = await _hashRecord(key);
     if (await hash.exists()) await hash.delete();
   }
@@ -524,7 +549,8 @@ class UploadStore {
             '${(await root()).path}${Platform.pathSeparator}',
           ))
         continue;
-      if (!const {'failed', 'paused'}.contains(row.status)) continue;
+      // Never expire the only resumable copy of a paused or failed task.
+      if (row.status != 'cancelled') continue;
       if (row.updatedAt.isAfter(cutoff)) continue;
       await discardPayload(row.key);
       await patch(
@@ -600,6 +626,9 @@ class UploadStore {
   }
 
   Future<ReadableDocument> openReadable(String path) async {
+    if (path.trim().isEmpty || path.startsWith('/proc/self/fd/')) {
+      throw FileSystemException('上传来源句柄已失效，需要重新打开原文件', path);
+    }
     if (!path.startsWith('content://')) {
       return ReadableDocument(path, await File(path).length(), () async {});
     }

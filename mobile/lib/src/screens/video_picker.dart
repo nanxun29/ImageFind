@@ -91,7 +91,7 @@ class _VideoPickerState extends State<_VideoPicker> {
     try {
       final rows = await widget.api.getList(
         widget.collectionId == null
-            ? 'videos'
+            ? 'media'
             : 'collections/${widget.collectionId}/unassigned-videos',
         query: {
           'unassigned_only': widget.unassignedOnly,
@@ -99,6 +99,7 @@ class _VideoPickerState extends State<_VideoPicker> {
           'limit': 24,
           'offset': _rows.length,
           'sort': 'added',
+          'media_type': 'all',
         },
       );
       if (!mounted || generation != _generation) return;
@@ -123,7 +124,7 @@ class _VideoPickerState extends State<_VideoPicker> {
             children: [
               Expanded(
                 child: Text(
-                  widget.unassignedOnly ? '添加未归属视频' : '选择视频',
+                  widget.unassignedOnly ? '添加未归属媒体' : '选择媒体',
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
@@ -148,7 +149,7 @@ class _VideoPickerState extends State<_VideoPicker> {
                   )
                 : null,
             prefixIcon: const Icon(Icons.search),
-            hintText: '搜索视频',
+            hintText: '搜索图片或视频',
           ),
           onChanged: (_) {
             _debounce?.cancel();
@@ -163,7 +164,7 @@ class _VideoPickerState extends State<_VideoPicker> {
       if (widget.unassignedOnly)
         const Padding(
           padding: EdgeInsets.all(8),
-          child: Text('仅显示尚未加入任何合集的视频'),
+          child: Text('仅显示尚未加入任何合集的媒体'),
         ),
       Expanded(
         child: ListView.builder(
@@ -192,7 +193,7 @@ class _VideoPickerState extends State<_VideoPicker> {
               return Padding(
                 padding: const EdgeInsets.all(20),
                 child: Center(
-                  child: Text(_rows.isEmpty ? '没有符合条件的视频' : '已显示全部'),
+                  child: Text(_rows.isEmpty ? '没有符合条件的媒体' : '已显示全部'),
                 ),
               );
             }
@@ -269,8 +270,9 @@ class _VideoPickerState extends State<_VideoPicker> {
 Future<void> addUnassignedVideos(
   BuildContext context,
   ImageFindApi api,
-  String collectionId,
-) async {
+  String collectionId, {
+  String? parentId,
+}) async {
   final selection = await pickLibraryVideos(
     context,
     api,
@@ -283,6 +285,7 @@ Future<void> addUnassignedVideos(
           'video_ids': selection.map((v) => v.id).toList(),
           'append': true,
           'unassigned_only': true,
+          'parent_id': parentId,
         },
       );
       api.catalogMemory.invalidate(
@@ -297,5 +300,5 @@ Future<void> addUnassignedVideos(
   if (selection != null && context.mounted)
     ScaffoldMessenger.of(
       context,
-    ).showSnackBar(SnackBar(content: Text('已添加 ${selection.length} 部视频')));
+    ).showSnackBar(SnackBar(content: Text('已添加 ${selection.length} 项媒体')));
 }

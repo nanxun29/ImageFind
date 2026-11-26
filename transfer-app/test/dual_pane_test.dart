@@ -68,8 +68,10 @@ void main() {
   });
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    final font = Platform.environment['IMAGEFIND_TEST_FONT'];
-    if (font != null) {
+    final font =
+        Platform.environment['IMAGEFIND_TEST_FONT'] ??
+        '${Platform.environment['SystemRoot']}/Fonts/msyh.ttc';
+    if (await File(font).exists()) {
       final data = await File(font).readAsBytes();
       await (FontLoader(
         'Roboto',
@@ -129,13 +131,112 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('本机视频.mp4'), findsOneWidget);
       expect(find.text('云端视频.mp4'), findsOneWidget);
-      await tester.tap(find.text('本机视频.mp4'));
+      await tester.longPress(find.text('本机视频.mp4'));
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('上传到另一栏 ·'));
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('云端视频.mp4'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
       expect(chosen!.single['uri'], 'content://local/v');
       expect(destination!['collection_id'], 'a');
       expect(destination!['source_local'], true);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+  testWidgets(
+    'back clears selection before leaving the active directory and persists history',
+    (tester) async {
+      final key = GlobalKey<DualPaneBrowserState>();
+      Widget browser() => MaterialApp(
+        home: Scaffold(
+          body: DualPaneBrowser(
+            key: key,
+            api: TestApi(),
+            sourceId: 'source',
+            onSetup: () {},
+            onDestinationChanged: (_) {},
+            onCollectionOperation: (_) async {},
+            onTransfer: (_, _, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpWidget(browser());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旅行合集'));
+      await tester.pumpAndSettle();
+      final state = key.currentState!, p = key.currentState!.panes[1];
+      state.active = 1;
+      p.selected.add('item-v');
+      await state.handleBack();
+      await tester.pumpAndSettle();
+      expect(p.selected, isEmpty);
+      expect(p.collection, 'a');
+      await state.persist();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(browser());
+      await tester.pumpAndSettle();
+      key.currentState!.active = 1;
+      expect(key.currentState!.panes[1].history, isNotEmpty);
+      await key.currentState!.handleBack();
+      await tester.pumpAndSettle();
+      expect(key.currentState!.panes[1].collection, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a provider without parent lookup can still browse and does not exit on back',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('imagefind/saf'), (
+            call,
+          ) async {
+            if (call.method == 'isSupported') return true;
+            if (call.method == 'pickDirectory')
+              return 'content://provider/root';
+            if (call.method == 'directoryName') return 'provider';
+            if (call.method == 'documentParent')
+              throw PlatformException(
+                code: 'unsupported',
+                message: 'provider cannot resolve parent',
+              );
+            if (call.method == 'browseDirectory')
+              return [
+                {
+                  'uri': 'content://provider/file',
+                  'kind': 'file',
+                  'name': 'readable.txt',
+                },
+              ];
+            return null;
+          });
+      final key = GlobalKey<DualPaneBrowserState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DualPaneBrowser(
+              key: key,
+              api: TestApi(),
+              sourceId: 'source',
+              onSetup: () {},
+              onDestinationChanged: (_) {},
+              onCollectionOperation: (_) async {},
+              onTransfer: (_, _, _) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('授权本机目录'));
+      await tester.pumpAndSettle();
+      expect(find.text('readable.txt'), findsOneWidget);
+      key.currentState!.active = 0;
+      expect(key.currentState!.canHandleBack, true);
+      await key.currentState!.handleBack();
+      await tester.pumpAndSettle();
+      expect(find.text('readable.txt'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

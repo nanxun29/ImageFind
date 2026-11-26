@@ -97,19 +97,23 @@ void main() {
       await tester.tap(find.text('旅行.rar'));
       await tester.pumpAndSettle();
       expect(find.text('notes.txt'), findsOneWidget);
-      await tester.tap(find.byTooltip('选择 albums'));
+      await tester.longPress(find.text('albums'));
       await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('解压复制'));
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('目标'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
       expect(selected!.single['archive_path'], 'albums');
       expect(destination!['uri'], 'content://right');
       expect(move, false);
       await tester.tap(find.text('albums'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('photo.heic'));
+      await tester.longPress(find.text('photo.heic'));
       await tester.pumpAndSettle();
       final cut = tester.widget<OutlinedButton>(
-        find.widgetWithText(OutlinedButton, '此压缩包仅支持复制'),
+        find.widgetWithText(OutlinedButton, '剪切'),
       );
       expect(cut.onPressed, isNull);
       final state = tester.state<DualPaneBrowserState>(
@@ -117,7 +121,11 @@ void main() {
       );
       expect(state.panes[0].selected, {'albums/photo.heic'});
       expect(state.panes[1].local, true);
-      await tester.tap(find.textContaining('解压复制'));
+      await tester.tap(find.text('复制'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('目标'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('粘贴'));
       await tester.pumpAndSettle();
       expect(selected!.single['archive_path'], 'albums/photo.heic');
       expect(destination!['uri'], 'content://right');

@@ -1,3 +1,6 @@
+import 'file_worker.dart';
+import 'file_provider.dart';
+import 'extracted_files.dart';
 import 'media_types.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -32,6 +35,8 @@ const successfulTransferStates = {'completed', 'registered', 'deduplicated'};
 
 bool clearableTransferHistory(Map<String, dynamic> row) {
   if (row['history_hidden'] == true) return false;
+  if (row['file_parent'] != null && row['file_group_completed'] != true)
+    return false;
   if (row['archive_parent'] != null && row['archive_group_completed'] != true)
     return false;
   final status = row['status'];
@@ -69,11 +74,44 @@ Future<void> startTransferWorker() async {
   await workerChannel.invokeMethod<dynamic>('ready');
 }
 
+const resumeBlockLabels = {
+  'system_login': '请先登录 ImageFind',
+  'server': '需连接任务原服务器',
+  'cloud_login': '请先登录移动云盘',
+  'cloud_account': '需切换任务所属云盘账号',
+  'binding': '任务原绑定信息不完整，需核对原媒体库目录',
+};
+String canonicalTaskServer(Object? value) {
+  final uri = Uri.tryParse('${value ?? ''}'.trim());
+  if (uri == null ||
+      !{'http', 'https'}.contains(uri.scheme) ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment)
+    return '';
+  var path = uri.path.replaceFirst(RegExp(r'/+$'), '');
+  if (path.endsWith('/api/v1'))
+    path = path.substring(0, path.length - 7);
+  else if (path.endsWith('/api'))
+    path = path.substring(0, path.length - 4);
+  final standardPort = uri.scheme == 'https' ? 443 : 80;
+  return Uri(
+    scheme: uri.scheme,
+    host: uri.host.toLowerCase(),
+    port: uri.hasPort && uri.port != standardPort ? uri.port : null,
+    path: path,
+  ).toString();
+}
+
+String _identity(Object? value) => '${value ?? ''}'.trim();
+
 class TransferWorker {
   TransferWorker(this.store);
   final QueueStore store;
   final api = TransferApi();
   Map<String, dynamic> config = {};
+  String cloudAccount = '';
   final running = <String, UploadCancellationToken>{};
   final cloudClients = <String, Cloud139>{};
   final stager = PlatformDocumentStager();
@@ -88,6 +126,7 @@ class TransferWorker {
   DateTime lastMediaPoll = DateTime(2000);
   Future<void> initialize() async {
     await reload();
+    recoverPausedResumes();
     for (final row in store.all()) {
       if (successfulTransferStates.contains(row['status'])) {
         clearSuccessfulTransferError(row);
@@ -102,6 +141,16 @@ class TransferWorker {
       const Duration(seconds: 1),
       (_) => unawaited(tick()),
     );
+  }
+
+  void recoverPausedResumes() {
+    for (final row in store.all()) {
+      if (row['status'] != 'paused' || row.remove('resume_pending') != true)
+        continue;
+      row['status'] = 'queued';
+      row.remove('retry_at');
+      store.put(row);
+    }
   }
 
   Future<void> stopRunning() async {
@@ -123,23 +172,128 @@ class TransferWorker {
           )
           as Map,
     );
-    if (nextApi.root != api.root ||
-        nextConfig['binding_id'] != config['binding_id'])
+    String nextCloudAccount = '';
+    final savedCloud = await storedMap('transfer_cloud');
+    try {
+      nextCloudAccount = Cloud139.accountFromAuthorization(
+        '${savedCloud['authorization'] ?? ''}',
+      );
+    } catch (_) {
+      /* Missing or invalid credentials need a cloud login, not an account switch. */
+    }
+    if (canonicalTaskServer(nextApi.root) != canonicalTaskServer(api.root) ||
+        nextCloudAccount != cloudAccount)
       await stopRunning();
     api.root = nextApi.root;
     api.session = nextApi.session;
     config = nextConfig;
+    cloudAccount = nextCloudAccount;
     switching = false;
   }
 
-  bool owned(Map<String, dynamic> row) =>
-      row['kind'] == 'local' ||
-      (row['kind'] == 'archive' && row['target_local'] == true) ||
-      row['server'] == api.root &&
-          row['source_id'] == config['source_id'] &&
-          row['cloud_root_id'] == config['cloud_root_id'] &&
-          row['cloud_account'] == config['cloud_account'];
+  bool independentFile(Map<String, dynamic> row) =>
+      (row['kind'] == 'file' || row['kind'] == 'archive') &&
+      ((row['file_target'] as Map?)?['connection_id'] != null ||
+          (row['file_target'] as Map?)?['local'] == true);
+
+  String? ownershipIssue(Map<String, dynamic> row) {
+    if (independentFile(row) ||
+        row['kind'] == 'local' ||
+        row['kind'] == 'archive' && row['target_local'] == true)
+      return null;
+    final currentServer = canonicalTaskServer(api.root);
+    if (currentServer.isEmpty) return 'system_login';
+    if (canonicalTaskServer(row['server']) != currentServer) return 'server';
+    // Collection operations only need the ImageFind session, not a selected cloud library.
+    if (row['kind'] == 'collection') return null;
+    if (cloudAccount.isEmpty) return 'cloud_login';
+    if (_identity(row['cloud_account']).isEmpty) return 'binding';
+    if (_identity(row['cloud_account']) != cloudAccount) return 'cloud_account';
+    if (_identity(row['source_id']).isEmpty ||
+        _identity(row['cloud_root_id']).isEmpty ||
+        row['kind'] != 'download' &&
+            _identity(row['binding_id']).isEmpty &&
+            row['registration_id'] == null)
+      return 'binding';
+    return null;
+  }
+
+  bool owned(Map<String, dynamic> row) => ownershipIssue(row) == null;
+
+  Map<String, dynamic>? repairLegacyTask(String id, [Set<String>? visiting]) {
+    final row = store.get(id);
+    if (row == null) return null;
+    final seen = visiting ?? <String>{};
+    if (!seen.add(id)) return row;
+    var changed = false;
+    const fields = [
+      'binding_id',
+      'source_id',
+      'cloud_root_id',
+      'cloud_account',
+    ];
+    for (final field in fields) {
+      if (row[field] != null &&
+          _identity(row[field]).isNotEmpty &&
+          row[field] != _identity(row[field])) {
+        row[field] = _identity(row[field]);
+        changed = true;
+      }
+    }
+    // A persisted parent is evidence for child context; never adopt another task's destination.
+    final parentId = row['archive_parent'] ?? row['file_parent'];
+    final parent = parentId == null
+        ? null
+        : repairLegacyTask('$parentId', seen);
+    if (parent != null &&
+        canonicalTaskServer(parent['server']) ==
+            canonicalTaskServer(api.root) &&
+        owned(parent)) {
+      for (final field in ['server', ...fields]) {
+        if (_identity(row[field]).isEmpty &&
+            _identity(parent[field]).isNotEmpty) {
+          row[field] = parent[field];
+          changed = true;
+        }
+      }
+    }
+    // Missing legacy fields can only be filled from the exact original binding UUID on this server.
+    if (_identity(row['binding_id']).isNotEmpty &&
+        _identity(row['binding_id']) == _identity(config['binding_id']) &&
+        canonicalTaskServer(row['server']).isNotEmpty &&
+        canonicalTaskServer(row['server']) == canonicalTaskServer(api.root) &&
+        cloudAccount.isNotEmpty &&
+        cloudAccount == _identity(config['cloud_account'])) {
+      final consistent = fields.every(
+        (f) =>
+            _identity(row[f]).isEmpty ||
+            _identity(row[f]) == _identity(config[f]),
+      );
+      if (consistent) {
+        for (final field in fields) {
+          if (_identity(row[field]).isEmpty &&
+              _identity(config[field]).isNotEmpty) {
+            row[field] = _identity(config[field]);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) store.put(row);
+    return row;
+  }
+
   String? blocked(Map<String, dynamic> row) {
+    if (independentFile(row)) {
+      final network =
+          (row['file_source'] as Map?)?['local'] != true ||
+          (row['file_source'] as Map?)?['connection_id'] != null ||
+          (row['file_target'] as Map?)?['connection_id'] != null;
+      if (!network) return null;
+      if (!connected) return 'offline';
+      if (!wifi && row['cellular'] != true) return 'waiting_wifi';
+      return null;
+    }
     if (row['kind'] == 'local' ||
         (row['kind'] == 'archive' && row['target_local'] == true))
       return null;
@@ -178,7 +332,8 @@ class TransferWorker {
       }
     }
     if (method == 'bind' ||
-        (method == 'command' && args['action'] == 'refresh'))
+        (method == 'command' &&
+            {'refresh', 'resumeAll', 'resume'}.contains(args['action'])))
       await reload();
     if (method == 'command') {
       final action = args['action'];
@@ -195,7 +350,8 @@ class TransferWorker {
             'status': 'queued',
             'done': 0,
           });
-          if (row['kind'] != 'local' &&
+          if (!independentFile(row) &&
+              row['kind'] != 'local' &&
               !(row['kind'] == 'archive' && row['target_local'] == true) &&
               (config['binding_id'] == null || api.root.isEmpty))
             throw StateError('请先完成库目录绑定');
@@ -247,9 +403,49 @@ class TransferWorker {
           store.put(row);
           running[row['id']]?.cancel();
         }
+      } else if (action == 'resumeAll') {
+        final keys = (args['keys'] as List?)?.toSet();
+        final candidates = store
+            .all()
+            .where(
+              (r) =>
+                  r['status'] == 'paused' &&
+                  (keys == null || keys.contains(r['id'])),
+            )
+            .map((r) => '${r['id']}')
+            .toList();
+        for (final id in candidates) {
+          await resumeTask(id);
+        }
+        var skipped = 0, resumed = 0;
+        final reasons = <String, int>{};
+        for (final id in candidates) {
+          final row = store.get(id);
+          if (row == null) continue;
+          if (row['status'] != 'paused' || row['resume_pending'] == true) {
+            resumed++;
+            continue;
+          }
+          final reason = ownershipIssue(row);
+          if (reason != null) {
+            skipped++;
+            reasons.update(reason, (n) => n + 1, ifAbsent: () => 1);
+          }
+        }
+        await tick();
+        await publish();
+        return {
+          'skipped': skipped,
+          'resumed': resumed,
+          'blocked_reasons': reasons,
+        };
       } else if (action == 'pauseAll' || action == 'cancelAll') {
+        final keys = (args['keys'] as List?)?.toSet();
         for (final row in store.all()) {
-          if (!terminalStates.contains(row['status']))
+          if (keys != null && !keys.contains(row['id'])) continue;
+          if (!terminalStates.contains(row['status']) &&
+              (action != 'pauseAll' ||
+                  !{'paused', 'failed'}.contains(row['status'])))
             await change(row, action == 'pauseAll' ? 'paused' : 'cancelled');
         }
       } else if (action == 'sessionLost') {
@@ -257,6 +453,7 @@ class TransferWorker {
         api.root = '';
         api.session = {};
         config = {};
+        cloudAccount = '';
         switching = false;
       } else if (args['key'] != null) {
         final row = store.get('${args['key']}');
@@ -271,22 +468,8 @@ class TransferWorker {
           }
           if (action == 'pause') await change(row, 'paused');
           if (action == 'cancel') await change(row, 'cancelled');
-          if (action == 'resume' && !terminalStates.contains(row['status'])) {
-            if (row['kind'] == 'archive') {
-              for (final child in store.all().where(
-                (c) =>
-                    c['archive_parent'] == row['id'] &&
-                    {'failed', 'paused'}.contains(c['status']),
-              )) {
-                child['status'] = 'queued';
-                child.remove('error');
-                store.put(child);
-              }
-            }
-            row['status'] = 'queued';
-            row.remove('error');
-            store.put(row);
-          }
+          if (action == 'resume')
+            await resumeTask(row['id'] as String, retryFailed: true);
           if (action == 'cellular') {
             row['cellular'] = args['allowed'] == true;
             store.put(row);
@@ -298,8 +481,72 @@ class TransferWorker {
     return null;
   }
 
+  Future<void> resumeTask(String id, {bool retryFailed = false}) async {
+    final row = repairLegacyTask(id);
+    if (row == null ||
+        !(row['status'] == 'paused' ||
+            retryFailed && row['status'] == 'failed'))
+      return;
+    final issue = ownershipIssue(row);
+    if (issue != null) {
+      row['resume_block_code'] = issue;
+      row['resume_block_reason'] = resumeBlockLabels[issue];
+      store.put(row);
+      return;
+    }
+    row.remove('resume_block_code');
+    row.remove('resume_block_reason');
+    if ({'archive', 'file'}.contains(row['kind'])) {
+      for (final child in store.all().where(
+        (c) => c['archive_parent'] == id || c['file_parent'] == id,
+      )) {
+        await resumeTask(child['id'] as String, retryFailed: retryFailed);
+      }
+    }
+    row.remove('error');
+    row.remove('retry_at');
+    if (running.containsKey(id)) {
+      row['resume_pending'] = true;
+    } else {
+      row.remove('resume_pending');
+      row['status'] = 'queued';
+    }
+    store.put(row);
+  }
+
+  Future<void> finishRun(String id, UploadCancellationToken token) async {
+    if (!identical(running[id], token)) return;
+    running.remove(id);
+    final latest = store.get(id);
+    if (latest != null &&
+        latest['status'] == 'paused' &&
+        latest.remove('resume_pending') == true) {
+      latest['status'] = 'queued';
+      latest.remove('error');
+      latest.remove('retry_at');
+      store.put(latest);
+    }
+    if (!closed) {
+      await publish();
+      unawaited(tick());
+    }
+  }
+
   Future<void> change(Map<String, dynamic> row, String status) async {
     if (status == 'cancelled' && row['promoted'] == true) return;
+    if ({'archive', 'file'}.contains(row['kind']) &&
+        {'paused', 'cancelled'}.contains(status)) {
+      for (final child in store.all().where(
+        (c) =>
+            (c['archive_parent'] == row['id'] ||
+                c['file_parent'] == row['id']) &&
+            !terminalStates.contains(c['status']) &&
+            (status != 'paused' || c['status'] != 'failed'),
+      )) {
+        await change(child, status);
+      }
+    }
+    row.remove('resume_pending');
     row['status'] = status;
     store.put(row);
     running[row['id']]?.cancel();
@@ -317,10 +564,11 @@ class TransferWorker {
       {'registered', 'deduplicated'}.contains(row['status_before_delete']);
 
   Future<void> deleteTask(Map<String, dynamic> row) async {
-    if (row['kind'] == 'archive') {
+    if ({'archive', 'file'}.contains(row['kind'])) {
       for (final child in store.all().where(
         (c) =>
-            c['archive_parent'] == row['id'] &&
+            (c['archive_parent'] == row['id'] ||
+                c['file_parent'] == row['id']) &&
             !terminalStates.contains(c['status']),
       )) {
         await change(child, 'cancelled');
@@ -357,6 +605,14 @@ class TransferWorker {
         },
       );
     }
+    if (row['kind'] == 'file' ||
+        row['kind'] == 'archive' && row['file_target'] != null) {
+      await FileTaskRunner(
+        store,
+        (r, s) => save(r, status: s),
+        api,
+      ).cleanup(row);
+    }
     final dir = await store.directory(row['id'] as String);
     if (row['kind'] == 'download' &&
         row['download_path'] != null &&
@@ -382,6 +638,15 @@ class TransferWorker {
   Future<void> cleanup(Map<String, dynamic> row) async {
     while (running.containsKey(row['id'])) {
       await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (row['kind'] == 'file' ||
+        row['kind'] == 'archive' && row['file_target'] != null) {
+      await FileTaskRunner(
+        store,
+        (r, s) => save(r, status: s),
+        api,
+      ).cleanup(row);
+      return;
     }
     if (!owned(row)) return;
     if (row['kind'] != 'upload') {
@@ -438,8 +703,17 @@ class TransferWorker {
         final reason = blocked(row);
         if (reason != null) {
           row['status'] = reason;
+          final issue = ownershipIssue(row);
+          if (issue != null) {
+            row['resume_block_code'] = issue;
+            row['resume_block_reason'] = resumeBlockLabels[issue];
+          }
           store.put(row);
           continue;
+        }
+        if (row.remove('resume_block_code') != null) {
+          row.remove('resume_block_reason');
+          store.put(row);
         }
         if ((row['retry_at'] as int? ?? 0) >
             DateTime.now().millisecondsSinceEpoch)
@@ -555,6 +829,18 @@ class TransferWorker {
       row['delete_local'] = latest['delete_local'];
       row['status_before_delete'] = latest['status_before_delete'];
     }
+    if (latest['resume_pending'] == true && latest['status'] == 'paused') {
+      row['resume_pending'] = true;
+    } else {
+      row.remove('resume_pending');
+    }
+    for (final field in ['resume_block_code', 'resume_block_reason']) {
+      if (latest.containsKey(field)) {
+        row[field] = latest[field];
+      } else {
+        row.remove(field);
+      }
+    }
     row['cellular'] = latest['cellular'] ?? row['cellular'];
     clearSuccessfulTransferError(row);
     store.put(row);
@@ -567,6 +853,14 @@ class TransferWorker {
     Cloud139? provider;
     Timer? heartbeat;
     try {
+      if (row['kind'] == 'file') {
+        await FileTaskRunner(
+          store,
+          (r, s) => save(r, status: s),
+          api,
+        ).run(row, token);
+        return;
+      }
       if (row['kind'] == 'archive') {
         await runArchive(row, token);
         return;
@@ -611,7 +905,11 @@ class TransferWorker {
       File? source;
       if (row['cipher_sha'] == null && row['promoted'] != true) {
         save(row, status: 'preparing');
-        if (row['local_path'] == null) {
+        final previousPath = row['local_path']?.toString() ?? '';
+        if (previousPath.isEmpty ||
+            previousPath.startsWith('/proc/self/fd/') ||
+            !await File(previousPath).exists()) {
+          row.remove('plain_sha');
           token.onCancel(() {
             unawaited(stager.cancel(row['id'] as String));
           });
@@ -850,6 +1148,15 @@ class TransferWorker {
       } else if (token.isCancelled)
         save(row, status: blocked(row) ?? 'waiting_system');
       else {
+        row['failure_stage'] = row['status'];
+        row['error_kind'] =
+            error is FileSystemException || error is DocumentStageException
+            ? 'source'
+            : error is SocketException || error is DioException
+            ? 'network'
+            : error is PlatformException
+            ? 'permission'
+            : 'operation';
         row['error'] = errorMessage(error);
         row['speed'] = 0;
         final retryable =
@@ -891,8 +1198,7 @@ class TransferWorker {
       heartbeat?.cancel();
       provider?.close();
       cloudClients.remove(row['id']);
-      running.remove(row['id']);
-      if (!closed) await publish();
+      await finishRun(row['id'] as String, token);
     }
   }
 

@@ -30,6 +30,8 @@ def conn():
         CREATE TABLE collection_videos(collection_id TEXT REFERENCES collections(id) ON DELETE CASCADE,
           video_id TEXT,position INTEGER,added_at TEXT,PRIMARY KEY(collection_id,video_id));
         CREATE TABLE collection_tags(collection_id TEXT,tag_id TEXT,created_at TEXT);
+        CREATE TABLE collection_covers(target_id TEXT PRIMARY KEY,collection_id TEXT,
+          group_id TEXT,path TEXT,version TEXT,pending_version TEXT);
         CREATE TABLE video_metadata(video_id TEXT PRIMARY KEY,series TEXT,updated_at TEXT);
         INSERT INTO videos VALUES('v',1000),('w',2000);
         INSERT INTO collections(id,name) VALUES('a','A'),('b','B'),('c','C');

@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib, io, json, tarfile, zipfile, sys, tomllib, subprocess, re
+import hashlib, io, json, tarfile, zipfile, sys, tomllib, subprocess, re, os
 
 root = Path(__file__).resolve().parents[1]
 package = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / 'dist/imagefind-0.5.6000000-x86_64.fpk'
@@ -15,7 +15,7 @@ with tarfile.open(package, 'r:gz') as outer:
         name = 'cmd/' + file.name
         assert outer.extractfile(name).read() == file.read_bytes(), name
         assert outer.getmember(name).mode & 0o111, name
-        subprocess.run(['bash', '-n'], input=outer.extractfile(name).read(), check=True, capture_output=True)
+        subprocess.run([os.environ.get('IMAGEFIND_BASH', 'bash'), '-n'], input=outer.extractfile(name).read(), check=True, capture_output=True)
     with tarfile.open(fileobj=io.BytesIO(outer.extractfile('app.tgz').read()),mode='r:gz') as app:
         names = app.getnames()
         assert not any(n.startswith(('data/','models/','cache/','postgresql/')) for n in names)

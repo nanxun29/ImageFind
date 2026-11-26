@@ -1,5 +1,6 @@
+import 'file_connections_screen.dart';
 import 'media_types.dart';
-import 'worker.dart' show clearableTransferHistory;
+import 'worker.dart' show clearableTransferHistory, resumeBlockLabels;
 import 'dual_pane.dart';
 import 'task_order.dart';
 import 'transfer_awake.dart';
@@ -43,6 +44,10 @@ String bytes(num size) {
 }
 
 const statusLabels = {
+  'enumerating': '读取所选目录',
+  'file_waiting': '等待媒体入库与校验',
+  'committing': '提交目标文件',
+  'deleting_source': '删除已校验来源',
   'archive_extracting': '解压所选内容',
   'archive_waiting': '等待包内文件上传和校验',
   'archive_rebuilding': '重建并校验压缩包',
@@ -119,6 +124,7 @@ class _TransferHomeState extends State<TransferHome> {
               .map((e) => Map<String, dynamic>.from(e as Map))
               .toList(),
         );
+        paneKey.currentState?.reconcileClipboard(tasks);
         final batch = deletionBatch;
         if (batch != null) {
           final remaining = tasks
@@ -205,9 +211,9 @@ class _TransferHomeState extends State<TransferHome> {
       notice = '任务恢复失败，可重试';
     }
     if (!mounted) return;
-    if (binding.isEmpty) tab = 2;
+    // Local and network file management are available without a system login.
     setState(() {});
-    unawaited(validateConnections());
+    if (api.root.isNotEmpty) unawaited(validateConnections());
   }
 
   String connectionError(Object error) {
@@ -707,11 +713,13 @@ class _TransferHomeState extends State<TransferHome> {
               Text(
                 '${summary?['files'] ?? 0} 个文件 · ${bytes((summary?['size'] as num?) ?? 0)}',
               ),
-              if (destination['local'] != true)
+              if (destination['local'] != true &&
+                  destination['connection_id'] == null)
                 Text(
                   '导入 ${summary?['media'] ?? 0} 个媒体，跳过 ${summary?['skipped'] ?? 0} 个其他文件',
                 ),
               if (destination['local'] != true &&
+                  destination['connection_id'] == null &&
                   (summary?['skipped'] as num? ?? 0) > 0)
                 ExpansionTile(
                   title: const Text('查看跳过项'),
@@ -722,7 +730,8 @@ class _TransferHomeState extends State<TransferHome> {
                   ],
                 ),
               Text(
-                destination['local'] == true
+                (destination['local'] == true ||
+                        destination['connection_id'] != null)
                     ? '保留所有普通文件和空目录。'
                     : '仅导入图片和视频；其他文件保留在原包。',
               ),
@@ -765,6 +774,8 @@ class _TransferHomeState extends State<TransferHome> {
             'archive_id': source['archive_id'],
             'archive_paths': rows.map((r) => r['archive_path']).toList(),
             'target_local': destination['local'] == true,
+            if (destination['connection_id'] != null)
+              'file_target': destination,
             'target_uri': destination['uri'],
             'collection_id': destination['collection_id'],
             'collection_parent_id': destination['parent_id'],
@@ -862,184 +873,268 @@ class _TransferHomeState extends State<TransferHome> {
     await paneKey.currentState?.refresh();
   }
 
+  Future<void> chooseUpload() async {
+    final type = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.video_file_outlined),
+              title: const Text('从文件选择'),
+              onTap: () => Navigator.pop(context, 'files'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('从相册选择'),
+              onTap: () => Navigator.pop(context, 'gallery'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_outlined),
+              title: const Text('相册兼容选择'),
+              subtitle: const Text('隐私相册未显示时尝试'),
+              onTap: () => Navigator.pop(context, 'compatible'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: const Text('上传整个文件夹'),
+              subtitle: const Text('保留视频所在的目录结构'),
+              onTap: () => Navigator.pop(context, 'folder'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (type != null)
+      await perform(
+        () => addUploads(
+          type == 'folder',
+          fromFiles: type == 'files',
+          compatible: type == 'compatible',
+        ),
+      );
+  }
+
+  Future<void> queueAction(String action, {List<String>? keys}) async {
+    final result = await host.invokeMapMethod<String, dynamic>('command', {
+      'action': action,
+      'keys': ?keys,
+    });
+    await host.invokeMethod<void>('schedule');
+    if (mounted && (result?['skipped'] as num? ?? 0) > 0) {
+      final reasons = Map<String, dynamic>.from(
+        result?['blocked_reasons'] as Map? ?? {},
+      );
+      final detail = reasons.entries
+          .map(
+            (entry) =>
+                '${resumeBlockLabels[entry.key] ?? '恢复受阻'} ${entry.value} 个',
+          )
+          .join('；');
+      setState(
+        () => notice =
+            '已恢复 ${result?['resumed'] ?? 0} 个，${result?['skipped']} 个待处理${detail.isEmpty ? '，请查看任务详情' : '：$detail'}',
+      );
+    } else if (mounted && action == 'resumeAll') {
+      setState(
+        () => notice = (result?['resumed'] as num? ?? 0) > 0
+            ? '已恢复 ${result!['resumed']} 个任务'
+            : '没有可恢复的暂停任务',
+      );
+    }
+  }
+
+  bool get hasHomeBack =>
+      tab != 0 ||
+      selectingTasks ||
+      (paneKey.currentState?.canHandleBack ?? true);
+
+  Future<void> homeBack() async {
+    if (busy) return;
+    if (selectingTasks) {
+      setState(() {
+        selectingTasks = false;
+        selectedTasks.clear();
+      });
+    } else if (tab != 0) {
+      setState(() => tab = 0);
+    } else {
+      await paneKey.currentState?.handleBack();
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(['文件', '传输', '设置'][tab]),
-      actions: [
-        if (tab == 0)
-          IconButton(
-            tooltip: '保留的本地文件',
-            icon: const Icon(Icons.download_done),
-            onPressed: () => perform(retainedDownloads),
-          ),
-        if (tab == 0 && binding.isNotEmpty)
-          IconButton(
-            onPressed: busy ? null : () => perform(newDirectory),
-            tooltip: '新建云端分组',
-            icon: const Icon(Icons.create_new_folder_outlined),
-          ),
-        if (tab != 2)
-          IconButton(
-            onPressed: busy
-                ? null
-                : () => perform(() async {
-                    await command('refresh');
-                    if (tab == 0) await paneKey.currentState?.refresh();
-                  }),
-            tooltip: '刷新',
-            icon: const Icon(Icons.refresh),
-          ),
-      ],
-    ),
-    body: SharedVideoInbox(
-      onImport: (rows) async {
-        if (binding.isEmpty) {
-          setState(() => tab = 2);
-          throw StateError('请先设置连接，再重新分享视频');
-        }
-        await addUploads(
-          false,
-          supplied: rows
-              .map(
-                (r) => FolderVideo(
-                  uri: '${r['uri']}',
-                  name: '${r['name']}',
-                  sizeBytes: (r['size'] as num?)?.toInt() ?? 0,
-                  relativePath: '',
-                ),
-              )
-              .toList(),
-        );
-      },
-      child: Column(
-        children: [
-          if (busy) const LinearProgressIndicator(),
-          if (notice != null)
-            MaterialBanner(
-              content: Text(notice!),
-              actions: [
-                TextButton(
-                  onPressed: () => setState(() => notice = null),
-                  child: const Text('关闭'),
-                ),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !hasHomeBack,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(homeBack());
+    },
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(['文件', '传输', '设置'][tab]),
+        actions: [
+          if (tab == 0 && binding.isNotEmpty)
+            IconButton(
+              tooltip: '上传媒体',
+              icon: const Icon(Icons.upload_outlined),
+              onPressed: busy ? null : chooseUpload,
+            ),
+          if (tab == 0)
+            PopupMenuButton<String>(
+              tooltip: '文件操作',
+              onSelected: (value) => perform(
+                value == 'retained' ? retainedDownloads : newDirectory,
+              ),
+              itemBuilder: (_) => [
+                const PopupMenuItem(value: 'retained', child: Text('保留的本地文件')),
+                if (binding.isNotEmpty)
+                  const PopupMenuItem(
+                    value: 'directory',
+                    child: Text('新建云端分组'),
+                  ),
               ],
             ),
-          Expanded(
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: tab == 0 ? double.infinity : 680,
-                ),
-                child: IndexedStack(
-                  index: tab,
-                  children: [
-                    DualPaneBrowser(
-                      key: paneKey,
-                      api: api,
-                      sourceId: '${binding['source_id'] ?? ''}',
-                      onSetup: () => setState(() => tab = 2),
-                      onDestinationChanged: (location) {
-                        collectionId = location['collection_id'] as String?;
-                        parentId = location['parent_id'] as String?;
-                        path = '${location['label'] ?? ''}';
-                      },
-                      onCollectionOperation: (operation) async {
-                        await command(
-                          'add',
-                          extra: {
-                            'tasks': [
-                              {
-                                'id': taskId(),
-                                'kind': 'collection',
-                                'name':
-                                    '${operation['action'] == 'move' ? '移动' : '复制'} ${(operation['item_ids'] as List).length} 项合集内容',
-                                'size': 0,
-                                'operation': operation,
-                                'cellular': cellular,
-                              },
-                            ],
-                          },
-                        );
-                        await host.invokeMethod<void>('schedule');
-                        if (mounted) setState(() => tab = 1);
-                      },
-                      onTransfer: paneTransfer,
-                    ),
-                    taskPage(),
-                    settingsPage(),
-                  ],
+          if (tab != 2)
+            IconButton(
+              onPressed: busy
+                  ? null
+                  : () => perform(() async {
+                      await command('refresh');
+                      if (tab == 0) await paneKey.currentState?.refresh();
+                    }),
+              tooltip: '刷新',
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
+      ),
+      body: SharedVideoInbox(
+        onImport: (rows) async {
+          if (binding.isEmpty) {
+            setState(() => tab = 2);
+            throw StateError('请先设置连接，再重新分享视频');
+          }
+          await addUploads(
+            false,
+            supplied: rows
+                .map(
+                  (r) => FolderVideo(
+                    uri: '${r['uri']}',
+                    name: '${r['name']}',
+                    sizeBytes: (r['size'] as num?)?.toInt() ?? 0,
+                    relativePath: '',
+                  ),
+                )
+                .toList(),
+          );
+        },
+        child: Column(
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            if (notice != null)
+              MaterialBanner(
+                content: Text(notice!),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() => notice = null),
+                    child: const Text('关闭'),
+                  ),
+                ],
+              ),
+            Expanded(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: tab == 0 ? double.infinity : 680,
+                  ),
+                  child: IndexedStack(
+                    index: tab,
+                    children: [
+                      DualPaneBrowser(
+                        key: paneKey,
+                        api: api,
+                        sourceId: '${binding['source_id'] ?? ''}',
+                        onSetup: () => setState(() => tab = 2),
+                        onBackStateChanged: () {
+                          if (mounted) setState(() {});
+                        },
+                        onDestinationChanged: (location) {
+                          collectionId = location['collection_id'] as String?;
+                          parentId = location['parent_id'] as String?;
+                          path = '${location['label'] ?? ''}';
+                        },
+                        onCollectionOperation: (operation) async {
+                          await command(
+                            'add',
+                            extra: {
+                              'tasks': [
+                                {
+                                  'id': taskId(),
+                                  'kind': 'collection',
+                                  'name':
+                                      '${operation['action'] == 'move' ? '移动' : '复制'} ${(operation['item_ids'] as List).length} 项合集内容',
+                                  'size': 0,
+                                  'operation': operation,
+                                  'cellular': cellular,
+                                },
+                              ],
+                            },
+                          );
+                          await host.invokeMethod<void>('schedule');
+                          if (mounted) setState(() => tab = 1);
+                        },
+                        onFileOperation: (operation) async {
+                          final id = taskId();
+                          await command(
+                            'add',
+                            extra: {
+                              'tasks': [
+                                {
+                                  'id': id,
+                                  'kind': 'file',
+                                  'name':
+                                      '${(operation['file_entries'] as List).length} 项文件',
+                                  'size': 0,
+                                  'cellular': cellular,
+                                  ...operation,
+                                },
+                              ],
+                            },
+                          );
+                          await host.invokeMethod<void>('schedule');
+                          if (mounted) setState(() => tab = 1);
+                          return id;
+                        },
+                        onTransfer: paneTransfer,
+                      ),
+                      taskPage(),
+                      settingsPage(),
+                    ],
+                  ),
                 ),
               ),
             ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (i) => setState(() => tab = i),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.folder_outlined),
+            selectedIcon: Icon(Icons.folder),
+            label: '文件',
+          ),
+          NavigationDestination(icon: Icon(Icons.swap_vert), label: '传输'),
+          NavigationDestination(
+            icon: Icon(Icons.settings_outlined),
+            label: '设置',
           ),
         ],
       ),
-    ),
-    floatingActionButton: tab == 0 && binding.isNotEmpty
-        ? FloatingActionButton.extended(
-            onPressed: busy
-                ? null
-                : () async {
-                    final type = await showModalBottomSheet<String>(
-                      context: context,
-                      showDragHandle: true,
-                      builder: (context) => SafeArea(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ListTile(
-                              leading: const Icon(Icons.video_file_outlined),
-                              title: const Text('从文件选择'),
-                              onTap: () => Navigator.pop(context, 'files'),
-                            ),
-                            ListTile(
-                              leading: const Icon(Icons.photo_library_outlined),
-                              title: const Text('从相册选择'),
-                              onTap: () => Navigator.pop(context, 'gallery'),
-                            ),
-                            ListTile(
-                              leading: const Icon(Icons.photo_outlined),
-                              title: const Text('相册兼容选择'),
-                              subtitle: const Text('隐私相册未显示时尝试'),
-                              onTap: () => Navigator.pop(context, 'compatible'),
-                            ),
-                            ListTile(
-                              leading: const Icon(Icons.folder_outlined),
-                              title: const Text('上传整个文件夹'),
-                              subtitle: const Text('保留视频所在的目录结构'),
-                              onTap: () => Navigator.pop(context, 'folder'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                    if (type != null)
-                      await perform(
-                        () => addUploads(
-                          type == 'folder',
-                          fromFiles: type == 'files',
-                          compatible: type == 'compatible',
-                        ),
-                      );
-                  },
-            icon: const Icon(Icons.upload),
-            label: const Text('上传媒体'),
-          )
-        : null,
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: tab,
-      onDestinationSelected: (i) => setState(() => tab = i),
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.folder_outlined),
-          selectedIcon: Icon(Icons.folder),
-          label: '文件',
-        ),
-        NavigationDestination(icon: Icon(Icons.swap_vert), label: '传输'),
-        NavigationDestination(icon: Icon(Icons.settings_outlined), label: '设置'),
-      ],
     ),
   );
   Widget filePage() {
@@ -1387,385 +1482,537 @@ class _TransferHomeState extends State<TransferHome> {
       });
   }
 
+  final expandedTaskDetails = <String>{};
+  final expandedTaskGroups = <String>{};
+  bool matchesTask(Map<String, dynamic> task, String filter) {
+    final done = {
+      'completed',
+      'registered',
+      'deduplicated',
+      'cancelled',
+    }.contains(task['status']);
+    final attention =
+        {
+          'failed',
+          'paused',
+          'login_required',
+          'waiting_wifi',
+          'offline',
+        }.contains(task['status']) ||
+        task['organization_error'] != null;
+    return filter == 'all' ||
+        filter == 'done' && done && !attention ||
+        filter == 'attention' && attention ||
+        filter == 'active' && !done && !attention;
+  }
+
+  String? parentTask(Map<String, dynamic> t) =>
+      (t['archive_parent'] ?? t['file_parent']) as String?;
   Widget taskPage() {
-    final tasks = orderedTasks(this.tasks).where((task) {
-      final status = task['status'];
-      final completed = {
+    final all = orderedTasks(tasks);
+    final ids = all.map((t) => t['id']).toSet();
+    final roots = all.where((t) => !ids.contains(parentTask(t))).toList();
+    List<Map<String, dynamic>> children(Map<String, dynamic> t) =>
+        all.where((c) => parentTask(c) == t['id']).toList();
+    bool visible(Map<String, dynamic> t, String filter) =>
+        matchesTask(t, filter) ||
+        children(t).any((c) => matchesTask(c, filter));
+    final filtered = roots.where((t) => visible(t, taskFilter)).toList();
+    final history = all
+        .where(clearableTransferHistory)
+        .map((t) => '${t['id']}')
+        .toList();
+    final paused = all.any((t) => t['status'] == 'paused');
+    final pausable = all.any(
+      (t) => !{
+        'paused',
+        'failed',
         'completed',
         'registered',
         'deduplicated',
         'cancelled',
-      }.contains(status);
-      final attention =
-          {
-            'failed',
-            'paused',
-            'login_required',
-            'waiting_wifi',
-            'offline',
-          }.contains(status) ||
-          task['organization_error'] != null;
-      return taskFilter == 'all' ||
-          (taskFilter == 'done' && completed && !attention) ||
-          (taskFilter == 'attention' && attention) ||
-          (taskFilter == 'active' && !completed && !attention);
-    }).toList();
-    final history = tasks
-        .where(clearableTransferHistory)
-        .map((row) => row['id'] as String)
-        .toList();
-    if (this.tasks.isEmpty)
-      return empty(Icons.swap_vert, '还没有传输任务', '从文件页传输图片、视频或压缩包中的文件。');
+        'deleting',
+      }.contains(t['status']),
+    );
+    final visibleRows = <Map<String, dynamic>>[];
+    for (final root in filtered) {
+      visibleRows.add(root);
+      if (expandedTaskGroups.contains(root['id']))
+        visibleRows.addAll(
+          children(root).where((t) => matchesTask(t, taskFilter)),
+        );
+    }
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 4,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
             children: [
-              for (final filter in const {
+              Expanded(
+                child: Text(
+                  selectingTasks
+                      ? '已选 ${selectedTasks.length} 项'
+                      : '${filtered.length} 项任务',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (selectingTasks) ...[
+                IconButton(
+                  tooltip: '全选',
+                  icon: const Icon(Icons.select_all),
+                  onPressed: () => setState(
+                    () => selectedTasks.addAll(
+                      visibleRows
+                          .where((t) => t['status'] != 'deleting')
+                          .map((t) => '${t['id']}'),
+                    ),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: '批量操作',
+                  onSelected: (action) => perform(() async {
+                    if (action == 'delete') {
+                      await deleteTasks(selectedTasks.toList());
+                    } else {
+                      await queueAction(action, keys: selectedTasks.toList());
+                    }
+                  }),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'pauseAll',
+                      enabled: selectedTasks.isNotEmpty,
+                      child: const Text('暂停所选'),
+                    ),
+                    PopupMenuItem(
+                      value: 'resumeAll',
+                      enabled: selectedTasks.isNotEmpty,
+                      child: const Text('恢复所选'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      enabled: selectedTasks.isNotEmpty,
+                      child: const Text('删除所选'),
+                    ),
+                  ],
+                ),
+                IconButton(
+                  tooltip: '退出选择',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() {
+                    selectingTasks = false;
+                    selectedTasks.clear();
+                  }),
+                ),
+              ] else ...[
+                TextButton.icon(
+                  onPressed: busy || !(paused || pausable)
+                      ? null
+                      : () => perform(
+                          () => queueAction(paused ? 'resumeAll' : 'pauseAll'),
+                        ),
+                  icon: Icon(paused ? Icons.play_arrow : Icons.pause),
+                  label: Text(paused ? '全部恢复' : '全部暂停'),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: '传输操作',
+                  onSelected: (action) {
+                    if (action == 'select') {
+                      setState(() => selectingTasks = true);
+                    } else if (action == 'clear') {
+                      perform(() => clearHistory(history));
+                    } else {
+                      perform(() => queueAction('pauseAll'));
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem(value: 'select', child: Text('选择任务')),
+                    if (paused && pausable)
+                      const PopupMenuItem(value: 'pause', child: Text('全部暂停')),
+                    if (history.isNotEmpty)
+                      const PopupMenuItem(value: 'clear', child: Text('清空历史')),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              for (final entry in const {
                 'all': '全部',
                 'active': '进行中',
                 'attention': '待处理',
                 'done': '已完成',
               }.entries)
-                ChoiceChip(
-                  label: Text(filter.value),
-                  selected: taskFilter == filter.key,
-                  onSelected: (_) => setState(() {
-                    taskFilter = filter.key;
-                    selectedTasks.clear();
-                  }),
-                ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                '${tasks.length} 项任务',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              if (selectingTasks) ...[
-                TextButton(
-                  onPressed: () => setState(() {
-                    selectedTasks.clear();
-                    selectedTasks.addAll(
-                      tasks
-                          .where((t) => t['status'] != 'deleting')
-                          .map((t) => '${t['id']}'),
-                    );
-                  }),
-                  child: const Text('全选'),
-                ),
-                TextButton(
-                  onPressed: selectedTasks.isEmpty
-                      ? null
-                      : () =>
-                            perform(() => deleteTasks(selectedTasks.toList())),
-                  child: Text('删除(${selectedTasks.length})'),
-                ),
-              ],
-              TextButton(
-                onPressed: () => setState(() {
-                  selectingTasks = !selectingTasks;
-                  selectedTasks.clear();
-                }),
-                child: Text(selectingTasks ? '取消选择' : '选择'),
-              ),
-              if (!selectingTasks && history.isNotEmpty)
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => perform(() => clearHistory(history)),
-                  child: const Text('清空历史'),
-                ),
-              if (!selectingTasks)
-                TextButton.icon(
-                  onPressed: () => perform(() => command('pauseAll')),
-                  icon: const Icon(Icons.pause),
-                  label: const Text('全部暂停'),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    label: Text(
+                      '${entry.value} ${roots.where((t) => visible(t, entry.key)).length}',
+                    ),
+                    selected: taskFilter == entry.key,
+                    onSelected: (_) => setState(() {
+                      taskFilter = entry.key;
+                      selectedTasks.clear();
+                    }),
+                  ),
                 ),
             ],
           ),
         ),
         Expanded(
-          child: ListView.separated(
-            itemCount: tasks.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, i) {
-              final task = tasks[i], status = '${tasks[i]['status']}';
-              final size = task['size'] as num? ?? 0,
-                  done = task['done'] as num? ?? 0;
-              final finished = {
-                'registered',
-                'completed',
-                'deduplicated',
-                'cancelled',
-                'deleting',
-              }.contains(status);
-              return Padding(
-                key: ValueKey(task['id']),
-                padding: const EdgeInsets.fromLTRB(16, 16, 8, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (task['result_message'] != null)
-                      Text('${task['result_message']}'),
-                    Row(
-                      children: [
-                        if (selectingTasks)
-                          Checkbox(
-                            value: selectedTasks.contains('${task['id']}'),
-                            onChanged: status == 'deleting'
-                                ? null
-                                : (checked) => setState(() {
-                                    if (checked == true) {
-                                      selectedTasks.add('${task['id']}');
-                                    } else {
-                                      selectedTasks.remove('${task['id']}');
-                                    }
-                                  }),
-                          ),
-                        Icon(
-                          task['kind'] == 'local'
-                              ? Icons.copy
-                              : task['kind'] == 'upload'
-                              ? Icons.upload
-                              : Icons.download,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            '${task['name']}',
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                        ),
-                        if (task['result_message'] != null)
-                          const SizedBox(width: 4),
-                        if (status != 'deleting')
-                          PopupMenuButton<String>(
-                            tooltip: '任务操作',
-                            onSelected: (action) => perform(() async {
-                              if (action == 'archivePassword') {
-                                final controller = TextEditingController();
-                                final password = await showDialog<String>(
-                                  context: context,
-                                  builder: (context) => AlertDialog(
-                                    title: const Text('修改解压密码'),
-                                    content: TextField(
-                                      controller: controller,
-                                      obscureText: true,
-                                      enableSuggestions: false,
-                                      autocorrect: false,
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () => Navigator.pop(context),
-                                        child: const Text('取消'),
-                                      ),
-                                      FilledButton(
-                                        onPressed: () => Navigator.pop(
-                                          context,
-                                          controller.text,
-                                        ),
-                                        child: const Text('保存并重试'),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                                controller.dispose();
-                                if (password != null) {
-                                  await TransferApi.storage.write(
-                                    key:
-                                        'archive_password:${task['archive_id']}',
-                                    value: password,
-                                  );
-                                  await command(
-                                    'resume',
-                                    extra: {'key': task['id']},
-                                  );
-                                  await host.invokeMethod<void>('schedule');
-                                }
-                                return;
-                              }
-                              if (action == 'target') {
-                                await documents.resolveSupport();
-                                final uri = await documents.pickDirectory();
-                                if (uri != null)
-                                  await command(
-                                    'target',
-                                    extra: {'key': task['id'], 'target': uri},
-                                  );
-                                await host.invokeMethod<void>('schedule');
-                                return;
-                              }
-                              if (action == 'organize') {
-                                await chooseTaskDestination(task);
-                                return;
-                              }
-                              if (action == 'delete') {
-                                await deleteTasks(['${task['id']}']);
-                                return;
-                              }
-                              if (action == 'export') {
-                                await export(task);
-                                return;
-                              }
-                              await command(
-                                action,
-                                extra: {
-                                  'key': task['id'],
-                                  if (action == 'cellular')
-                                    'allowed': task['cellular'] != true,
-                                },
-                              );
-                              if (action == 'resume' || action == 'cellular')
-                                await host.invokeMethod<void>('schedule');
-                            }),
-                            itemBuilder: (_) => [
-                              if (task['kind'] == 'archive' &&
-                                  {'failed', 'paused'}.contains(status))
-                                const PopupMenuItem(
-                                  value: 'archivePassword',
-                                  child: Text('修改解压密码'),
+          child: visibleRows.isEmpty
+              ? Center(child: Text(tasks.isEmpty ? '还没有传输任务' : '没有符合条件的任务'))
+              : ListView.separated(
+                  itemCount: visibleRows.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final task = visibleRows[i],
+                        nested = ids.contains(parentTask(visibleRows[i]));
+                    final childRows = children(task);
+                    return Padding(
+                      padding: EdgeInsets.only(left: nested ? 20 : 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          taskRow(task),
+                          if (childRows.isNotEmpty)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                icon: Icon(
+                                  expandedTaskGroups.contains(task['id'])
+                                      ? Icons.expand_less
+                                      : Icons.expand_more,
                                 ),
-                              if (task['target_uri'] != null &&
-                                  {'failed', 'paused'}.contains(status))
-                                const PopupMenuItem(
-                                  value: 'target',
-                                  child: Text('重新选择目标目录'),
-                                ),
-                              if (task['registration_id'] != null &&
-                                  task['kind'] == 'upload')
-                                const PopupMenuItem(
-                                  value: 'organize',
-                                  child: Text('重新选择合集归属'),
-                                ),
-                              const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('删除任务'),
+                                label: Text('${childRows.length} 个子任务'),
+                                onPressed: () => setState(() {
+                                  if (!expandedTaskGroups.add('${task['id']}'))
+                                    expandedTaskGroups.remove('${task['id']}');
+                                }),
                               ),
-                              if (!finished)
-                                PopupMenuItem(
-                                  value: {'paused', 'failed'}.contains(status)
-                                      ? 'resume'
-                                      : 'pause',
-                                  child: Text(
-                                    {'paused', 'failed'}.contains(status)
-                                        ? '继续 / 重试'
-                                        : '暂停',
-                                  ),
-                                ),
-                              if (!finished)
-                                PopupMenuItem(
-                                  value: 'cellular',
-                                  child: Text(
-                                    task['cellular'] == true
-                                        ? '仅 Wi-Fi'
-                                        : '允许移动数据',
-                                  ),
-                                ),
-                              if (!finished && task['promoted'] != true)
-                                const PopupMenuItem(
-                                  value: 'cancel',
-                                  child: Text('取消'),
-                                ),
-                              if (status == 'completed' &&
-                                  task['kind'] == 'download')
-                                const PopupMenuItem(
-                                  value: 'export',
-                                  child: Text('保存到手机目录'),
-                                ),
-                            ],
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      status == 'completed' && task['kind'] == 'local'
-                          ? '本机操作已完成'
-                          : status == 'completed' &&
-                                task['kind'] == 'collection'
-                          ? '合集整理已完成'
-                          : statusLabels[status] ?? status,
-                    ),
-                    if (status == 'registered')
-                      Text(
-                        '系统解析：${task['media_status'] ?? '等待扫描'}',
-                        style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
                       ),
-                    if (task['destination_label'] != null)
-                      Text('所属目录：${task['destination_label']}'),
-                    if (task['organization_status'] == 'completed' &&
-                        task['collection_id'] != null)
-                      const Text('已归入合集'),
-                    if (task['organization_status'] == 'pending' &&
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget taskRow(Map<String, dynamic> task) {
+    final status = '${task['status']}';
+    final size = task['size'] as num? ?? 0, done = task['done'] as num? ?? 0;
+    final finished = {
+      'registered',
+      'completed',
+      'deduplicated',
+      'cancelled',
+      'deleting',
+    }.contains(status);
+    return Padding(
+      key: ValueKey(task['id']),
+      padding: const EdgeInsets.fromLTRB(16, 16, 8, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (task['result_message'] != null) Text('${task['result_message']}'),
+          Row(
+            children: [
+              if (selectingTasks)
+                Checkbox(
+                  value: selectedTasks.contains('${task['id']}'),
+                  onChanged: status == 'deleting'
+                      ? null
+                      : (checked) => setState(() {
+                          if (checked == true) {
+                            selectedTasks.add('${task['id']}');
+                          } else {
+                            selectedTasks.remove('${task['id']}');
+                          }
+                        }),
+                ),
+              Icon(
+                task['kind'] == 'local'
+                    ? Icons.copy
+                    : task['kind'] == 'upload'
+                    ? Icons.upload
+                    : Icons.download,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  '${task['name']}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (task['result_message'] != null) const SizedBox(width: 4),
+              if (!finished)
+                IconButton(
+                  tooltip: status == 'failed'
+                      ? '重试'
+                      : status == 'paused'
+                      ? '恢复'
+                      : '暂停',
+                  icon: Icon(
+                    {'paused', 'failed'}.contains(status)
+                        ? Icons.play_arrow
+                        : Icons.pause,
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => perform(() async {
+                          await command(
+                            {'paused', 'failed'}.contains(status)
+                                ? 'resume'
+                                : 'pause',
+                            extra: {'key': task['id']},
+                          );
+                          await host.invokeMethod<void>('schedule');
+                        }),
+                ),
+              if (status != 'deleting')
+                PopupMenuButton<String>(
+                  tooltip: '任务操作',
+                  onSelected: (action) => perform(() async {
+                    if (action == 'archivePassword') {
+                      final controller = TextEditingController();
+                      final password = await showDialog<String>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: const Text('修改解压密码'),
+                          content: TextField(
+                            controller: controller,
+                            obscureText: true,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: const Text('取消'),
+                            ),
+                            FilledButton(
+                              onPressed: () =>
+                                  Navigator.pop(context, controller.text),
+                              child: const Text('保存并重试'),
+                            ),
+                          ],
+                        ),
+                      );
+                      controller.dispose();
+                      if (password != null) {
+                        await TransferApi.storage.write(
+                          key: 'archive_password:${task['archive_id']}',
+                          value: password,
+                        );
+                        await command('resume', extra: {'key': task['id']});
+                        await host.invokeMethod<void>('schedule');
+                      }
+                      return;
+                    }
+                    if (action == 'target') {
+                      await documents.resolveSupport();
+                      final uri = await documents.pickDirectory();
+                      if (uri != null)
+                        await command(
+                          'target',
+                          extra: {'key': task['id'], 'target': uri},
+                        );
+                      await host.invokeMethod<void>('schedule');
+                      return;
+                    }
+                    if (action == 'organize') {
+                      await chooseTaskDestination(task);
+                      return;
+                    }
+                    if (action == 'delete') {
+                      await deleteTasks(['${task['id']}']);
+                      return;
+                    }
+                    if (action == 'export') {
+                      await export(task);
+                      return;
+                    }
+                    await command(
+                      action,
+                      extra: {
+                        'key': task['id'],
+                        if (action == 'cellular')
+                          'allowed': task['cellular'] != true,
+                      },
+                    );
+                    if (action == 'resume' || action == 'cellular')
+                      await host.invokeMethod<void>('schedule');
+                  }),
+                  itemBuilder: (_) => [
+                    if (task['kind'] == 'archive' &&
+                        {'failed', 'paused'}.contains(status))
+                      const PopupMenuItem(
+                        value: 'archivePassword',
+                        child: Text('修改解压密码'),
+                      ),
+                    if (task['target_uri'] != null &&
+                        {'failed', 'paused'}.contains(status))
+                      const PopupMenuItem(
+                        value: 'target',
+                        child: Text('重新选择目标目录'),
+                      ),
+                    if (task['registration_id'] != null &&
                         task['kind'] == 'upload')
-                      const Text('等待入库或归属确认'),
-                    if (task['organization_error'] != null)
-                      Text('${task['organization_error']}'),
-                    if (task['existing_path'] != null)
-                      Text('已有位置：${task['existing_path']}'),
+                      const PopupMenuItem(
+                        value: 'organize',
+                        child: Text('重新选择合集归属'),
+                      ),
+                    const PopupMenuItem(value: 'delete', child: Text('删除任务')),
                     if (!finished)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: LinearProgressIndicator(
-                          value:
-                              {
-                                'copying',
-                                'exporting',
-                                'organizing',
-                              }.contains(status)
-                              ? null
-                              : status == 'encrypting'
-                              ? (task['preparation_progress'] as num?)
-                                    ?.toDouble()
-                              : size > 0
-                              ? (done / size).clamp(0, 1).toDouble()
-                              : null,
-                        ),
-                      ),
-                    if (task['kind'] != 'collection')
-                      Text(
-                        '${bytes(done)} / ${bytes(size)}${{'uploading', 'downloading'}.contains(status) && (task['speed'] as num? ?? 0) > 0 && DateTime.now().millisecondsSinceEpoch - (task['speed_sample_at'] as num? ?? 0) < 3000 ? ' · ${transferSpeedLabel(task['speed'] as num, done, size)}' : ''}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    if (task['kind'] == 'collection' &&
-                        task['operation_result'] is Map)
-                      Text(
-                        '已完成 ${(task['operation_result']['completed'] as List).length} 项 · 跳过 ${(task['operation_result']['skipped'] as List).length} 项',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    if (task['error'] != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
+                      PopupMenuItem(
+                        value: {'paused', 'failed'}.contains(status)
+                            ? 'resume'
+                            : 'pause',
                         child: Text(
-                          '${task['error']}',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
+                          {'paused', 'failed'}.contains(status)
+                              ? '继续 / 重试'
+                              : '暂停',
                         ),
+                      ),
+                    if (!finished)
+                      PopupMenuItem(
+                        value: 'cellular',
+                        child: Text(
+                          task['cellular'] == true ? '仅 Wi-Fi' : '允许移动数据',
+                        ),
+                      ),
+                    if (!finished && task['promoted'] != true)
+                      const PopupMenuItem(value: 'cancel', child: Text('取消')),
+                    if (status == 'completed' && task['kind'] == 'download')
+                      const PopupMenuItem(
+                        value: 'export',
+                        child: Text('保存到手机目录'),
                       ),
                   ],
                 ),
-              );
-            },
+            ],
           ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          Text(
+            status == 'completed' && task['kind'] == 'local'
+                ? '本机操作已完成'
+                : status == 'completed' && task['kind'] == 'collection'
+                ? '合集整理已完成'
+                : status == 'login_required' &&
+                      task['resume_block_reason'] != null
+                ? '${task['resume_block_reason']}'
+                : statusLabels[status] ?? status,
+          ),
+          if (!finished)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: LinearProgressIndicator(
+                value: {'copying', 'exporting', 'organizing'}.contains(status)
+                    ? null
+                    : status == 'encrypting'
+                    ? (task['preparation_progress'] as num?)?.toDouble()
+                    : size > 0
+                    ? (done / size).clamp(0, 1).toDouble()
+                    : {
+                        'paused',
+                        'failed',
+                        'login_required',
+                        'waiting_wifi',
+                        'offline',
+                        'queued',
+                        'retrying',
+                        'waiting_system',
+                      }.contains(status)
+                    ? 0.0
+                    : null,
+              ),
+            ),
+          if (task['kind'] != 'collection')
+            Text(
+              '${bytes(done)} / ${bytes(size)}${{'uploading', 'downloading'}.contains(status) && (task['speed'] as num? ?? 0) > 0 && DateTime.now().millisecondsSinceEpoch - (task['speed_sample_at'] as num? ?? 0) < 3000 ? ' · ${transferSpeedLabel(task['speed'] as num, done, size)}' : ''}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (task['kind'] == 'collection' && task['operation_result'] is Map)
+            Text(
+              '已完成 ${(task['operation_result']['completed'] as List).length} 项 · 跳过 ${(task['operation_result']['skipped'] as List).length} 项',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (task['error'] != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '${task['failure_stage'] == null ? '' : '${statusLabels[task['failure_stage']] ?? task['failure_stage']}：'}${task['error']}',
+                maxLines: expandedTaskDetails.contains(task['id']) ? null : 2,
+                overflow: expandedTaskDetails.contains(task['id'])
+                    ? null
+                    : TextOverflow.ellipsis,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => setState(() {
+                if (!expandedTaskDetails.add('${task['id']}'))
+                  expandedTaskDetails.remove('${task['id']}');
+              }),
+              icon: Icon(
+                expandedTaskDetails.contains(task['id'])
+                    ? Icons.expand_less
+                    : Icons.expand_more,
+                size: 18,
+              ),
+              label: const Text('详情'),
+            ),
+          ),
+          if (expandedTaskDetails.contains(task['id'])) ...[
+            if (task['resume_block_reason'] != null)
+              Text('恢复受阻：${task['resume_block_reason']}'),
+            if (status == 'registered')
+              Text(
+                '系统解析：${task['media_status'] ?? '等待扫描'}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (task['destination_label'] != null)
+              Text('所属目录：${task['destination_label']}'),
+            if (task['organization_status'] == 'completed' &&
+                task['collection_id'] != null)
+              const Text('已归入合集'),
+            if (task['organization_status'] == 'pending' &&
+                task['kind'] == 'upload')
+              const Text('等待入库或归属确认'),
+            if (task['organization_error'] != null)
+              Text('${task['organization_error']}'),
+            if (task['existing_path'] != null)
+              Text('已有位置：${task['existing_path']}'),
+          ],
+        ],
+      ),
     );
   }
 
   Widget settingsPage() => ListView(
     padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
     children: [
+      ListTile(
+        leading: const Icon(Icons.dns_outlined),
+        title: const Text('网络连接'),
+        subtitle: const Text('WebDAV、SMB、SFTP'),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const FileConnectionsScreen()),
+        ),
+      ),
       const TransferAwakeTile(),
       ExpansionTile(
         key: const PageStorageKey('system-connection'),
@@ -1774,7 +2021,6 @@ class _TransferHomeState extends State<TransferHome> {
         subtitle: Text(systemConnection),
         tilePadding: EdgeInsets.zero,
         children: [
-          Text('系统：$systemConnection'),
           TextButton(
             onPressed: validating ? null : validateConnections,
             child: const Text('重试连接'),
@@ -1853,9 +2099,6 @@ class _TransferHomeState extends State<TransferHome> {
         ),
         tilePadding: EdgeInsets.zero,
         children: [
-          Text(
-            '移动云盘：$cloudConnection${cloudAccount.isEmpty ? '' : ' · $cloudAccount'}',
-          ),
           const SizedBox(height: 8),
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -1881,7 +2124,7 @@ class _TransferHomeState extends State<TransferHome> {
                 autocorrect: false,
                 decoration: const InputDecoration(
                   labelText: '网页请求中的 Basic 授权',
-                  helperText: '网页登录无法自动识别时使用',
+
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -1955,12 +2198,17 @@ class _TransferHomeState extends State<TransferHome> {
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('新任务允许移动数据'),
-        subtitle: const Text('默认仅使用 Wi-Fi，已有任务可单独修改'),
+        subtitle: const Text('新任务默认使用 Wi-Fi'),
         value: cellular,
         onChanged: (value) async {
           await host.invokeMethod<void>('setDefaultCellular', value);
           if (mounted) setState(() => cellular = value);
         },
+      ),
+      ListTile(
+        leading: const Icon(Icons.info_outline),
+        title: const Text('开源许可'),
+        onTap: () => showLicensePage(context: context),
       ),
       TextButton.icon(
         onPressed: busy
@@ -2075,7 +2323,7 @@ class _CloudDirectoryPickerState extends State<CloudDirectoryPicker> {
       children: [
         ListTile(
           title: Text(stack.last['name']!),
-          subtitle: const Text('选择系统数据源根路径对应的目录'),
+          subtitle: const Text('数据源对应目录'),
           leading: stack.length > 1
               ? IconButton(
                   tooltip: '上一级',

@@ -29,6 +29,7 @@ PATH_COLUMNS = {
     "frames": ("thumbnail_path",),
     "faces": ("thumbnail_path",),
     "video_covers": ("path",),
+    "collection_covers": ("path",),
     "query_images": ("path",),
 }
 

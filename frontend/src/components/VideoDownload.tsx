@@ -36,7 +36,7 @@ function DownloadOptions({video,onClose}:{video:DownloadVideo;onClose:()=>void})
     <fieldset disabled={busy||started&&!complete}><legend>下载线路</legend>{(['direct','proxy'] as const).map(value=><label key={value}><input type="radio" name="download-route" checked={route===value} onChange={()=>choose(value)}/>{value==='direct'?'直连':'服务端中转'}</label>)}</fieldset>
     <p>{route==='direct'?'文件直接从存储下载，加密文件在浏览器内解密。下载期间请保持此页面和弹窗打开。':'文件通过 ImageFind 服务器下载，会消耗服务器带宽。'}</p>
     {error&&<div role="alert"><p>{error}</p>{route==='direct'&&<button className="secondary" onClick={()=>choose('proxy')}>切换服务端中转</button>}</div>}
-    {complete?<p role="status">文件已传给浏览器，请查看浏览器下载记录。</p>:started?<p role="status">已开始下载，请查看浏览器下载记录。</p>:null}
+    {complete?<p role="status">文件已交给浏览器下载</p>:started?<p role="status">已开始下载</p>:null}
     <footer><button className="secondary" onClick={onClose}>{started&&!complete?'取消并关闭':'关闭'}</button>{(!started||!!error)&&<button className="primary" disabled={busy} onClick={()=>void start()}>{busy?'正在准备…':error?'重试下载':'开始下载'}</button>}</footer>
   </Sheet>;
 }

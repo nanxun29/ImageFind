@@ -252,6 +252,7 @@ String errorMessage(Object error) {
     if (error.response?.statusCode == 401) return '登录已失效，请重新登录';
     return '网络请求失败，请检查连接后重试';
   }
-  if (error is FileSystemException) return '无法读写本机文件，请检查空间和目录权限';
+  if (error is FileSystemException)
+    return error.message.isEmpty ? '无法读写文件，请检查空间、目录权限和连接状态' : error.message;
   return error.toString().replaceFirst('Bad state: ', '');
 }

@@ -1768,6 +1768,7 @@ def video_detail(
 
 COLLECTION_SELECT = (
     "SELECT c.id,c.name,c.description,c.cover_video_id,c.created_at,c.updated_at,"
+    "(SELECT cc.version FROM collection_covers cc WHERE cc.target_id=c.id) AS node_cover_version,"
     "(SELECT '/api/v1/videos/' || vc.video_id || '/cover?v=' || vc.version FROM "
     "video_covers vc WHERE vc.video_id=coalesce(c.cover_video_id,(SELECT "
     "ordered.video_id FROM collection_videos ordered WHERE "
@@ -1792,7 +1793,8 @@ def _collection_payload(row: sqlite3.Row) -> dict:
         "cover_video_id": row["cover_video_id"],
         "video_count": int(row["video_count"] or 0),
         "duration_ms": int(row["duration_ms"] or 0),
-        "thumbnail_url": row["custom_cover_url"]
+        "thumbnail_url": (f"/api/v1/collections/{row['id']}/cover?v={row['node_cover_version']}"
+                          if row['node_cover_version'] else None) or row["custom_cover_url"]
         or (f"/api/v1/frames/{row['frame_id']}/thumbnail" if row["frame_id"] else None),
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -1960,6 +1962,123 @@ def get_collection(
     attach(items)
     result["items"] = items
     return result
+
+
+@router.get('/v1/collections/{collection_id}/directory')
+def collection_directory(
+    collection_id: str,
+    app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)],
+    parent_id: str | None = None,
+    sort: Literal['default', 'name', 'added', 'updated'] = 'default',
+    descending: bool = False,
+    media_type: Literal['all', 'video', 'image'] = 'all',
+    cursor: str | None = None,
+    limit: int = Query(default=60, ge=1, le=100),
+):
+    from .collection_directory import directory
+    try:
+        with app.db.read() as conn:
+            result = directory(conn, collection_id, parent_id, sort, descending, media_type, cursor, limit)
+            result['collection'] = _collection_payload(_read_collection(conn, collection_id))
+        ids = [item['video_id'] for item in result['items'] if item['kind'] == 'video']
+        records = {
+            row['id']: row for row in videos(app, auth, video_ids=','.join(ids), limit=100, media_type='all')
+        } if ids else {}
+        for item in result['items']:
+            if item['kind'] == 'video':
+                item['video'] = records.get(item['video_id'])
+        return result
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get('/v1/collections/{collection_id}/cover/candidates')
+def collection_cover_candidates(
+    collection_id: str, app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)], group_id: str | None = None,
+    cursor: str | None = None, limit: int = Query(default=24, ge=1, le=48),
+):
+    from .collection_covers import CollectionCovers
+    try:
+        return CollectionCovers(app.covers).candidates(collection_id, group_id, cursor, limit)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get('/v1/collections/{collection_id}/cover/pending')
+def collection_cover_pending(
+    collection_id: str, app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)], group_id: str | None = None,
+):
+    from .collection_covers import CollectionCovers
+    with app.db.read() as conn:
+        try:
+            CollectionCovers.validate(conn, collection_id, group_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        row = conn.execute(
+            "SELECT j.id AS job_id,j.status,j.message,j.pause_reason FROM jobs j JOIN collection_covers c "
+            "ON c.pending_version=j.payload_json::jsonb->>'version' WHERE c.target_id=? "
+            "AND j.kind='set_video_cover' AND j.status IN ('queued','running') ORDER BY j.created_at DESC LIMIT 1",
+            (group_id or collection_id,),
+        ).fetchone()
+    return dict(row) if row else {}
+
+
+@router.post('/v1/collections/{collection_id}/cover', status_code=202)
+async def set_collection_cover(
+    collection_id: str, app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)],
+    group_id: str | None = None,
+    file: Annotated[UploadFile | None, File()] = None,
+    frame_id: Annotated[str | None, Form()] = None,
+):
+    from .collection_covers import CollectionCovers
+    from .covers import MAX_COVER_BYTES
+    try:
+        data = await file.read(MAX_COVER_BYTES + 1) if file else None
+        return await asyncio.to_thread(CollectionCovers(app.covers).submit, collection_id, group_id, data, frame_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.delete('/v1/collections/{collection_id}/cover', status_code=204)
+def restore_collection_cover(
+    collection_id: str, app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_auth)], group_id: str | None = None,
+):
+    from .collection_covers import CollectionCovers
+    try:
+        CollectionCovers(app.covers).restore(collection_id, group_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get('/v1/collections/{collection_id}/cover')
+def collection_cover_image(
+    collection_id: str, app: Annotated[Services, Depends(services)],
+    auth: Annotated[dict, Depends(require_media_auth)], group_id: str | None = None,
+):
+    from .collection_covers import CollectionCovers
+    try:
+        path = CollectionCovers(app.covers).read(collection_id, group_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if not path or not path.is_file():
+        raise HTTPException(404, '自定义封面不存在')
+    return Response(content=path.read_bytes(), media_type='image/webp',
+                    headers={'Cache-Control': 'private, max-age=0, must-revalidate'})
 
 
 @router.patch("/v1/collections/{collection_id}")

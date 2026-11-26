@@ -160,7 +160,7 @@ void main() {
     api.fail = false;
     await tester.tap(find.text('确定（2）'));
     await tester.pumpAndSettle();
-    expect(find.text('已添加 2 部视频'), findsOneWidget);
+    expect(find.text('已添加 2 项媒体'), findsOneWidget);
     expect(api.queries.last['offset'], 24);
   });
   testWidgets(

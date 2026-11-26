@@ -66,9 +66,29 @@ with zipfile.ZipFile(args.apk) as archive:
             assert f'lib/{abi}/libmpv.so' in libraries, f'Player native library missing for {abi}'
         if args.application_id == 'com.imagefind.transfer':
             assert f'lib/{abi}/libarchive-jni.so' in libraries, f'Archive native library missing for {abi}'
+            assert 'assets/flutter_assets/assets/licenses/libsmb2.txt' in archive.namelist(), 'SMB license asset missing'
+            assert any(b'Lcom/imagefind/transfer/NativeSmb;' in archive.read(name) for name in archive.namelist() if re.fullmatch(r'classes\d*\.dex', name)), 'SMB JNI bridge was removed or renamed'
+            for library in ('libimagefind_smb.so', 'libsmb2.so'):
+                assert f'lib/{abi}/{library}' in libraries, f'SMB native library missing for {abi}: {library}'
+                elf = archive.read(f'lib/{abi}/{library}')
+                if library == 'libimagefind_smb.so':
+                    assert b'Java_com_imagefind_transfer_NativeSmb_perform' in elf, 'SMB JNI export missing'
+                offset = int.from_bytes(elf[32:40], 'little')
+                stride = int.from_bytes(elf[54:56], 'little')
+                count = int.from_bytes(elf[56:58], 'little')
+                if expected_class == 1:
+                    offset = int.from_bytes(elf[28:32], 'little')
+                    stride = int.from_bytes(elf[42:44], 'little')
+                    count = int.from_bytes(elf[44:46], 'little')
+                loads = []
+                for index in range(count):
+                    header = elf[offset + index * stride:offset + (index + 1) * stride]
+                    if int.from_bytes(header[:4], 'little') == 1:
+                        loads.append(int.from_bytes(header[48:56] if expected_class == 2 else header[28:32], 'little'))
+                assert loads and all(align >= 16384 for align in loads), f'SMB ELF load alignment is below 16 KiB: {library}'
         native_libraries[abi] = sorted(Path(name).name for name in libraries)
 checksum = hashlib.file_digest(args.apk.open('rb'), 'sha256').hexdigest()
-args.apk.with_suffix('.apk.sha256').write_text(f'{checksum}  {args.apk.name}\n')
+args.apk.with_suffix('.apk.sha256').write_text(f'{checksum}  {args.apk.name}\n', newline='\n')
 result = {
     'package': args.apk.name, 'application_id': package.group(1),
     'version_name': args.version_name, 'version_code': int(args.version_code),
@@ -79,5 +99,10 @@ result = {
     'native_library_elf_headers_verified': True, 'native_library_architectures_verified': True, 'native_libraries': native_libraries,
     'physical_device_verified': False,
 }
+if args.application_id == 'com.imagefind.transfer':
+    result.update(smb_native_libraries_verified=True,
+                  smb_jni_bridge_and_export_verified=True,
+                  smb_elf_16k_alignment_verified=True,
+                  smb_license_asset_verified=True)
 args.apk.with_suffix('.verification.json').write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n')
 print(json.dumps(result, ensure_ascii=False, indent=2))

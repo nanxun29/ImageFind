@@ -9,8 +9,8 @@ from imagefind.database import SCHEMA_VERSION
 from imagefind.playback_quality import PlaybackQualityService, output_size
 from imagefind.api import router
 
-assert imagefind.__version__ == os.environ.get("IMAGEFIND_EXPECTED_VERSION", "0.5.71")
-assert SCHEMA_VERSION == 34
+assert imagefind.__version__ == os.environ.get("IMAGEFIND_EXPECTED_VERSION", "0.5.73")
+assert SCHEMA_VERSION == 36
 assert CoverService and recognition_config and IdentityService and jwt.PyJWK
 assert PlaybackQualityService and output_size(1920, 1080, "480p") == (852, 480)
 assert verified_context().check_hostname
@@ -22,5 +22,8 @@ assert {"/api/v1/people/{target_id}/merge", "/api/v1/people/{person_id}/referenc
 assert {"/api/v1/actors/page", "/api/v1/people/{person_id}/videos/page"} <= paths
 assert {"/api/v1/duplicate-suggestions", "/api/v1/duplicate-suggestions/analyze"} <= paths
 assert "/api/v1/collections/operations" in paths
+assert "/api/v1/collections/{collection_id}/directory" in paths
+assert "/api/v1/collections/{collection_id}/cover/candidates" in paths
+assert "/api/v1/collections/{collection_id}/cover" in paths
 assert "/api/v1/auth/oidc/config" in paths
 print(f"Packaged application imports verified: application {imagefind.__version__}, schema {SCHEMA_VERSION}, playback, library and directory pagination routes.")

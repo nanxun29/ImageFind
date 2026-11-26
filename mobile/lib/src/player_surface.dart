@@ -36,6 +36,8 @@ class PlayerSurface extends StatefulWidget {
     this.knownDurationMs = 0,
     this.positionOffsetMs = 0,
     this.onSeek,
+    this.onQuickMarker,
+    this.markerSaving = false,
     this.waitingForMedia = false,
     this.seeking = false,
     this.cachedSeek = false,
@@ -68,6 +70,8 @@ class PlayerSurface extends StatefulWidget {
   final Future<void> Function(Duration)? onSeek;
   final String routeLabel, preferredRoute;
   final ValueChanged<String>? onRoute;
+  final VoidCallback? onQuickMarker;
+  final bool markerSaving;
   final bool collectionPlayback;
   final VoidCallback? onPrevious, onNext;
   final Player player;
@@ -383,8 +387,6 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                     ),
                 ],
               ),
-              const SizedBox(height: 16),
-              const Text('长按画面临时以 2× 播放，松手恢复原速度。'),
             ],
           ),
         ),
@@ -510,8 +512,6 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                         _panY = v;
                       }),
                     ),
-
-                    const Text('关闭面板后可拖动画面调整位置'),
                   ],
                   TextButton(
                     onPressed: () => change(() {
@@ -524,7 +524,7 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                     }),
                     child: const Text('重置画面'),
                   ),
-                  const Text('铺满会裁切边缘；原始比例保留完整画面。'),
+                  const Text('铺满会裁切画面'),
                 ],
               ),
             ),
@@ -714,6 +714,39 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                           child: const Text('重试'),
                         ),
                     ],
+                  ),
+                ),
+              ),
+            ),
+          if (widget.fullscreen &&
+              _visible &&
+              !_locked &&
+              widget.onQuickMarker != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: SafeArea(
+                minimum: const EdgeInsets.only(right: 8),
+                child: IconButton(
+                  tooltip: '快速标记当前时间',
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.black54,
+                    disabledForegroundColor: Colors.white54,
+                  ),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: widget.markerSaving
+                      ? null
+                      : () {
+                          widget.onQuickMarker!();
+                          _armHide();
+                        },
+                  color: Colors.white,
+                  icon: Icon(
+                    widget.markerSaving
+                        ? Icons.hourglass_top
+                        : Icons.bookmark_add_outlined,
                   ),
                 ),
               ),

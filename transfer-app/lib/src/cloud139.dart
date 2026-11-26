@@ -60,10 +60,16 @@ class Cloud139 {
     },
   );
 
-  String get account {
-    final parts = utf8.decode(base64Decode(authorization)).split(':');
-    if (parts.length < 3 || parts[1].isEmpty) throw StateError('移动云盘授权格式无效');
-    return parts[1];
+  String get account => accountFromAuthorization(authorization);
+  static String accountFromAuthorization(String authorization) {
+    final raw = authorization.trim().replaceFirst(
+      RegExp(r'^Basic\s+', caseSensitive: false),
+      '',
+    );
+    final parts = utf8.decode(base64Decode(raw)).split(':');
+    if (parts.length < 3 || parts[1].trim().isEmpty)
+      throw StateError('移动云盘授权格式无效');
+    return parts[1].trim();
   }
 
   Future<bool> refreshAuthorization() async {

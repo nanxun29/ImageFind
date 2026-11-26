@@ -64,7 +64,7 @@ def test_schema_33_upgrade_preserves_membership_and_accepts_copy(tmp_path):
         conn.execute("DROP TABLE collection_operation_receipts")
     services.db.set_setting("schema_version", 33)
     services.db.initialize()
-    assert services.db.setting("schema_version") == SCHEMA_VERSION == 34
+    assert services.db.setting("schema_version") == SCHEMA_VERSION == 36
     result = collection_operation(
         CollectionOperationBody(action="copy", source_collection_id=a, target_collection_id=b, item_ids=[group]),
         services,

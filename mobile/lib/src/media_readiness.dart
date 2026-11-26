@@ -37,11 +37,7 @@ class _MediaReadinessState extends ConsumerState<MediaReadiness> {
   );
 
   Widget _status(BuildContext context) {
-    if (_request == null)
-      return const ListTile(
-        title: Text('媒体关联正在确认'),
-        subtitle: Text('传输与入库、AI 检索分别处理，请稍后查看任务进度。'),
-      );
+    if (_request == null) return const ListTile(title: Text('媒体关联正在确认'));
     return FutureBuilder<Map<String, dynamic>>(
       future: _request,
       builder: (context, snapshot) {
@@ -77,7 +73,6 @@ class _MediaReadinessState extends ConsumerState<MediaReadiness> {
                 'faces': '人物检索',
               }.entries)
                 '${capability.value}：${labels[index[capability.key]] ?? '正在确认'}',
-              '传输完成不表示 AI 检索已就绪。',
             ].join('\n'),
           ),
         );
