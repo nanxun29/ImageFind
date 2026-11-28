@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -86,3 +87,59 @@ def test_verified_cached_tool_does_not_require_network(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tools.urllib.request, "urlopen", unexpected_download)
     tools.download("https://example.com/fnpack", hashlib.sha256(payload).hexdigest(), destination)
+
+
+@pytest.mark.parametrize("name", ["../escape.apk", "/escape.apk", "C:/escape.apk", "dir\\escape.apk"])
+def test_publisher_rejects_archive_path_escape(tmp_path, name):
+    publisher = module("publish")
+    with pytest.raises(ValueError, match="Unsafe artifact path"):
+        publisher.safe_path(name)
+    if "\\" in name:
+        return  # zipfile normalizes Windows separators when writing a ZIP on Windows.
+    archive = tmp_path / "artifact.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr(name, b"payload")
+    with pytest.raises(ValueError, match="Unsafe artifact path"):
+        publisher.extract(archive, tmp_path / "extracted")
+    assert not (tmp_path / "escape.apk").exists()
+
+
+def test_publisher_rejects_tampered_and_wrong_run_artifacts(tmp_path, monkeypatch):
+    publisher = module("publish")
+    payload = tmp_path / "package.apk"
+    payload.write_bytes(b"verified package")
+    for key, value in {"GITHUB_SHA": "a" * 40, "GITHUB_RUN_ID": "123",
+                       "GITHUB_RUN_ATTEMPT": "1", "GITHUB_REPOSITORY": "owner/repo"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr("sys.argv", ["checksums.py", str(tmp_path)])
+    module("checksums").main()
+    run = {"head_sha": "a" * 40, "id": 123}
+    publisher.verify(tmp_path, run, "owner/repo", "1")
+    with pytest.raises(ValueError, match="Build identity"):
+        publisher.verify(tmp_path, run, "owner/repo", "2")
+    payload.write_bytes(b"tampered package")
+    with pytest.raises(ValueError, match="Checksum mismatch"):
+        publisher.verify(tmp_path, run, "owner/repo", "1")
+
+
+def test_release_checksum_uses_public_asset_names(tmp_path):
+    publisher = module("publish")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "package.apk").write_bytes(b"package")
+    (source / "package.apk.sha256").write_text("old filename checksum")
+    (source / "SHA256SUMS.txt").write_text("original names")
+    files = publisher.release_files(source, tmp_path / "release", "ImageFind-Android-arm64-v8a-")
+    manifest = files[-1].read_text()
+    assert f"{hashlib.sha256(b'package').hexdigest()}  ImageFind-Android-arm64-v8a-package.apk\n" == manifest
+    assert (source / "SHA256SUMS.txt").read_text() == "original names"
+
+
+def test_android_layout_uses_verified_architecture(tmp_path):
+    publisher = module("publish")
+    (tmp_path / "app.apk").write_bytes(b"apk")
+    report = tmp_path / "app.verification.json"
+    report.write_text(json.dumps({"abis": ["arm64-v8a"]}))
+    assert publisher.layout("android-transfer-app", tmp_path) == ("ImageFindTransfer", "Android", "arm64-v8a")
+    report.write_text(json.dumps({"abis": ["arm64-v8a", "x86_64", "armeabi-v7a"]}))
+    assert publisher.layout("android-mobile", tmp_path) == ("ImageFind", "Android", "universal")

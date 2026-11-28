@@ -12,7 +12,29 @@
 
 安装产物按相关路径变更在 `main` 自动构建；`v*` 标签触发全部安装产物构建。开发包不随普通提交自动生成，也不默认包含在“一键构建全部”中。
 
-每次运行的 Artifacts 包含 SHA-256 清单和 `BUILD.json`（源码提交、运行编号和重跑编号）。Android/FPK 保留 30 天，Docker/开发包保留 14 天。产物会过期，不等同于永久 Release。不会自动创建 GitHub Release、发布 PyPI/npm 或连接真实 NAS/云盘账号。
+每次运行的 Artifacts 包含 SHA-256 清单和 `BUILD.json`（源码提交、项目版本、运行编号和重跑编号）。Android/FPK 保留 30 天，Docker/开发包保留 14 天。APK、FPK 与 Docker 离线镜像归档还会自动发布到 GitHub Releases 并同步到 OpenList；开发包不自动发布。
+
+## Releases 与 OpenList
+
+`Publish Releases and OpenList` 在安装产物构建结束后自动运行，也可手动填写原始构建的 `run_id` 补传，无需重新构建。发布前检查下载 ZIP 摘要、文件 SHA-256 清单、源码提交、仓库、构建编号及重跑次数。只处理本仓库 push 或手动构建产生的已验证产物，不执行下载内容。
+
+每次构建使用 `build-运行ID-r重跑次数` Release 标签，显示版本为 `项目版本-build运行ID-r重跑次数`。自动构建发布为预发行版，不覆盖稳定版 Latest。一次 `Build all deliverables` 的产物归到同一个 Release；单独工作流各有一个 Release。Releases 是扁平目录，文件名会添加软件、平台和架构前缀，并生成对应文件名的 SHA-256 清单。
+
+OpenList 配置 `OPENLIST_USERNAME`、`OPENLIST_PASSWORD` 两项 Actions Secrets；凭据不进入仓库或产物。上传位置固定为：
+
+```text
+/yidongpan/构建产物/ImageFind/项目版本-build运行ID-r重跑次数/软件名称/平台/架构/包文件
+```
+
+| 产物 | 软件名称 | 平台 | 架构 |
+| --- | --- | --- | --- |
+| 主 App APK | ImageFind | Android | arm64-v8a；多架构 APK 为 universal |
+| 独立传输 App APK | ImageFindTransfer | Android | arm64-v8a；多架构 APK 为 universal |
+| FPK | ImageFind | fnOS | x86_64 |
+| 主服务 Docker 离线包 | ImageFind | Linux | amd64 |
+| 独立传输 Docker 离线包 | ImageFindTransfer | Linux | amd64、arm64 分目录 |
+
+OpenList 保留原始包名，附带构建信息、校验和及相应安装说明。大文件以流式方式上传到临时文件，确认大小后再重命名；失败可从发布工作流重跑。Docker 归档先保存到 Actions Artifacts，腾讯云推送随后进行，因此即使仓库推送失败，也能发布已经完成验证的离线包。
 
 ## Android 签名与版本
 
@@ -35,7 +57,7 @@ Android 版本名来自各 App 的 pubspec，CI versionCode 为 `5000 + 源码�
 
 配置 `TENCENT_CCR_USERNAME` 和 `TENCENT_CCR_PASSWORD` 两项 Actions Secrets。用户名和密码来自腾讯云个人版镜像仓库的 Docker 登录指引，不是 GitHub Token。
 
-相关 `main` 提交自动推送；手动构建默认开启 `publish_registry`，也可关闭以只生成归档。主服务发布不可变的 `build-运行ID-重跑次数` 标签和 `latest`；传输端先发布带 `-amd64`、`-arm64` 后缀的架构标签，等两种架构校验成功后再合并为同一构建标签及多架构 `latest`。
+相关 `main` 提交自动推送；手动构建默认开启 `publish_registry`，也可关闭以只生成归档。主服务发布不可变的 `build-运行ID-重跑次数` 标签和 `latest`；传输端先发布带 `-amd64`、`-arm64` 后缀的架构标签，等两种架构校验成功后再合并为同一构建标签及多架构 `latest`。镜像通过 Skopeo 推送，复用 Docker 登录、限制单次复制为 20 分钟并重试瞬时失败，避免连接无限挂起。
 
 例如：
 

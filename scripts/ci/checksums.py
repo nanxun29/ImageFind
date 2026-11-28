@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import tomllib
 from pathlib import Path
 
 
@@ -21,6 +22,9 @@ def main() -> None:
                 "repository": os.environ.get("GITHUB_REPOSITORY", ""),
                 "run_id": os.environ.get("GITHUB_RUN_ID", ""),
                 "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+                "project_version": tomllib.loads(
+                    (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+                )["project"]["version"],
             },
             indent=2,
         ) + "\n",

@@ -1,0 +1,52 @@
+name: Publish Releases and OpenList
+
+on:
+  workflow_run:
+    workflows:
+      - Android APKs
+      - fnOS FPK
+      - Main service Docker
+      - Linux transfer Docker images
+      - Build all deliverables
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run ID whose verified APK, FPK and Docker artifacts should be published
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: publish-${{ github.event.workflow_run.id || inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      # Publishing uses trusted default-branch code, never code from an artifact.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - name: Publish verified build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          OPENLIST_BASE_URL: https://openlist.nxsir.cn
+          OPENLIST_ROOT: /yidongpan/构建产物
+          OPENLIST_USERNAME: ${{ secrets.OPENLIST_USERNAME }}
+          OPENLIST_PASSWORD: ${{ secrets.OPENLIST_PASSWORD }}
+          OPENLIST_UPLOAD_ATTEMPTS: '3'
+        run: python scripts/ci/publish.py --run-id "$SOURCE_RUN_ID"

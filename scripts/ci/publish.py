@@ -1,0 +1,248 @@
+"""Publish checked CI artifacts without executing anything from downloaded archives."""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[2]
+PRODUCTS = {
+    "android-mobile": ("ImageFind", "Android", "arm64-v8a", ".apk"),
+    "android-transfer-app": ("ImageFindTransfer", "Android", "arm64-v8a", ".apk"),
+    "fnos-x86_64": ("ImageFind", "fnOS", "x86_64", ".fpk"),
+    "docker-main-amd64": ("ImageFind", "Linux", "amd64", ".tar.gz"),
+    "docker-transfer-amd64": ("ImageFindTransfer", "Linux", "amd64", ".tar.gz"),
+    "docker-transfer-arm64": ("ImageFindTransfer", "Linux", "arm64", ".tar.gz"),
+}
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def safe_path(name: str) -> PurePosixPath:
+    path = PurePosixPath(name)
+    if not name or path.is_absolute() or ".." in path.parts or "\\" in name or ":" in name:
+        raise ValueError(f"Unsafe artifact path: {name!r}")
+    return path
+
+
+def extract(archive: Path, destination: Path) -> None:
+    with zipfile.ZipFile(archive) as zipped:
+        seen = set()
+        for entry in zipped.infolist():
+            path = safe_path(entry.filename)
+            if path in seen or stat.S_ISLNK(entry.external_attr >> 16):
+                raise ValueError("Duplicate path or symlink in artifact")
+            seen.add(path)
+        zipped.extractall(destination)
+
+
+def verify(directory: Path, run: dict, repository: str, attempt: str) -> dict:
+    expected = {}
+    for line in (directory / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines():
+        checksum, name = line.split("  ", 1)
+        safe_path(name)
+        if not re.fullmatch(r"[a-f0-9]{64}", checksum) or name in expected:
+            raise ValueError("Invalid checksum manifest")
+        expected[name] = checksum
+    actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*")
+              if p.is_file() and p != directory / "SHA256SUMS.txt"}
+    if not actual or actual != set(expected):
+        raise ValueError("Checksum manifest does not cover exactly the artifact files")
+    for name, checksum in expected.items():
+        if digest(directory / name) != checksum:
+            raise ValueError(f"Checksum mismatch: {name}")
+    metadata = json.loads((directory / "BUILD.json").read_text(encoding="utf-8"))
+    identity = (metadata.get("commit"), metadata.get("repository"),
+                str(metadata.get("run_id")), str(metadata.get("run_attempt")))
+    if identity != (run["head_sha"], repository, str(run["id"]), attempt):
+        raise ValueError("Build identity does not match the source workflow run")
+    return metadata
+
+
+def layout(product: str, directory: Path) -> tuple[str, str, str]:
+    software, platform, architecture, suffix = PRODUCTS[product]
+    if not any(p.name.endswith(suffix) for p in directory.iterdir()):
+        raise ValueError(f"Missing {suffix} package for {product}")
+    if platform == "Android":
+        reports = list(directory.glob("*.verification.json"))
+        if len(reports) != 1:
+            raise ValueError("Expected one verified APK report")
+        report = json.loads(reports[0].read_text(encoding="utf-8"))
+        abis = report.get("abis", report.get("expected_abis", []))
+        if isinstance(abis, dict):
+            abis = list(abis)
+        if not abis:
+            raise ValueError("APK verification report has no architecture")
+        architecture = abis[0] if len(abis) == 1 else "universal"
+        if architecture not in {"arm64-v8a", "armeabi-v7a", "x86_64", "universal"}:
+            raise ValueError("Unsupported APK architecture")
+    return software, platform, architecture
+
+
+def release_files(source: Path, destination: Path, prefix: str) -> list[Path]:
+    """Re-name flat release assets and regenerate checksums for the public names."""
+    destination.mkdir()
+    paths = []
+    for path in sorted(source.iterdir()):
+        if not path.is_file():
+            raise ValueError("Release artifacts must have a flat layout")
+        if path.name == "SHA256SUMS.txt" or path.suffix == ".sha256":
+            continue
+        target = destination / (prefix + path.name)
+        try:
+            os.link(path, target)
+        except OSError:
+            shutil.copyfile(path, target)
+        paths.append(target)
+    manifest = destination / (prefix + "SHA256SUMS.txt")
+    manifest.write_text("".join(f"{digest(p)}  {p.name}\n" for p in paths), encoding="utf-8")
+    return [*paths, manifest]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class GitHub:
+    def __init__(self, repository: str):
+        self.repository = repository
+        self.base = "https://api.github.com/repos/" + repository
+        self.headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                        "Accept": "application/vnd.github+json",
+                        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ImageFind-publisher"}
+
+    def api(self, path: str, body=None):
+        request = urllib.request.Request(self.base + path,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={**self.headers, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return json.load(response)
+
+    def download(self, artifact: dict, destination: Path) -> None:
+        request = urllib.request.Request(self.base + f"/actions/artifacts/{artifact['id']}/zip",
+                                         headers=self.headers)
+        try:
+            response = urllib.request.build_opener(NoRedirect).open(request, timeout=120)
+        except urllib.error.HTTPError as error:
+            if error.code != 302:
+                raise
+            location = error.headers["Location"]
+            if urllib.parse.urlsplit(location).scheme != "https":
+                raise ValueError("Artifact redirect must use HTTPS") from None
+            # Signed storage URLs must never receive the repository credential.
+            response = urllib.request.urlopen(location, timeout=120)
+        with response, destination.open("wb") as output:
+            shutil.copyfileobj(response, output, 1024 * 1024)
+        expected = artifact.get("digest")
+        if expected and expected != "sha256:" + digest(destination):
+            raise ValueError("Downloaded artifact ZIP digest mismatch")
+
+    def release(self, tag: str, version: str, run: dict):
+        try:
+            release = self.api("/releases/tags/" + urllib.parse.quote(tag, safe=""))
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            release = self.api("/releases", {
+                "tag_name": tag, "target_commitish": run["head_sha"], "name": version,
+                "body": f"Verified build artifacts from {run['html_url']}\n\nCommit: `{run['head_sha']}`",
+                "prerelease": True, "make_latest": "false"})
+        if release["target_commitish"] != run["head_sha"]:
+            raise ValueError("Existing release targets a different source commit")
+        return release
+
+    def upload(self, release: dict, files: list[Path]) -> None:
+        existing = {}
+        page = 1
+        while True:
+            assets = self.api(f"/releases/{release['id']}/assets?per_page=100&page={page}")
+            existing.update({a["name"]: a for a in assets})
+            if len(assets) < 100:
+                break
+            page += 1
+        for path in files:
+            asset = existing.get(path.name)
+            if asset:
+                if asset.get("digest") != "sha256:" + digest(path) or asset["size"] != path.stat().st_size:
+                    raise ValueError(f"Existing Release asset has different content: {path.name}")
+                print(f"Release asset already verified: {path.name}", flush=True)
+                continue
+            subprocess.run(["gh", "release", "upload", release["tag_name"], str(path),
+                            "--repo", self.repository], check=True, timeout=3600)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--run-id", type=int, required=True)
+    args = parser.parse_args()
+    repository = os.environ["GITHUB_REPOSITORY"]
+    github = GitHub(repository)
+    run = github.api(f"/actions/runs/{args.run_id}")
+    if run["head_repository"]["full_name"] != repository or run["event"] not in {"push", "workflow_dispatch"}:
+        raise ValueError("Only trusted repository builds can be published")
+    if run["status"] != "completed":
+        raise ValueError("Source build is still running")
+    artifacts, page = [], 1
+    while True:
+        data = github.api(f"/actions/runs/{args.run_id}/artifacts?per_page=100&page={page}")
+        artifacts.extend(data["artifacts"])
+        if len(data["artifacts"]) < 100:
+            break
+        page += 1
+    summary = []
+    for artifact in artifacts:
+        match = re.fullmatch(r"(.+)-" + str(args.run_id) + r"-(\d+)", artifact["name"])
+        if not match or match[1] not in PRODUCTS or artifact["expired"]:
+            continue
+        product, attempt = match.groups()
+        print(f"Publishing {artifact['name']}", flush=True)
+        with tempfile.TemporaryDirectory(prefix="imagefind-publish-") as temporary:
+            work = Path(temporary)
+            archive, source = work / "artifact.zip", work / "source"
+            github.download(artifact, archive)
+            extract(archive, source)
+            archive.unlink()
+            metadata = verify(source, run, repository, attempt)
+            software, platform, architecture = layout(product, source)
+            project_version = metadata.get("project_version")
+            if not project_version:
+                content = github.api("/contents/pyproject.toml?ref=" + run["head_sha"])
+                project_version = tomllib.loads(base64.b64decode(content["content"]).decode())["project"]["version"]
+            if not re.fullmatch(r"[A-Za-z0-9._+-]+", project_version):
+                raise ValueError("Invalid project version")
+            version = f"{project_version}-build{args.run_id}-r{attempt}"
+            release = github.release(f"build-{args.run_id}-r{attempt}", version, run)
+            files = release_files(source, work / "release", f"{software}-{platform}-{architecture}-")
+            github.upload(release, files)
+            remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
+                               repository.split("/")[1], version, software, platform, architecture])
+            for path in sorted(source.iterdir()):
+                subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
+                               check=True, timeout=11500)
+            summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']}) → `{remote}`\n")
+    text = "### Published artifacts\n\n" + ("".join(summary) or "No eligible artifacts in this run.\n")
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+            output.write(text)
+
+
+if __name__ == "__main__":
+    main()

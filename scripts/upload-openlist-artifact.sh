@@ -134,7 +134,7 @@ upload_once() {
         --header 'As-Task: false' \
         --header 'Content-Type: application/octet-stream' \
         --header 'Expect:' \
-        --data-binary "@$FILE") || return 1
+        --upload-file "$FILE") || return 1
     code=$(printf '%s' "$response" | envelope_code)
     [ "$code" = "200" ] || {
         printf 'OpenList upload failed: %s\n' "$(printf '%s' "$response" | envelope_message)" >&2
