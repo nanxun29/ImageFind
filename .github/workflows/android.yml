@@ -1,0 +1,143 @@
+name: Android APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      all_abis:
+        description: Include ARMv7 and x86_64 as well as ARM64
+        type: boolean
+        default: false
+      bundle_aab:
+        description: Also build Android App Bundles
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      all_abis:
+        type: boolean
+        default: false
+      bundle_aab:
+        type: boolean
+        default: false
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: true
+      ANDROID_STORE_PASSWORD:
+        required: true
+      ANDROID_KEY_ALIAS:
+        required: true
+      ANDROID_KEY_PASSWORD:
+        required: true
+      ANDROID_CERTIFICATE_SHA256:
+        required: true
+  push:
+    branches: [main]
+    paths:
+      - mobile/**
+      - transfer-app/**
+      - tools/verify-apk-release.py
+      - .github/workflows/android.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [mobile, transfer-app]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+        shell: bash
+    env:
+      IMAGEFIND_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      IMAGEFIND_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      IMAGEFIND_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      EXPECTED_CERTIFICATE: ${{ secrets.ANDROID_CERTIFICATE_SHA256 }}
+      ALL_ABIS: ${{ inputs.all_abis || false }}
+      BUNDLE_AAB: ${{ inputs.bundle_aab || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Restore existing signing identity
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          for key in ('KEYSTORE_BASE64', 'IMAGEFIND_ANDROID_STORE_PASSWORD',
+                      'IMAGEFIND_ANDROID_KEY_ALIAS', 'IMAGEFIND_ANDROID_KEY_PASSWORD', 'EXPECTED_CERTIFICATE'):
+              if not os.environ.get(key):
+                  raise SystemExit(f'Missing signing secret: {key}; no replacement key will be generated')
+          keyfile = Path(os.environ['RUNNER_TEMP']) / 'imagefind-signing.keystore'
+          keyfile.write_bytes(base64.b64decode(os.environ['KEYSTORE_BASE64'], validate=True))
+          keyfile.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              print(f'IMAGEFIND_ANDROID_STORE_FILE={keyfile}', file=output)
+          PY
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.41.0'
+          channel: stable
+          cache: true
+      - name: Install Android build tools
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;36.1.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: Resolve locked dependencies and test
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+          chmod +x android/gradlew
+          (cd android && ./gradlew --no-daemon :app:testDebugUnitTest)
+      - name: Build and verify APK
+        run: |
+          set -euo pipefail
+          BUILD_NUMBER=$((5000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          VERSION_NAME=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
+          TARGET_PLATFORMS=android-arm64
+          ABIS=(arm64-v8a)
+          if [ "$ALL_ABIS" = true ]; then
+            TARGET_PLATFORMS=android-arm,android-arm64,android-x64
+            ABIS=(armeabi-v7a arm64-v8a x86_64)
+          fi
+          flutter build apk --release --target-platform "$TARGET_PLATFORMS" --build-number "$BUILD_NUMBER"
+          mkdir -p ../dist/android-${{ matrix.app }}
+          APK="../dist/android-${{ matrix.app }}/imagefind-${{ matrix.app }}-${VERSION_NAME}-build${BUILD_NUMBER}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          APPLICATION_ID=com.imagefind.mobile
+          if [ '${{ matrix.app }}' = transfer-app ]; then APPLICATION_ID=com.imagefind.transfer; fi
+          python3 ../tools/verify-apk-release.py "$APK" --sdk "$ANDROID_HOME" \
+            --application-id "$APPLICATION_ID" --abis "${ABIS[@]}" \
+            --certificate-sha256 "$EXPECTED_CERTIFICATE" --version-name "$VERSION_NAME" --version-code "$BUILD_NUMBER"
+          if [ "$BUNDLE_AAB" = true ]; then
+            flutter build appbundle --release --target-platform "$TARGET_PLATFORMS" --build-number "$BUILD_NUMBER"
+            cp build/app/outputs/bundle/release/app-release.aab "${APK%.apk}.aab"
+            jarsigner -verify "${APK%.apk}.aab"
+          fi
+          python3 ../scripts/ci/checksums.py ../dist/android-${{ matrix.app }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/android-${{ matrix.app }}/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+      - name: Remove signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/imagefind-signing.keystore"

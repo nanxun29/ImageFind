@@ -1,0 +1,121 @@
+name: Linux transfer Docker images
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_registry:
+        description: Push verified amd64 and arm64 images to Tencent Cloud CCR
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      publish_registry:
+        type: boolean
+        default: true
+    secrets:
+      TENCENT_CCR_USERNAME:
+        required: false
+      TENCENT_CCR_PASSWORD:
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - transfer-linux/**
+      - transfer-app/android/app/src/main/cpp/libsmb2/**
+      - scripts/ci/**
+      - .github/workflows/transfer-linux.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: transfer-linux-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Log in to Tencent Cloud CCR
+        if: github.event_name == 'push' || inputs.publish_registry == true
+        env:
+          REGISTRY_USERNAME: ${{ secrets.TENCENT_CCR_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.TENCENT_CCR_PASSWORD }}
+        run: |
+          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_PASSWORD" || {
+            echo 'Configure TENCENT_CCR_USERNAME and TENCENT_CCR_PASSWORD in Actions secrets' >&2; exit 1;
+          }
+          echo "$REGISTRY_PASSWORD" | docker login ccr.ccs.tencentyun.com -u "$REGISTRY_USERNAME" --password-stdin
+      - name: Image identity
+        run: |
+          VERSION=$(python3 -c "import json; print(json.load(open('transfer-linux/web/package.json'))['version'])")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "LOCAL_IMAGE=imagefind-transfer-linux:$VERSION" >> "$GITHUB_ENV"
+          echo "IMAGE_REF=ccr.ccs.tencentyun.com/nanxun111/imagefind_transfer:build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ matrix.arch }}" >> "$GITHUB_ENV"
+      - name: Build and run embedded Go and web tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: transfer-linux/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          tags: |
+            ${{ env.LOCAL_IMAGE }}
+            ${{ env.IMAGE_REF }}
+          provenance: false
+          cache-from: type=gha,scope=transfer-linux-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=transfer-linux-${{ matrix.arch }}
+      - name: Verify container startup
+        run: bash scripts/ci/smoke-image.sh "$LOCAL_IMAGE" transfer
+      - name: Export offline image and Compose file
+        run: |
+          mkdir -p dist/transfer-linux
+          docker save "$LOCAL_IMAGE" | gzip -1 > "dist/transfer-linux/imagefind-transfer-linux-${VERSION}-${{ matrix.arch }}.tar.gz"
+          cp transfer-linux/compose.yaml transfer-linux/README.md dist/transfer-linux/
+          printf '%s\n' "$IMAGE_REF" > dist/transfer-linux/REGISTRY_IMAGE.txt
+          python3 scripts/ci/checksums.py dist/transfer-linux
+      - name: Publish to Tencent Cloud CCR
+        if: github.event_name == 'push' || inputs.publish_registry == true
+        run: |
+          docker push "$IMAGE_REF"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: docker-transfer-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/transfer-linux/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish_multiarch:
+    needs: image
+    if: github.event_name == 'push' || inputs.publish_registry == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Log in to Tencent Cloud CCR
+        env:
+          REGISTRY_USERNAME: ${{ secrets.TENCENT_CCR_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.TENCENT_CCR_PASSWORD }}
+        run: echo "$REGISTRY_PASSWORD" | docker login ccr.ccs.tencentyun.com -u "$REGISTRY_USERNAME" --password-stdin
+      - name: Publish the verified multi-platform manifest
+        run: |
+          IMAGE=ccr.ccs.tencentyun.com/nanxun111/imagefind_transfer
+          TAG="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker buildx imagetools create \
+            -t "$IMAGE:$TAG" -t "$IMAGE:latest" \
+            "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
+          docker buildx imagetools inspect "$IMAGE:$TAG"

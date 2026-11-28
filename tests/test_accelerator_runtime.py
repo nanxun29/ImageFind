@@ -776,10 +776,10 @@ def test_visual_encoder_loads_only_requested_tower(tmp_path):
     settings = Settings(data_dir=tmp_path)
     image_service = EmbeddingService(settings)
     image_service._build_models(Model, "torch", "CPU", "image")
-    assert len(calls) == 1 and calls[0].endswith("/image")
+    assert len(calls) == 1 and Path(calls[0]).name == "image"
     assert image_service._text_model is None
     calls.clear()
     text_service = EmbeddingService(settings)
     text_service._build_models(Model, "torch", "CPU", "text")
-    assert len(calls) == 1 and calls[0].endswith("/text")
+    assert len(calls) == 1 and Path(calls[0]).name == "text"
     assert text_service._image_model is None

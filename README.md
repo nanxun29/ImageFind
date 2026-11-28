@@ -1,5 +1,7 @@
 # ImageFind
 
+GitHub Actions 支持分别或一键构建 Android、fnOS 和 Docker 产物，并将主服务和 Linux 传输端镜像推送到腾讯云 CCR。入口、签名 Secrets、可选开发包和下载方式见 [Actions 构建说明](docs/github-actions.md)。
+
 ImageFind 是面向 fnOS/NAS 的私有 AI 媒体库。它提供类似视频网站的浏览、在线播放、上传、
 下载和资料管理体验，可索引本地目录、通用 WebDAV、AList 直连库与 AList 加密库，并通过
 中英文关键词、番号/演员/标签、OCR/字幕、查询图片和已命名人物定位到视频中的具体时间片段。

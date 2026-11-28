@@ -1,0 +1,49 @@
+name: Build all deliverables
+
+on:
+  workflow_dispatch:
+    inputs:
+      all_abis:
+        description: Android ARMv7 and x86_64 in addition to ARM64
+        type: boolean
+        default: false
+      bundle_aab:
+        description: Also build Android App Bundles
+        type: boolean
+        default: false
+      development_packages:
+        description: Also build optional web, Python and source packages
+        type: boolean
+        default: false
+      publish_registry:
+        description: Push verified Docker images to Tencent Cloud CCR
+        type: boolean
+        default: true
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      all_abis: ${{ inputs.all_abis || false }}
+      bundle_aab: ${{ inputs.bundle_aab || false }}
+    secrets: inherit
+  fnos:
+    uses: ./.github/workflows/fnos.yml
+  main_docker:
+    secrets: inherit
+    uses: ./.github/workflows/docker.yml
+    with:
+      publish_registry: ${{ github.event_name == 'push' || inputs.publish_registry == true }}
+  transfer_linux:
+    secrets: inherit
+    uses: ./.github/workflows/transfer-linux.yml
+    with:
+      publish_registry: ${{ github.event_name == 'push' || inputs.publish_registry == true }}
+  development:
+    if: inputs.development_packages == true
+    uses: ./.github/workflows/development-packages.yml

@@ -1,0 +1,66 @@
+name: fnOS FPK
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - frontend/**
+      - fnos/**
+      - requirements/**
+      - pyproject.toml
+      - scripts/build-fnos.sh
+      - scripts/prepare-fnos-dependencies.sh
+      - scripts/verify-fnos-package.sh
+      - scripts/ci/**
+      - .github/workflows/fnos.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fnos-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  fpk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PIP_INDEX_URL: https://pypi.org/simple
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare clean-room build dependencies
+        run: |
+          python -m pip install 'hatchling>=1.25,<2' pillow
+          npm ci --prefix frontend
+          python scripts/ci/prepare-fnos-tools.py
+          bash scripts/prepare-fnos-dependencies.sh
+      - name: Build and verify FPK
+        run: |
+          set -euo pipefail
+          BASE=$(sed -n 's/^version=//p' fnos/manifest | tr -d '\r')
+          VERSION="${BASE%.*}.$((${BASE##*.} + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))"
+          mkdir -p dist/fnos
+          PACKAGE_VERSION="$VERSION" bash scripts/build-fnos.sh "dist/fnos/imagefind-${VERSION}-x86_64.fpk"
+          bash scripts/verify-fnos-package.sh "dist/fnos/imagefind-${VERSION}-x86_64.fpk" "$VERSION"
+          python scripts/ci/checksums.py dist/fnos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: fnos-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/fnos/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

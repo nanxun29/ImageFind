@@ -14,10 +14,16 @@ parser.add_argument('--sdk', type=Path, required=True)
 parser.add_argument('--application-id', default='com.imagefind.mobile')
 parser.add_argument('--build-tools', default='36.1.0')
 parser.add_argument('--abis', nargs='+', default=['arm64-v8a', 'armeabi-v7a', 'x86_64'])
-parser.add_argument('--previous', type=Path, required=True)
+identity = parser.add_mutually_exclusive_group(required=True)
+identity.add_argument('--previous', type=Path)
+identity.add_argument('--certificate-sha256', help='Expected signing certificate digest (CI secret)')
 parser.add_argument('--version-name', required=True)
 parser.add_argument('--version-code', required=True)
 args = parser.parse_args()
+if args.certificate_sha256:
+    args.certificate_sha256 = args.certificate_sha256.lower().replace(':', '')
+    if not re.fullmatch(r'[a-f0-9]{64}', args.certificate_sha256):
+        parser.error('--certificate-sha256 must contain a SHA-256 certificate digest')
 # A failed verification must not leave a previous APK's success sidecars.
 for sidecar in (args.apk.with_suffix('.apk.sha256'), args.apk.with_suffix('.verification.json')):
     sidecar.unlink(missing_ok=True)
@@ -40,7 +46,8 @@ assert package and package.groups() == (args.application_id, args.version_code, 
 assert 'application-debuggable' not in badging
 signature = run('apksigner', 'verify', '--verbose', '--print-certs', args.apk)
 assert 'Verified using v2 scheme (APK Signature Scheme v2): true' in signature
-assert certificate(signature) == certificate(run('apksigner', 'verify', '--print-certs', args.previous))
+expected_certificate = args.certificate_sha256 or certificate(run('apksigner', 'verify', '--print-certs', args.previous))
+assert certificate(signature) == expected_certificate, 'Unexpected signing identity'
 run('zipalign', '-c', '-P', '16', '-v', '4', args.apk)
 with zipfile.ZipFile(args.apk) as archive:
     assert archive.testzip() is None
@@ -94,7 +101,8 @@ result = {
     'version_name': args.version_name, 'version_code': int(args.version_code),
     'size_bytes': args.apk.stat().st_size, 'sha256': checksum,
     'certificate_sha256': certificate(signature), 'signature_v2_verified': True,
-    'same_certificate_as_previous_release': True, 'alignment_16k_verified': True,
+    'same_certificate_as_previous_release': args.previous is not None,
+    'expected_certificate_verified': True, 'alignment_16k_verified': True,
     'zip_crc_verified': True, 'abis': abis, 'sqlite_native_libraries_verified': True, 'sqlite_native_asset_manifest_verified': True, 'debuggable': False,
     'native_library_elf_headers_verified': True, 'native_library_architectures_verified': True, 'native_libraries': native_libraries,
     'physical_device_verified': False,

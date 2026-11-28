@@ -1,0 +1,99 @@
+name: Main service Docker
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_registry:
+        description: Push the verified image to Tencent Cloud CCR
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      publish_registry:
+        type: boolean
+        default: true
+    secrets:
+      TENCENT_CCR_USERNAME:
+        required: false
+      TENCENT_CCR_PASSWORD:
+        required: false
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - frontend/**
+      - requirements/**
+      - pyproject.toml
+      - Dockerfile
+      - .dockerignore
+      - scripts/docker-entrypoint.sh
+      - scripts/ci/**
+      - .github/workflows/docker.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Log in to Tencent Cloud CCR
+        if: github.event_name == 'push' || inputs.publish_registry == true
+        env:
+          REGISTRY_USERNAME: ${{ secrets.TENCENT_CCR_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.TENCENT_CCR_PASSWORD }}
+        run: |
+          test -n "$REGISTRY_USERNAME" && test -n "$REGISTRY_PASSWORD" || {
+            echo 'Configure TENCENT_CCR_USERNAME and TENCENT_CCR_PASSWORD in Actions secrets' >&2; exit 1;
+          }
+          echo "$REGISTRY_PASSWORD" | docker login ccr.ccs.tencentyun.com -u "$REGISTRY_USERNAME" --password-stdin
+      - name: Image identity
+        run: |
+          echo "IMAGE_REF=ccr.ccs.tencentyun.com/nanxun111/imagefind:build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: ${{ env.IMAGE_REF }}
+          provenance: false
+          build-args: |
+            NODE_IMAGE=docker.io/library/node:24-bookworm-slim
+            PYTHON_IMAGE=docker.io/library/python:3.12-slim-bookworm
+            PIP_INDEX_URL=https://pypi.org/simple
+            NPM_REGISTRY=https://registry.npmjs.org
+            DEBIAN_MIRROR=https://deb.debian.org/debian
+            DEBIAN_SECURITY_MIRROR=https://deb.debian.org/debian-security
+          cache-from: type=gha,scope=imagefind-main
+          cache-to: type=gha,mode=max,scope=imagefind-main
+      - name: Start and verify the container
+        run: bash scripts/ci/smoke-image.sh "$IMAGE_REF" main
+      - name: Export image archive
+        run: |
+          mkdir -p dist/docker
+          docker save "$IMAGE_REF" | gzip -1 > dist/docker/imagefind-linux-amd64.tar.gz
+          printf '%s\n' "$IMAGE_REF" > dist/docker/IMAGE.txt
+          python3 scripts/ci/checksums.py dist/docker
+      - name: Publish to Tencent Cloud CCR
+        if: github.event_name == 'push' || inputs.publish_registry == true
+        run: |
+          docker push "$IMAGE_REF"
+          docker tag "$IMAGE_REF" ccr.ccs.tencentyun.com/nanxun111/imagefind:latest
+          docker push ccr.ccs.tencentyun.com/nanxun111/imagefind:latest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: docker-main-amd64-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/docker/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
