@@ -124,7 +124,7 @@ export class DirectReader {
       }
       return output;
     }catch(error){
-      if(timedOut)throw new Error("云盘 15 秒未响应或未返回数据，请重试或切换中转");
+      if(timedOut)throw new Error("云盘 15 秒未响应或未返回数据，请重试或切换中转", {cause:error});
       throw error;
     }finally{clearTimeout(timer);this.controller.signal.removeEventListener('abort',cancel);signal?.removeEventListener('abort',cancel)}
   }

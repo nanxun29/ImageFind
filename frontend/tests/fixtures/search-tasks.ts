@@ -1,7 +1,7 @@
 import type {Page, Route} from "@playwright/test";
 
 type Reply = NonNullable<Parameters<Route["fulfill"]>[0]>;
-type SearchQuery = Record<string, any>;
+type SearchQuery = Record<string, unknown>;
 type SearchResponder = (route: {
   request: () => {postDataJSON: () => SearchQuery};
   fulfill: (reply: Reply) => Promise<void>;

@@ -1751,63 +1751,6 @@ function UploadPurgeDialog({onClose,onDone}:{onClose:()=>void;onDone:(freed:numb
   </ModalBackdrop>;
 }
 
-// 任务清理对话框：契约里 jobs 的 freed_bytes 恒为 0（任务行不占文件），所以这里
-// 只说"删掉多少条"，绝不出渲染"将释放 0 B"——那会读成"没什么可清"。
-// 注意 scope:"terminal" 在后端含失败，而列表里的 terminal_count 只含已完成+已取消。
-type JobPurgeScope="failed"|"completed"|"terminal";
-const JOB_PURGE_SCOPES:Array<[JobPurgeScope,string]>=[["failed","仅失败"],["completed","仅已完成"],["terminal","全部已结束（已完成 + 已取消 + 失败）"]];
-function JobCleanupDialog({scope=JOB_PURGE_SCOPES[0][0],onClose,onDone}:{scope?:JobPurgeScope;onClose:()=>void;onDone:(removed:number)=>void|Promise<void>}){
-  const [chosen,setChosen]=useState<JobPurgeScope>(scope);
-  const [days,setDays]=useState("30");
-  const [preview,setPreview]=useState<PurgeResult|null>(null);
-  const [previewing,setPreviewing]=useState(false);
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState("");
-  const retained=Math.max(0,Math.floor(Number(days)||0));
-  // 同一组参数只试算一次（in-flight ref：StrictMode 重复执行 effect 也不会重复打 dry-run）。
-  const previewSignature=useRef("");
-  const previewPromise=useRef<Promise<PurgeResult>|null>(null);
-  useEffect(()=>{
-    const signature=`${chosen}|${retained}`;
-    if(previewSignature.current!==signature){previewSignature.current=signature;previewPromise.current=null}
-    const reuse=previewPromise.current;
-    if(!reuse)setPreviewing(true);
-    const pending=reuse||api<PurgeResult>("/jobs/purge",{method:"POST",body:JSON.stringify({scope:chosen,older_than_days:retained,dry_run:true})});
-    if(!reuse)previewPromise.current=pending;
-    let cancelled=false;
-    void pending.then(value=>{if(!cancelled)setPreview(value)})
-      .catch(reason=>{if(!cancelled){setError((reason as Error).message);setPreview(null)}})
-      .finally(()=>{if(!cancelled)setPreviewing(false)});
-    return()=>{cancelled=true};
-  },[chosen,retained]);
-  async function confirm(){
-    const matched=preview?.matched??0;
-    if(!matched)return;
-    if(!await appConfirm(`删除 ${matched} 条任务记录`,`范围：${JOB_PURGE_SCOPES.find(([key])=>key===chosen)?.[1]}；保留最近 ${retained} 天。保留媒体文件。`,true))return;
-    setBusy(true);setError("");
-    try{
-      const result=await api<PurgeResult>("/jobs/purge",{method:"POST",body:JSON.stringify({scope:chosen,older_than_days:retained,dry_run:false})});
-      await onDone(result.removed||0);
-      onClose();
-    }catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
-  }
-  const count=preview?.matched??0;
-  return <ModalBackdrop className="modal-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)onClose()}}>
-    <form className="dialog job-cleanup-dialog" role="dialog" aria-modal="true" aria-label="清理任务记录" onSubmit={event=>{event.preventDefault();void confirm()}}>
-      <header><div><p className="eyebrow">管理</p><h2>清理任务记录</h2></div><button type="button" className="icon-button" aria-label="关闭清理对话框" disabled={busy} onClick={onClose}><X/></button></header>
-      <p className="muted">仅清理任务记录，视频文件和缓存保留。</p>
-      <label>范围<Select value={chosen} onChange={event=>setChosen(event.target.value as JobPurgeScope)}>{JOB_PURGE_SCOPES.map(([key,label])=><option key={key} value={key}>{label}</option>)}</Select></label>
-      <label>保留最近 N 天<input type="number" min="0" max="3650" value={days} onChange={event=>setDays(event.target.value)}/></label>
-      <div className="purge-preview" role="status" aria-live="polite">
-        {previewing?<span>正在试算…</span>:preview?<span data-dry-run-count={count}>将删除 <b>{count}</b> 条 · 跳过 <b>{preview.skipped_active}</b> 条未结束{preview.job_ids?.length?` · 例如 ${preview.job_ids.slice(0,3).join("、")}${count>preview.job_ids.length?" 等":""}`:""}</span>:<span>{error||"暂时无法试算"}</span>}
-      </div>
-
-      {error&&<div className="error"><AlertCircle/>{error}</div>}
-      <footer><button type="button" className="secondary" disabled={busy} onClick={onClose}>取消</button><button type="submit" className="primary destructive" disabled={busy||previewing||!count}>{busy?<RefreshCw className="spin"/>:<Trash2/>}删除 {count} 条</button></footer>
-    </form>
-  </ModalBackdrop>;
-}
-
 // 「取消并清理暂存」的状态文案；idle 不显示，避免给没请求过清理的任务编状态。
 const UPLOAD_CLEANUP_TEXT:Record<string,string>={pending:"等待在途写入退出后清理",done:"暂存已清理",failed:"清理失败，可重试",not_applicable:"已入库，无需清理"};
 const UPLOAD_RECOVERY_TEXT:Record<string,string>={available:"恢复副本已保留，可直接重试",catalog:"已入库，只需重新整理目录",missing:"恢复副本已丢失，需要重新上传",released:"恢复副本已释放",receiving:"正在接收"};
@@ -2898,7 +2841,7 @@ function TaskGroupRow({kind,error,jobs,open,onToggle,retrying,cancelling,onRetry
 }
 
 function TaskCentrePage({onUploads,onSources}:{onUploads:()=>void;onSources:()=>void}){
-  const isMobile=useIsMobile();const [mobilePanel,setMobilePanel]=useMobilePanel();
+  const [mobilePanel,setMobilePanel]=useMobilePanel();
   const [moreFilters,setMoreFilters]=useState(false);
   const [jobData,setJobData]=useState<JobPage>({items:[],page:1,page_size:10,total:0,pages:1,retryable_failed_count:0});
   const [jobLane,setJobLane]=useState<"all"|JobLane>("all");
@@ -3459,8 +3402,8 @@ export default function App() {
     setSearchBusy(true);setError("");setSearchNotice("");setSearchCursor(null);navigate("search");
     try{
       const imageId=attempt.imageId??(image?(await uploadImage(image)).id:null);
-      attempt.imageId=imageId;
       if(generation!==searchGeneration.current)return;
+      searchAttempt.current={...attempt,imageId};
       setSearchUploading(false);
       const task=await api<{id:string}>("/search-tasks",{method:"POST",body:JSON.stringify({text:text||null,image_id:imageId,...filters,media_type:filters.media_type||"all"})});
       if(generation===searchGeneration.current)setCurrentSearchTask(task.id);
