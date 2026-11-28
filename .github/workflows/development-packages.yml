@@ -33,7 +33,7 @@ jobs:
         run: |
           python -m pip install '.[dev]' build
           python -m build --outdir dist/development/python
-          pytest -q tests/test_openlist_client.py tests/test_workflow_contracts.py \
+          python -m pytest -q tests/test_openlist_client.py tests/test_workflow_contracts.py \
             tests/test_accelerator_runtime.py tests/test_inference.py tests/test_ci_artifacts.py
       - name: Build frontend distributions
         run: |

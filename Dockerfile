@@ -11,6 +11,20 @@ RUN npm ci --registry="$NPM_REGISTRY"
 COPY frontend/ ./
 RUN npm run build
 
+# Build the pinned extension from source: old binary packages are removed
+# from PostgreSQL's rolling apt pool even when their version is pinned.
+FROM ${PYTHON_IMAGE} AS pgvector-build
+ARG PGVECTOR_VERSION=0.8.6
+ARG PGVECTOR_SOURCE_SHA256=10bf9938906e5d643bbc4a7eea104b6f57ba4898e5b76b20e60484ea1d5a7f8f
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl build-essential postgresql-server-dev-15 \
+    && curl --fail --location --retry 4 --retry-all-errors \
+      "https://github.com/pgvector/pgvector/archive/refs/tags/v${PGVECTOR_VERSION}.tar.gz" -o /tmp/pgvector.tar.gz \
+    && printf '%s  /tmp/pgvector.tar.gz\n' "$PGVECTOR_SOURCE_SHA256" | sha256sum --check --status \
+    && mkdir -p /src/pgvector && tar -xzf /tmp/pgvector.tar.gz -C /src/pgvector --strip-components=1 \
+    && make -C /src/pgvector OPTFLAGS="" \
+    && make -C /src/pgvector DESTDIR=/out install
+
 FROM ${PYTHON_IMAGE} AS wheel-build
 ARG PIP_INDEX_URL
 WORKDIR /src
@@ -23,9 +37,6 @@ FROM ${PYTHON_IMAGE}
 ARG PIP_INDEX_URL
 ARG DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian
 ARG DEBIAN_SECURITY_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian-security
-ARG PGVECTOR_VERSION=0.8.6
-ARG PGVECTOR_PACKAGE_VERSION_URL=0.8.6-1.pgdg12%2B1
-ARG PGVECTOR_SHA256=b27ff894d1e2d23ebd7528fcb986923391977cbd5c5379ed74527875246854ca
 RUN sed -i \
       -e "s|http://deb.debian.org/debian-security|$DEBIAN_SECURITY_MIRROR|g" \
       -e "s|http://deb.debian.org/debian|$DEBIAN_MIRROR|g" \
@@ -34,23 +45,9 @@ RUN sed -i \
     && printf 'create_main_cluster = false\n' >/etc/postgresql-common/createcluster.conf \
     && apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg postgresql-15 postgresql-client-15 rclone tini \
-    && verified=0 \
-    && for attempt in 1 2 3 4; do \
-         rm -f /tmp/pgvector.deb; \
-         curl --fail --location --connect-timeout 20 --max-time 120 \
-           "https://apt.postgresql.org/pub/repos/apt/pool/main/p/pgvector/postgresql-15-pgvector_${PGVECTOR_PACKAGE_VERSION_URL}_amd64.deb" \
-           --output /tmp/pgvector.deb \
-           && printf '%s  %s\n' "$PGVECTOR_SHA256" /tmp/pgvector.deb | sha256sum --check --status \
-           && verified=1 && break; \
-         sleep "$attempt"; \
-       done \
-    && test "$verified" = 1 \
-    && mkdir -p /tmp/pgvector-root \
-    && dpkg-deb --extract /tmp/pgvector.deb /tmp/pgvector-root \
-    && install -m 0755 /tmp/pgvector-root/usr/lib/postgresql/15/lib/vector.so /usr/lib/postgresql/15/lib/vector.so \
-    && cp -a /tmp/pgvector-root/usr/share/postgresql/15/extension/vector* /usr/share/postgresql/15/extension/ \
-    && rm -rf /tmp/pgvector.deb /tmp/pgvector-root \
     && rm -rf /var/lib/apt/lists/*
+COPY --from=pgvector-build /out/usr/lib/postgresql/15/lib/vector.so /usr/lib/postgresql/15/lib/vector.so
+COPY --from=pgvector-build /out/usr/share/postgresql/15/extension/ /usr/share/postgresql/15/extension/
 COPY requirements/runtime-core.txt /opt/imagefind/runtime-core.txt
 COPY --from=wheel-build /wheels/imagefind-*.whl /opt/imagefind/
 RUN python -m pip install --no-cache-dir --index-url "$PIP_INDEX_URL" \

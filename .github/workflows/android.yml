@@ -58,6 +58,7 @@ jobs:
         working-directory: ${{ matrix.app }}
         shell: bash
     env:
+      PUB_HOSTED_URL: https://pub.flutter-io.cn
       IMAGEFIND_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
       IMAGEFIND_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       IMAGEFIND_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
