@@ -143,3 +143,26 @@ def test_android_layout_uses_verified_architecture(tmp_path):
     assert publisher.layout("android-transfer-app", tmp_path) == ("ImageFindTransfer", "Android", "arm64-v8a")
     report.write_text(json.dumps({"abis": ["arm64-v8a", "x86_64", "armeabi-v7a"]}))
     assert publisher.layout("android-mobile", tmp_path) == ("ImageFind", "Android", "universal")
+
+
+def test_release_uses_verified_existing_tag_without_retargeting(monkeypatch):
+    publisher = module("publish")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    github = publisher.GitHub("owner/repo")
+    calls = []
+
+    def api(path, body=None):
+        calls.append((path, body))
+        if path.startswith("/git/ref/"):
+            return {"object": {"type": "commit", "sha": "a" * 40}}
+        if path.startswith("/releases/tags/"):
+            raise publisher.urllib.error.HTTPError(path, 404, "Not found", {}, None)
+        return {"tag_name": body["tag_name"]}
+
+    monkeypatch.setattr(github, "api", api)
+    github.release("build-123-r1", "1.0-build123-r1", {"head_sha": "a" * 40, "html_url": "https://github.com/owner/repo/actions/runs/123"})
+    body = calls[-1][1]
+    assert body["tag_name"] == "build-123-r1"
+    assert "target_commitish" not in body
+    with pytest.raises(ValueError, match="different source commit"):
+        github.release("build-123-r1", "1.0", {"head_sha": "b" * 40})

@@ -155,17 +155,24 @@ class GitHub:
             raise ValueError("Downloaded artifact ZIP digest mismatch")
 
     def release(self, tag: str, version: str, run: dict):
+        reference_path = "/git/ref/tags/" + urllib.parse.quote(tag, safe="")
+        try:
+            reference = self.api(reference_path)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            reference = self.api("/git/refs", {"ref": "refs/tags/" + tag, "sha": run["head_sha"]})
+        if reference["object"]["type"] != "commit" or reference["object"]["sha"] != run["head_sha"]:
+            raise ValueError("Release tag targets a different source commit")
         try:
             release = self.api("/releases/tags/" + urllib.parse.quote(tag, safe=""))
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
             release = self.api("/releases", {
-                "tag_name": tag, "target_commitish": run["head_sha"], "name": version,
+                "tag_name": tag, "name": version,
                 "body": f"Verified build artifacts from {run['html_url']}\n\nCommit: `{run['head_sha']}`",
                 "prerelease": True, "make_latest": "false"})
-        if release["target_commitish"] != run["head_sha"]:
-            raise ValueError("Existing release targets a different source commit")
         return release
 
     def upload(self, release: dict, files: list[Path]) -> None:

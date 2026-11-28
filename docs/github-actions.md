@@ -36,6 +36,8 @@ OpenList 配置 `OPENLIST_USERNAME`、`OPENLIST_PASSWORD` 两项 Actions Secrets
 
 OpenList 保留原始包名，附带构建信息、校验和及相应安装说明。大文件以流式方式上传到临时文件，确认大小后再重命名；失败可从发布工作流重跑。Docker 归档先保存到 Actions Artifacts，腾讯云推送随后进行，因此即使仓库推送失败，也能发布已经完成验证的离线包。
 
+补传修改过工作流文件的旧提交时，GitHub 可能禁止默认 Actions Token 新建该提交的标签。此时由仓库维护者先执行 `git tag build-运行ID-r重跑次数 源码SHA` 和 `git push github 标签名`，再重跑发布；发布器会核对标签指向准确的构建源码。
+
 ## Android 签名与版本
 
 在仓库 Settings → Secrets and variables → Actions 配置以下 Secrets：
