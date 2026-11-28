@@ -157,11 +157,15 @@ class PlatformDocumentStager implements DocumentStager {
     required String key,
     required String uri,
     required String filename,
+    int? requiredSpace,
+    String? destinationPath,
   }) async {
     final path = await _channel.invokeMethod<String>('stageDocument', {
       'key': key,
       'uri': uri,
       'filename': filename,
+      'requiredSpace': ?requiredSpace,
+      'destinationPath': ?destinationPath,
     });
     if (path == null || path.isEmpty) {
       throw const DocumentStageException('本机无法复制所选文件到暂存目录。');

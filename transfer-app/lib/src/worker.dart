@@ -700,6 +700,7 @@ class TransferWorker {
       }
       for (final row in store.all().reversed) {
         if (!pendingTask(row) || running.containsKey(row['id'])) continue;
+        if (!fileImportChildRunnable(row)) continue;
         final reason = blocked(row);
         if (reason != null) {
           row['status'] = reason;
@@ -764,6 +765,16 @@ class TransferWorker {
     } finally {
       ticking = false;
     }
+  }
+
+  /// Old eager queues must be reconciled by their parent before scheduling.
+  bool fileImportChildRunnable(Map<String, dynamic> row) {
+    if (row['file_parent'] == null) return true;
+    final parent = store.get('${row['file_parent']}');
+    if (parent == null || parent['file_import_entries'] == null) return true;
+    if (importUploadStarted(row)) return true;
+    return parent['file_import_incremental'] == true &&
+        row['file_import_ready'] == true;
   }
 
   Future<void> publish() async {

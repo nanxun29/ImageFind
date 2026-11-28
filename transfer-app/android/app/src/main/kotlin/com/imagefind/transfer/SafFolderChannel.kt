@@ -521,13 +521,27 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
             result.error("no-staging", "暂存目录不可用", null)
             return
         }
+        var partial: File? = null
         try {
-            val directory = File(root, key)
+            val destinationPath = call.argument<String>("destinationPath")
+            val target = if (destinationPath == null) File(File(root, key), sanitize(filename))
+                else File(destinationPath).canonicalFile.also {
+                    require(it.path.startsWith(context.filesDir.canonicalPath + File.separator)) { "仅允许应用内暂存文件" }
+                }
+            val directory = target.parentFile ?: throw IOException("暂存目录不可用")
             if (!directory.exists() && !directory.mkdirs()) {
                 throw IOException("无法创建暂存目录")
             }
-            val target = File(directory, sanitize(filename))
-            val temporary = File(directory, sanitize(filename) + ".part")
+            val temporary = File(directory, target.name + ".part")
+            partial = temporary
+            // Incremental folder imports may restart after dying before Dart
+            // recorded the staged path. Reclaim that attempt before checking space.
+            val requiredSpace = call.argument<Number>("requiredSpace")?.toLong()
+            if (requiredSpace != null) {
+                require(!temporary.exists() || temporary.delete()) { "无法清理未完成的暂存文件" }
+                require(!target.exists() || target.delete()) { "无法清理未完成的暂存文件" }
+                require(directory.usableSpace >= requiredSpace) { "暂存空间不足，无法准备当前文件；来源保留" }
+            }
             (if (uriString.startsWith("/")) File(uriString).inputStream() else context.contentResolver.openInputStream(Uri.parse(uriString))).use { input ->
                 if (input == null) throw IOException("无法打开所选文件")
                 temporary.outputStream().use { output ->
@@ -548,6 +562,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         } catch (error: Exception) {
             result.error("stage-failed", error.message ?: "无法复制所选文件", null)
         } finally {
+            partial?.delete()
             cancelled.remove(key)
         }
     }

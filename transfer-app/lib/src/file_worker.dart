@@ -7,6 +7,17 @@ import 'queue_store.dart';
 import 'upload_api.dart';
 import 'system_api.dart';
 import 'media_types.dart';
+import 'saf_documents.dart';
+
+bool importUploadStarted(Map<String, dynamic> child) =>
+    child['registration_id'] != null ||
+    child['cipher_sha'] != null ||
+    child['cloud_session'] != null ||
+    child['promoted'] == true;
+
+bool importUploadComplete(Map<String, dynamic> child) =>
+    {'registered', 'deduplicated'}.contains(child['status']) &&
+    child['organization_status'] == 'completed';
 
 /// One journal per batch. A cut never removes an unverified or skipped source.
 class FileTaskRunner {
@@ -336,20 +347,8 @@ class FileTaskRunner {
         .map((e) => Map<String, dynamic>.from(e as Map))
         .toList();
     if (entries.isEmpty) throw StateError('没有可导入的图片或视频');
-    if (row['file_children'] == null) {
-      final free = await channel.invokeMethod<num>('storageSpace');
-      final needed = entries.fold<num>(
-        0,
-        (total, e) => total + (e['size'] as num? ?? 0),
-      );
-      final largest = entries.fold<num>(
-        0,
-        (largest, e) =>
-            (e['size'] as num? ?? 0) > largest ? e['size'] as num : largest,
-      );
-      if (free != null && free < needed + largest * 2 + 32 * 1024 * 1024)
-        throw const FileSystemException('暂存空间不足，请分批选择文件；来源保留');
-      final directories = await api.map(
+    if (row['file_import_directories'] == null) {
+      final response = await api.map(
         'direct-transfers/catalog/directories',
         method: 'POST',
         data: {
@@ -359,71 +358,166 @@ class FileTaskRunner {
           'paths': entries.map((e) => '${e['relativePath']}').toSet().toList(),
         },
       );
-      final cache = await store.directory(id);
-      final children = <String>[];
-      for (var index = 0; index < entries.length; index++) {
-        check(token);
-        final entry = entries[index];
-        final childId = sha256
-            .convert('$id:$index'.codeUnits)
-            .toString()
-            .substring(0, 48);
-        children.add(childId);
-        if (store.get(childId) != null) continue;
-        final payload = File('${cache.path}/import_$index');
-        final sink = payload.openWrite();
-        try {
-          await sink.addStream(
-            source.read('${entry['source']}').map((b) {
-              check(token);
-              return b;
-            }),
-          );
-        } finally {
-          await sink.close();
-        }
-        final hash = (await sha256.bind(payload.openRead()).first).toString();
-        if ((entry['size'] as num? ?? 0) > 0 &&
-            await payload.length() != entry['size'])
-          throw StateError('来源大小已变化，请重新读取目录；来源保留');
-        final directory =
-            (directories['directories'] as Map)['${entry['relativePath']}']
-                as Map;
-        store.put({
-          ...row,
-          'id': childId,
-          'kind': 'upload',
-          'status': 'queued',
-          'done': 0,
-          'file_parent': id,
-          'name': entry['name'],
-          'size': await payload.length(),
-          'uri': entry['source'],
-          'local_path': payload.path,
-          'plain_sha': hash,
-          'collection_id': directory['collection_id'],
-          'collection_parent_id': directory['parent_id'],
-          'file_source_path': entry['source'],
-          'move': false,
-        });
-      }
-      row['file_children'] = children;
-      save(row, 'file_waiting');
+      row['file_import_directories'] = response['directories'];
+      save(row, 'preparing');
     }
-    final children = (row['file_children'] as List)
-        .map((key) => store.get('$key'))
-        .toList();
-    if (children.any(
-      (c) =>
-          c == null ||
-          {'failed', 'cancelled', 'deleting'}.contains(c['status']),
-    ))
-      throw StateError('部分导入失败，来源保留；请在传输页重试失败项');
-    if (children.any(
-      (c) =>
-          !{'registered', 'deduplicated'}.contains(c!['status']) ||
-          c['organization_status'] != 'completed',
-    )) {
+    // IDs survive crashes, including partial runs of the legacy eager importer.
+    final keys = [
+      for (var i = 0; i < entries.length; i++)
+        sha256.convert('$id:$i'.codeUnits).toString().substring(0, 48),
+    ];
+    row['file_children'] = keys;
+    save(row, 'preparing');
+    final cache = await store.directory(id);
+    // Reclaim unstarted legacy payloads before admitting another upload.
+    if (row['file_import_incremental'] != true) {
+      for (var i = 0; i < keys.length; i++) {
+        check(token);
+        final child = store.get(keys[i]);
+        if (child != null && importUploadStarted(child)) continue;
+        if (child != null) {
+          child['file_import_ready'] = false;
+          store.put(child);
+          await discardImportPayload(child);
+        }
+        final legacy = File('${cache.path}/import_$i');
+        if (await legacy.exists()) await legacy.delete();
+      }
+      row['file_import_incremental'] = true;
+      save(row, 'preparing');
+    }
+    final children = <Map<String, dynamic>>[];
+    for (var index = 0; index < entries.length; index++) {
+      check(token);
+      final entry = entries[index];
+      final childId = keys[index];
+      var child = store.get(childId);
+      if (child != null &&
+          {'failed', 'cancelled', 'deleting'}.contains(child['status'])) {
+        throw StateError('部分导入失败，来源保留；请在传输页重试失败项');
+      }
+      if (child != null && importUploadComplete(child)) {
+        // Completion may precede cleanup. Do not accumulate failed cleanups.
+        await discardImportPayload(child);
+        children.add(child);
+        continue;
+      }
+      if (child == null ||
+          (child['file_import_ready'] != true && !importUploadStarted(child))) {
+        final declared = (entry['size'] as num?)?.toInt() ?? 0;
+        final childCache = await store.directory(childId);
+        final partial = File('${childCache.path}/import.part');
+        final prepared = File('${childCache.path}/import');
+        // A killed process can leave bytes behind before publishing the child.
+        for (final orphan in [partial, prepared]) {
+          if (await orphan.exists()) await orphan.delete();
+        }
+        if (source is! LocalDocumentProvider) {
+          final free = await channel.invokeMethod<num>('storageSpace');
+          if (free != null && free < declared * 2 + 32 * 1024 * 1024) {
+            throw const FileSystemException('暂存空间不足，无法准备当前文件；来源保留');
+          }
+        }
+        save(row, 'preparing');
+        File? payload;
+        try {
+          if (source is LocalDocumentProvider) {
+            final stager = PlatformDocumentStager();
+            var staging = true;
+            token.onCancel(() {
+              if (staging) unawaited(stager.cancel(childId));
+            });
+            try {
+              payload = File(
+                await stager.stage(
+                  key: childId,
+                  uri: '${entry['source']}',
+                  filename: '${entry['name']}',
+                  requiredSpace: declared * 2 + 32 * 1024 * 1024,
+                  destinationPath: prepared.path,
+                ),
+              );
+            } finally {
+              staging = false;
+            }
+          } else {
+            final output = await partial.open(mode: FileMode.write);
+            try {
+              await for (final bytes in source.read('${entry['source']}')) {
+                check(token);
+                await output.writeFrom(bytes);
+              }
+              await output.flush();
+            } finally {
+              await output.close();
+            }
+            payload = await partial.rename(prepared.path);
+          }
+          check(token);
+          final size = await payload.length();
+          if (declared > 0 && size != declared) {
+            throw StateError('来源大小已变化，请重新读取目录；来源保留');
+          }
+          final hash =
+              (await sha256
+                      .bind(
+                        payload.openRead().map((b) {
+                          check(token);
+                          return b;
+                        }),
+                      )
+                      .first)
+                  .toString();
+          final directory =
+              (row['file_import_directories']
+                      as Map)['${entry['relativePath']}']
+                  as Map;
+          child = {
+            ...row,
+            ...?child,
+            'id': childId,
+            'kind': 'upload',
+            'status': 'queued',
+            'done': 0,
+            'file_parent': id,
+            'file_import_ready': true,
+            'name': entry['name'],
+            'size': size,
+            'uri': entry['source'],
+            'local_path': payload.path,
+            'plain_sha': hash,
+            'collection_id': directory['collection_id'],
+            'collection_parent_id': directory['parent_id'],
+            'file_source_path': entry['source'],
+            'move': false,
+          };
+          for (final field in [
+            'file_children',
+            'file_import_entries',
+            'file_import_folders',
+            'file_import_directories',
+            'file_entries',
+            'file_import_incremental',
+            'retry_at',
+            'error',
+            'resume_pending',
+          ]) {
+            child.remove(field);
+          }
+          check(token);
+          store.put(child);
+        } catch (_) {
+          if (payload != null && await payload.exists()) await payload.delete();
+          if (await prepared.exists()) await prepared.delete();
+          rethrow;
+        } finally {
+          if (await partial.exists()) await partial.delete();
+        }
+      }
+      row['done'] = children.fold<num>(
+        0,
+        (n, c) => n + (c['size'] as num? ?? 0),
+      );
       row['retry_at'] = DateTime.now().millisecondsSinceEpoch + 3000;
       save(row, 'file_waiting');
       return;
@@ -463,12 +557,22 @@ class FileTaskRunner {
         }
       }
     }
-    for (final child in children.whereType<Map<String, dynamic>>()) {
+    for (final child in children) {
       child['file_group_completed'] = true;
       store.put(child);
     }
     row['done'] = row['size'];
     save(row, 'completed');
+  }
+
+  Future<void> discardImportPayload(Map<String, dynamic> child) async {
+    for (final path in [
+      child['local_path'],
+      child['cipher_path'],
+    ].whereType<String>().toSet()) {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    }
   }
 
   Future<void> cleanup(Map<String, dynamic> row) async {
@@ -486,6 +590,12 @@ class FileTaskRunner {
       } finally {
         provider.close();
       }
+    }
+    // A killed preparation may not have published its upload child yet.
+    for (final key in row['file_children'] as List? ?? []) {
+      if (store.get('$key') != null) continue;
+      final orphan = await store.directory('$key');
+      if (await orphan.exists()) await orphan.delete(recursive: true);
     }
     final folder = await store.directory('${row['id']}');
     if (await folder.exists()) await folder.delete(recursive: true);
