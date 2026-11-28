@@ -59,7 +59,7 @@ Android 版本名来自各 App 的 pubspec，CI versionCode 为 `5000 + 源码�
 
 配置 `TENCENT_CCR_USERNAME` 和 `TENCENT_CCR_PASSWORD` 两项 Actions Secrets。用户名和密码来自腾讯云个人版镜像仓库的 Docker 登录指引，不是 GitHub Token。
 
-相关 `main` 提交自动推送；手动构建默认开启 `publish_registry`，也可关闭以只生成归档。主服务发布不可变的 `build-运行ID-重跑次数` 标签和 `latest`；传输端先发布带 `-amd64`、`-arm64` 后缀的架构标签，等两种架构校验成功后再合并为同一构建标签及多架构 `latest`。镜像通过 Skopeo 推送，复用 Docker 登录、限制单次复制为 20 分钟并重试瞬时失败，避免连接无限挂起。
+相关 `main` 提交自动推送；手动构建默认开启 `publish_registry`，也可关闭以只生成归档。主服务发布不可变的 `build-运行ID-重跑次数` 标签和 `latest`；传输端先发布带 `-amd64`、`-arm64` 后缀的架构标签，等两种架构校验成功后再合并为同一构建标签及多架构 `latest`。镜像通过固定版本及 SHA-256 的 regctl 推送，复用 Docker 登录、按 1 MiB 分块传输，并限制单次上传为 25 分钟、最多两次尝试，避免海外连接整层上传长时间挂起。
 
 例如：
 
