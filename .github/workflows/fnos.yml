@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
@@ -52,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           BASE=$(sed -n 's/^version=//p' fnos/manifest | tr -d '\r')
-          VERSION="${BASE%.*}.$((${BASE##*.} + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))"
+          VERSION="${BASE%.*}.$((${BASE##*.} + $(git rev-list --count HEAD) * 100 + GITHUB_RUN_ATTEMPT))"
           mkdir -p dist/fnos
           PACKAGE_VERSION="$VERSION" bash scripts/build-fnos.sh "dist/fnos/imagefind-${VERSION}-x86_64.fpk"
           bash scripts/verify-fnos-package.sh "dist/fnos/imagefind-${VERSION}-x86_64.fpk" "$VERSION"

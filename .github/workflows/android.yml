@@ -69,6 +69,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Restore existing signing identity
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -104,12 +105,10 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze
           flutter test
-          chmod +x android/gradlew
-          (cd android && ./gradlew --no-daemon :app:testDebugUnitTest)
       - name: Build and verify APK
         run: |
           set -euo pipefail
-          BUILD_NUMBER=$((5000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))
+          BUILD_NUMBER=$((5000 + $(git rev-list --count HEAD) * 100 + GITHUB_RUN_ATTEMPT))
           VERSION_NAME=$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)
           TARGET_PLATFORMS=android-arm64
           ABIS=(arm64-v8a)
@@ -118,6 +117,9 @@ jobs:
             ABIS=(armeabi-v7a arm64-v8a x86_64)
           fi
           flutter build apk --release --target-platform "$TARGET_PLATFORMS" --build-number "$BUILD_NUMBER"
+          # Flutter build regenerates the ignored Gradle wrapper on clean checkouts.
+          chmod +x android/gradlew
+          (cd android && ./gradlew --no-daemon :app:testDebugUnitTest)
           mkdir -p ../dist/android-${{ matrix.app }}
           APK="../dist/android-${{ matrix.app }}/imagefind-${{ matrix.app }}-${VERSION_NAME}-build${BUILD_NUMBER}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$APK"

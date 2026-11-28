@@ -24,7 +24,7 @@
 
 缺少密钥时构建明确失败，不生成替代身份。密钥只恢复到 runner 临时目录，结束时删除，不写入仓库或产物。当前交付沿用历史测试签名，不属于新的生产签名身份。
 
-Android 版本名来自各 App 的 pubspec，CI versionCode 为 `5000 + run_number × 100 + run_attempt`，高于本地已交付的 4005。fnOS 在 manifest 版本末段追加工作流运行编号，源码版本号不在构建期间改写。
+Android 版本名来自各 App 的 pubspec，CI versionCode 为 `5000 + 源码提交总数 × 100 + run_attempt`，高于本地已交付的 4005。fnOS 在 manifest 版本末段追加 `源码提交总数 × 100 + run_attempt`。这样单独构建和“一键全部”使用相同的版本编号基础，不受不同工作流各自运行序号的影响；源码版本号不在构建期间改写。
 
 ## 腾讯云镜像推送
 
