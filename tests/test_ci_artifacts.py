@@ -166,3 +166,52 @@ def test_release_uses_verified_existing_tag_without_retargeting(monkeypatch):
     assert "target_commitish" not in body
     with pytest.raises(ValueError, match="different source commit"):
         github.release("build-123-r1", "1.0", {"head_sha": "b" * 40})
+
+
+def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_block_others(tmp_path, monkeypatch):
+    publisher = module("publish")
+    repository = "owner/ImageFind"
+    run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "completed",
+           "head_repository": {"full_name": repository}, "html_url": "https://github.com/owner/ImageFind/actions/runs/123"}
+    events = []
+    artifacts = [{"id": index, "name": f"{product}-123-1", "expired": False}
+                 for index, product in enumerate(("android-mobile", "android-transfer-app"))]
+
+    class FakeGitHub:
+        def __init__(self, repo):
+            assert repo == repository
+
+        def api(self, path):
+            return {"artifacts": artifacts} if "/artifacts?" in path else run
+
+        def download(self, artifact, destination):
+            files = {"app.apk": b"package", "app.verification.json": b'{"abis":["arm64-v8a"]}',
+                     "BUILD.json": json.dumps({"commit": run["head_sha"], "repository": repository,
+                                               "run_id": "123", "run_attempt": "1", "project_version": "1.0"}).encode()}
+            files["SHA256SUMS.txt"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                                               for name, data in files.items()).encode()
+            with zipfile.ZipFile(destination, "w") as output:
+                for name, data in files.items():
+                    output.writestr(name, data)
+
+        def release(self, *args):
+            return {"html_url": "https://github.com/owner/ImageFind/releases/tag/build-123-r1"}
+
+        def upload(self, release, files):
+            events.append("release")
+
+    def mirror(command, **kwargs):
+        assert events[:2] == ["release", "release"]
+        remote = command[-1]
+        assert remote.startswith("/yidongpan/构建产物/ImageFind/1.0-build123-r1/")
+        events.append(remote)
+        if len(events) == 3:
+            raise publisher.subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", repository)
+    monkeypatch.setattr(publisher, "GitHub", FakeGitHub)
+    monkeypatch.setattr(publisher.subprocess, "run", mirror)
+    monkeypatch.setattr("sys.argv", ["publish.py", "--run-id", "123"])
+    with pytest.raises(RuntimeError, match="OpenList mirror failed"):
+        publisher.main()
+    assert any("/ImageFindTransfer/Android/arm64-v8a" in event for event in events[2:])

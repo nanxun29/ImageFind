@@ -213,37 +213,48 @@ def main() -> None:
         if len(data["artifacts"]) < 100:
             break
         page += 1
-    summary = []
+    summary, mirrors = [], []
+    temporary = tempfile.TemporaryDirectory(prefix="imagefind-publish-")
     for artifact in artifacts:
         match = re.fullmatch(r"(.+)-" + str(args.run_id) + r"-(\d+)", artifact["name"])
         if not match or match[1] not in PRODUCTS or artifact["expired"]:
             continue
         product, attempt = match.groups()
         print(f"Publishing {artifact['name']}", flush=True)
-        with tempfile.TemporaryDirectory(prefix="imagefind-publish-") as temporary:
-            work = Path(temporary)
-            archive, source = work / "artifact.zip", work / "source"
-            github.download(artifact, archive)
-            extract(archive, source)
-            archive.unlink()
-            metadata = verify(source, run, repository, attempt)
-            software, platform, architecture = layout(product, source)
-            project_version = metadata.get("project_version")
-            if not project_version:
-                content = github.api("/contents/pyproject.toml?ref=" + run["head_sha"])
-                project_version = tomllib.loads(base64.b64decode(content["content"]).decode())["project"]["version"]
-            if not re.fullmatch(r"[A-Za-z0-9._+-]+", project_version):
-                raise ValueError("Invalid project version")
-            version = f"{project_version}-build{args.run_id}-r{attempt}"
-            release = github.release(f"build-{args.run_id}-r{attempt}", version, run)
-            files = release_files(source, work / "release", f"{software}-{platform}-{architecture}-")
-            github.upload(release, files)
-            remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
-                               repository.split("/")[1], version, software, platform, architecture])
-            for path in sorted(source.iterdir()):
+        work = Path(temporary.name) / str(artifact["id"])
+        work.mkdir()
+        archive, source = work / "artifact.zip", work / "source"
+        github.download(artifact, archive)
+        extract(archive, source)
+        archive.unlink()
+        metadata = verify(source, run, repository, attempt)
+        software, platform, architecture = layout(product, source)
+        project_version = metadata.get("project_version")
+        if not project_version:
+            content = github.api("/contents/pyproject.toml?ref=" + run["head_sha"])
+            project_version = tomllib.loads(base64.b64decode(content["content"]).decode())["project"]["version"]
+        if not re.fullmatch(r"[A-Za-z0-9._+-]+", project_version):
+            raise ValueError("Invalid project version")
+        version = f"{project_version}-build{args.run_id}-r{attempt}"
+        release = github.release(f"build-{args.run_id}-r{attempt}", version, run)
+        files = release_files(source, work / "release", f"{software}-{platform}-{architecture}-")
+        github.upload(release, files)
+        remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
+                           repository.split("/")[1], version, software, platform, architecture])
+        mirrors.append((source, remote))
+        summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']}) → `{remote}`\n")
+    # Make every Release asset available before starting the slower cloud mirror.
+    failures = []
+    for source, remote in mirrors:
+        for path in sorted(source.iterdir(), key=lambda p: (p.suffix not in {".apk", ".fpk", ".gz", ".aab"}, p.name)):
+            try:
                 subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
                                check=True, timeout=11500)
-            summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']}) → `{remote}`\n")
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                failures.append(str(remote + "/" + path.name))
+    temporary.cleanup()
+    if failures:
+        raise RuntimeError("OpenList mirror failed for: " + ", ".join(failures))
     text = "### Published artifacts\n\n" + ("".join(summary) or "No eligible artifacts in this run.\n")
     print(text)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
