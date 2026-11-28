@@ -54,3 +54,35 @@ def test_verified_tool_download_is_committed_atomically(tmp_path, monkeypatch):
     tools.download("https://example.com/fnpack", hashlib.sha256(payload).hexdigest(), destination)
     assert destination.read_bytes() == payload
     assert not destination.with_suffix(".part").exists()
+
+
+def test_tool_download_recovers_from_transient_handshake_failure(tmp_path, monkeypatch):
+    tools = module("prepare-fnos-tools")
+    payload = b"verified tool"
+    calls = []
+
+    def open_url(*_args, **_kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise tools.urllib.error.URLError(TimeoutError("TLS handshake"))
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(tools.urllib.request, "urlopen", open_url)
+    monkeypatch.setattr(tools.time, "sleep", lambda _seconds: None)
+    destination = tmp_path / "fnpack"
+    tools.download("https://example.com/fnpack", hashlib.sha256(payload).hexdigest(), destination)
+    assert len(calls) == 2
+    assert destination.read_bytes() == payload
+
+
+def test_verified_cached_tool_does_not_require_network(tmp_path, monkeypatch):
+    tools = module("prepare-fnos-tools")
+    payload = b"verified tool"
+    destination = tmp_path / "fnpack"
+    destination.write_bytes(payload)
+
+    def unexpected_download(*_args, **_kwargs):
+        raise AssertionError("The verified local tool should be reused")
+
+    monkeypatch.setattr(tools.urllib.request, "urlopen", unexpected_download)
+    tools.download("https://example.com/fnpack", hashlib.sha256(payload).hexdigest(), destination)

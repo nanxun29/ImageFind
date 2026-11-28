@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
+import ssl
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -21,13 +25,13 @@ DOWNLOADS = (
 )
 
 
-def download(url: str, expected: str, destination: Path) -> None:
+def _download_once(url: str, expected: str, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "ImageFind-CI"})
         digest = hashlib.sha256()
-        with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as output:
+        with urllib.request.urlopen(request, timeout=30) as response, temporary.open("wb") as output:
             while chunk := response.read(1024 * 1024):
                 digest.update(chunk)
                 output.write(chunk)
@@ -36,6 +40,26 @@ def download(url: str, expected: str, destination: Path) -> None:
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def download(url: str, expected: str, destination: Path) -> None:
+    if destination.is_file():
+        with destination.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() == expected:
+                return
+    for attempt in range(4):
+        try:
+            _download_once(url, expected, destination)
+            return
+        except (
+            urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.IncompleteRead
+        ) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code not in {408, 429, 500, 502, 503, 504}:
+                raise
+            if attempt == 3:
+                raise
+            print(f"Transient download failure for {destination.name}; retrying ({attempt + 1}/3)", flush=True)
+            time.sleep(2 ** attempt)
 
 
 def main() -> None:
