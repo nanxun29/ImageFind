@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import tomllib
 import urllib.error
@@ -241,15 +242,21 @@ def main() -> None:
         github.upload(release, files)
         remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
                            repository.split("/")[1], version, software, platform, architecture])
-        mirrors.append((source, remote))
+        public_assets = f"https://github.com/{repository}/releases/download/{release['tag_name']}/"
+        mirrors.append((source, remote, public_assets, f"{software}-{platform}-{architecture}-"))
         summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']}) → `{remote}`\n")
     # Make every Release asset available before starting the slower cloud mirror.
     failures = []
-    for source, remote in mirrors:
+    for source, remote, public_assets, prefix in mirrors:
         for path in sorted(source.iterdir(), key=lambda p: (p.suffix not in {".apk", ".fpk", ".gz", ".aab"}, p.name)):
             try:
-                subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
-                               check=True, timeout=11500)
+                if path.suffix in {".apk", ".fpk", ".gz", ".aab"}:
+                    subprocess.run([sys.executable, str(ROOT / "scripts/ci/mirror-openlist.py"),
+                                    "--url", public_assets + urllib.parse.quote(prefix + path.name, safe=""),
+                                    "--file", str(path), "--directory", remote], check=True, timeout=6000)
+                else:
+                    subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
+                                   check=True, timeout=11500)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 failures.append(str(remote + "/" + path.name))
     temporary.cleanup()

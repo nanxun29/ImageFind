@@ -195,7 +195,8 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
                     output.writestr(name, data)
 
         def release(self, *args):
-            return {"html_url": "https://github.com/owner/ImageFind/releases/tag/build-123-r1"}
+            return {"html_url": "https://github.com/owner/ImageFind/releases/tag/build-123-r1",
+                    "tag_name": "build-123-r1"}
 
         def upload(self, release, files):
             events.append("release")
@@ -215,3 +216,71 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
     with pytest.raises(RuntimeError, match="OpenList mirror failed"):
         publisher.main()
     assert any("/ImageFindTransfer/Android/arm64-v8a" in event for event in events[2:])
+
+
+def test_cloud_mirror_renames_completed_server_fetch_and_verifies_final_size(tmp_path, monkeypatch):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
+    file = tmp_path / "app.apk"
+    file.write_bytes(b"verified APK")
+    directory = "/yidongpan/构建产物/ImageFind/1.0/ImageFind/Android/arm64-v8a"
+    final, staged = directory + "/app.apk", directory + "/ImageFind-Android-arm64-v8a-app.apk"
+    sizes, calls = {staged: file.stat().st_size}, []
+    client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "ensure_directory", lambda path: calls.append(("directory", path)))
+    monkeypatch.setattr(client, "size", lambda path: sizes.get(path))
+
+    def api(endpoint, body):
+        calls.append((endpoint, body))
+        assert endpoint == "/api/fs/rename"
+        sizes[final] = sizes.pop(body["path"])
+
+    monkeypatch.setattr(client, "api", api)
+    client.mirror(file, directory, "https://github.com/owner/ImageFind/releases/download/build-1-r1/ImageFind-Android-arm64-v8a-app.apk")
+    assert sizes == {final: file.stat().st_size}
+    assert calls[-1] == ("/api/fs/rename", {"path": staged, "name": "app.apk"})
+    client.mirror(file, directory, "https://github.com/owner/ImageFind/releases/download/build-1-r1/ImageFind-Android-arm64-v8a-app.apk")
+    assert sum(endpoint == "/api/fs/rename" for endpoint, _ in calls) == 1
+
+
+def test_cloud_mirror_does_not_overwrite_conflict_or_fetch_other_repositories(tmp_path, monkeypatch):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
+    file = tmp_path / "app.apk"
+    file.write_bytes(b"APK")
+    client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "ensure_directory", lambda path: None)
+    monkeypatch.setattr(client, "size", lambda path: 99)
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        client.mirror(file, "/target", "https://github.com/owner/ImageFind/releases/download/build-1-r1/app.apk")
+    with pytest.raises(ValueError, match="this repository"):
+        client.mirror(file, "/target", "https://github.com/other/repo/releases/download/v1/app.apk")
+
+
+def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_path, monkeypatch):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
+    file = tmp_path / "app.apk"
+    file.write_bytes(b"APK")
+    client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "ensure_directory", lambda path: None)
+    calls, sleeps, renamed = [], [], []
+    checks = iter([None, None, None, None, 3])
+
+    def size(path):
+        return 3 if renamed else next(checks)
+
+    def api(endpoint, body, **kwargs):
+        calls.append(endpoint)
+        if endpoint == "/api/fs/add_offline_download":
+            return {"tasks": [{"id": "our-task"}]}
+        if endpoint.startswith("/api/task/"):
+            return {"progress": 100, "state": 2, "error": ""}
+        renamed.append(body)
+
+    monkeypatch.setattr(client, "size", size)
+    monkeypatch.setattr(client, "api", api)
+    monkeypatch.setattr(cloud.time, "sleep", sleeps.append)
+    client.mirror(file, "/target", "https://github.com/owner/ImageFind/releases/download/build-1-r1/prefix-app.apk")
+    assert sleeps == [15, 15]
+    assert calls[-1] == "/api/fs/rename"

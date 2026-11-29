@@ -1,0 +1,110 @@
+"""Ask OpenList to fetch a public Release asset, then verify and publish its name."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path, PurePosixPath
+
+
+class OpenList:
+    def __init__(self):
+        self.base = os.environ.get("OPENLIST_BASE_URL", "https://openlist.nxsir.cn").rstrip("/")
+        self.token = ""
+        data = self.api("/api/auth/login", {"username": os.environ["OPENLIST_USERNAME"],
+                                             "password": os.environ["OPENLIST_PASSWORD"]})
+        self.token = data["token"]
+
+    def api(self, endpoint: str, body: dict, missing_ok=False):
+        request = urllib.request.Request(self.base + endpoint, data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Authorization": self.token}, method="POST")
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(request, timeout=90) as response:
+                    envelope = json.load(response)
+                if envelope.get("code") == 200:
+                    return envelope.get("data")
+                if missing_ok:
+                    return None
+                raise RuntimeError(f"OpenList {endpoint.split('?')[0]} returned code {envelope.get('code')}")
+            except (OSError, urllib.error.URLError):
+                if attempt == 3:
+                    raise RuntimeError(f"OpenList connection failed: {endpoint.split('?')[0]}") from None
+                time.sleep(2 ** attempt)
+
+    def size(self, path: str):
+        data = self.api("/api/fs/get", {"path": path, "password": ""}, missing_ok=True)
+        return data.get("size") if data else None
+
+    def ensure_directory(self, directory: str):
+        path = PurePosixPath(directory)
+        if not path.is_absolute() or ".." in path.parts:
+            raise ValueError("Invalid OpenList target directory")
+        current = ""
+        for part in path.parts[1:]:
+            current += "/" + part
+            data = self.api("/api/fs/list", {"path": current, "password": "", "page": 1,
+                                             "per_page": 1, "refresh": False}, missing_ok=True)
+            if data is None:
+                self.api("/api/fs/mkdir", {"path": current})
+
+    def mirror(self, file: Path, directory: str, source_url: str, timeout=5400):
+        url = urllib.parse.urlsplit(source_url)
+        repository = os.environ["GITHUB_REPOSITORY"]
+        if (url.scheme != "https" or url.netloc != "github.com" or
+                not url.path.startswith("/" + repository + "/releases/download/") or url.query or url.fragment):
+            raise ValueError("Mirror source must be this repository's public Release asset")
+        downloaded_name = urllib.parse.unquote(url.path.rsplit("/", 1)[1])
+        if Path(downloaded_name).name != downloaded_name or "\\" in downloaded_name:
+            raise ValueError("Invalid Release asset filename")
+        final = directory.rstrip("/") + "/" + file.name
+        downloaded = directory.rstrip("/") + "/" + downloaded_name
+        expected_size = file.stat().st_size
+        self.ensure_directory(directory)
+        existing_size = self.size(final)
+        if existing_size == expected_size:
+            print(f"OpenList package already verified: {final} ({expected_size} bytes)", flush=True)
+            return
+        if existing_size is not None:
+            raise ValueError("Existing OpenList package has a different size; refusing to overwrite")
+        task_ids = []
+        if self.size(downloaded) != expected_size:
+            data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [source_url],
+                "tool": "SimpleHttp", "delete_policy": "delete_on_upload_succeed"})
+            task_ids = [task["id"] for task in (data or {}).get("tasks", [])]
+            print(f"OpenList server is fetching {file.name} ({expected_size} bytes)", flush=True)
+        deadline = time.monotonic() + timeout
+        while self.size(downloaded) != expected_size:
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"OpenList server fetch timed out: {file.name}")
+            for task_id in task_ids:
+                endpoint = "/api/task/offline_download/info?tid=" + urllib.parse.quote(task_id, safe="")
+                info = self.api(endpoint, {}, missing_ok=True)
+                if info:
+                    print(f"OpenList fetch {file.name}: {info.get('progress', 0):.1f}%", flush=True)
+                    # Error text can contain signed download URLs; do not print it.
+                    if info.get("error"):
+                        raise RuntimeError(f"OpenList server download failed: {file.name}")
+            time.sleep(15)
+        if downloaded != final:
+            self.api("/api/fs/rename", {"path": downloaded, "name": file.name})
+        if self.size(final) != expected_size:
+            raise ValueError(f"OpenList final size mismatch: {file.name}")
+        print(f"OpenList package verified: {final} ({expected_size} bytes)", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--file", required=True, type=Path)
+    parser.add_argument("--directory", required=True)
+    args = parser.parse_args()
+    OpenList().mirror(args.file, args.directory, args.url)
+
+
+if __name__ == "__main__":
+    main()
