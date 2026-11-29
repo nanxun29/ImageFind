@@ -11,6 +11,11 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class OpenList:
     def __init__(self):
         self.base = os.environ.get("OPENLIST_BASE_URL", "https://openlist.nxsir.cn").rstrip("/")
@@ -43,6 +48,32 @@ class OpenList:
     def size(self, path: str):
         data = self.api("/api/fs/get", {"path": path, "password": ""}, missing_ok=True)
         return data.get("size") if data else None
+
+    @staticmethod
+    def asset_url(canonical: str) -> str:
+        # Public downloads need no GitHub credential. Resolve the unreliable
+        # github.com hop on the runner, then hand only this file's CDN URL to OpenList.
+        request = urllib.request.Request(canonical, headers={"Range": "bytes=0-0", "User-Agent": "ImageFind-publisher"})
+        for attempt in range(4):
+            try:
+                try:
+                    with urllib.request.build_opener(NoRedirect).open(request, timeout=30):
+                        return canonical
+                except urllib.error.HTTPError as error:
+                    if error.code not in {302, 303, 307, 308}:
+                        raise
+                    location = error.headers["Location"]
+                    url = urllib.parse.urlsplit(location)
+                    if (url.scheme != "https" or url.hostname not in {
+                            "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+                            or url.username or url.password or url.port not in {None, 443}):
+                        raise ValueError("GitHub asset redirect must target its HTTPS file CDN") from None
+                    return location
+            except (OSError, urllib.error.URLError):
+                if attempt == 3:
+                    raise RuntimeError("Could not resolve the public GitHub Release asset") from None
+                time.sleep(2 ** attempt)
+        raise RuntimeError("Could not resolve the public GitHub Release asset")
 
     def ensure_directory(self, directory: str):
         path = PurePosixPath(directory)
@@ -81,10 +112,23 @@ class OpenList:
             expected_name = f"download {source_url} to ({directory.rstrip('/') or '/'})"
             task_ids = [task["id"] for task in tasks if task.get("name") == expected_name
                         and task.get("state") in {0, 1, 5, 8, 9}]
+            download_url = source_url
+            if not task_ids:
+                download_url = self.asset_url(source_url)
+                asset = urllib.parse.urlsplit(download_url)
+                suffix = f" to ({directory.rstrip('/') or '/'})"
+                for task in tasks:
+                    name = task.get("name", "")
+                    if (task.get("state") not in {0, 1, 5, 8, 9} or not name.startswith("download ")
+                            or not name.endswith(suffix)):
+                        continue
+                    candidate = urllib.parse.urlsplit(name[len("download "):-len(suffix)])
+                    if (candidate.scheme, candidate.netloc, candidate.path) == (asset.scheme, asset.netloc, asset.path):
+                        task_ids.append(task["id"])
             if task_ids:
                 print(f"Reusing active OpenList download: {file.name}", flush=True)
             else:
-                data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [source_url],
+                data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [download_url],
                     "tool": "SimpleHttp", "delete_policy": "delete_on_upload_succeed"})
                 task_ids = [task["id"] for task in (data or {}).get("tasks", [])]
             print(f"OpenList server is fetching {file.name} ({expected_size} bytes)", flush=True)

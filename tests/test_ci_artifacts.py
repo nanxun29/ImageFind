@@ -265,6 +265,7 @@ def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_p
     file = tmp_path / "app.apk"
     file.write_bytes(b"APK")
     client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "asset_url", lambda url: url)
     monkeypatch.setattr(client, "ensure_directory", lambda path: None)
     calls, sleeps, renamed = [], [], []
     checks = iter([None, None, None, None, 3])
@@ -300,6 +301,7 @@ def test_cloud_mirror_stops_when_server_task_is_canceled_or_finally_failed(tmp_p
     file = tmp_path / "app.apk"
     file.write_bytes(b"APK")
     client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "asset_url", lambda url: url)
     monkeypatch.setattr(client, "ensure_directory", lambda path: None)
     monkeypatch.setattr(client, "size", lambda path: None)
 
@@ -428,3 +430,62 @@ def test_cloud_volumes_transfer_in_parallel_after_destination_preparation(tmp_pa
     assert len(threads) == 2
     assert failures == ["/target/image.part003"]
     assert events == ["BUILD.json", "SHA256SUMS.txt"]
+
+
+def test_public_asset_redirect_uses_no_github_or_openlist_credentials(monkeypatch):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GH_TOKEN", "never-send-this")
+    canonical = "https://github.com/owner/ImageFind/releases/download/build-1/file.part001"
+    location = "https://release-assets.githubusercontent.com/repository/asset?signature=temporary"
+
+    class Opener:
+        def open(self, request, **kwargs):
+            assert request.full_url == canonical
+            assert not request.has_header("Authorization")
+            raise cloud.urllib.error.HTTPError(canonical, 302, "Found", {"Location": location}, None)
+
+    monkeypatch.setattr(cloud.urllib.request, "build_opener", lambda *args: Opener())
+    assert cloud.OpenList.asset_url(canonical) == location
+
+
+@pytest.mark.parametrize("location", ["https://other.example/file", "http://release-assets.githubusercontent.com/file",
+                                       "https://user:pass@release-assets.githubusercontent.com/file"])
+def test_public_asset_redirect_rejects_untrusted_destinations(monkeypatch, location):
+    cloud = module("mirror-openlist")
+
+    class Opener:
+        def open(self, request, **kwargs):
+            raise cloud.urllib.error.HTTPError(request.full_url, 302, "Found", {"Location": location}, None)
+
+    monkeypatch.setattr(cloud.urllib.request, "build_opener", lambda *args: Opener())
+    with pytest.raises(ValueError, match="HTTPS file CDN"):
+        cloud.OpenList.asset_url("https://github.com/owner/ImageFind/releases/download/build-1/file")
+
+
+def test_cloud_mirror_reuses_same_cdn_asset_after_its_signed_url_changes(tmp_path, monkeypatch, capsys):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
+    file = tmp_path / "app.apk"
+    file.write_bytes(b"APK")
+    canonical = "https://github.com/owner/ImageFind/releases/download/build-1/prefix-app.apk"
+    client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "asset_url", lambda url: "https://release-assets.githubusercontent.com/repo/asset?sig=new")
+    monkeypatch.setattr(client, "ensure_directory", lambda directory: None)
+    checks, renamed, calls = iter([None, None, None, 3]), [], []
+    monkeypatch.setattr(client, "size", lambda path: 3 if renamed else next(checks))
+
+    def api(endpoint, body, **kwargs):
+        calls.append(endpoint)
+        if endpoint.endswith("/undone"):
+            return [{"id": "active-cdn-task", "state": 1,
+                     "name": "download https://release-assets.githubusercontent.com/repo/asset?sig=old to (/target)"}]
+        if endpoint.endswith("tid=active-cdn-task"):
+            return {"state": 2, "progress": 100}
+        assert endpoint == "/api/fs/rename"
+        renamed.append(body)
+
+    monkeypatch.setattr(client, "api", api)
+    monkeypatch.setattr(cloud.time, "sleep", lambda seconds: None)
+    client.mirror(file, "/target", canonical)
+    assert "/api/fs/add_offline_download" not in calls
+    assert "sig=" not in capsys.readouterr().out
