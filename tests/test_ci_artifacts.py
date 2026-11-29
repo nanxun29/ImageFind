@@ -308,3 +308,53 @@ def test_cloud_mirror_stops_when_server_task_is_canceled_or_finally_failed(tmp_p
     monkeypatch.setattr(client, "api", api)
     with pytest.raises(RuntimeError, match="server download failed"):
         client.mirror(file, "/target", "https://github.com/owner/ImageFind/releases/download/build-1-r1/app.apk")
+
+
+def test_large_cloud_image_volumes_reconstruct_the_verified_original(tmp_path):
+    publisher = module("publish")
+    source = tmp_path / "source"
+    source.mkdir()
+    image = source / "image.tar.gz"
+    original = bytes(range(25))
+    image.write_bytes(original)
+    (source / "BUILD.json").write_text('{"commit":"original-build"}')
+    (source / "SHA256SUMS.txt").write_text(f"{publisher.digest(image)}  image.tar.gz\n")
+    cloud, parts = publisher.cloud_files(source, tmp_path / "cloud", limit=10, part_size=6)
+    assert [part.stat().st_size for part in parts] == [6, 6, 6, 6, 1]
+    assert b"".join(part.read_bytes() for part in parts) == original
+    assert image.read_bytes() == original
+    assert not (cloud / image.name).exists()
+    assert (cloud / "BUILD.json").read_text() == (source / "BUILD.json").read_text()
+    manifest = json.loads((cloud / "IMAGE-PARTS.json").read_text())
+    assert manifest["original_sha256"] == hashlib.sha256(original).hexdigest()
+    assert manifest["original_size"] == len(original)
+    sums = dict((name, checksum) for checksum, name in
+                (line.split("  ", 1) for line in (cloud / "SHA256SUMS.txt").read_text().splitlines()))
+    assert set(sums) == {path.name for path in cloud.iterdir() if path.name != "SHA256SUMS.txt"}
+    assert all(publisher.digest(cloud / name) == checksum for name, checksum in sums.items())
+
+
+def test_small_cloud_packages_keep_the_original_single_file(tmp_path):
+    publisher = module("publish")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "image.tar.gz").write_bytes(b"small")
+    cloud, parts = publisher.cloud_files(source, tmp_path / "unused", limit=10, part_size=6)
+    assert cloud == source
+    assert parts == []
+    assert not (tmp_path / "unused").exists()
+
+
+def test_public_volume_checksums_use_release_asset_names(tmp_path):
+    publisher = module("publish")
+    part = tmp_path / "image.tar.gz.part001"
+    part.write_bytes(b"part")
+    assets = publisher.release_part_files([part], tmp_path / "release", "ImageFind-Linux-amd64-")
+    assert assets[-1].read_text() == f"{publisher.digest(part)}  ImageFind-Linux-amd64-image.tar.gz.part001\n"
+
+
+@pytest.mark.parametrize("limit,part_size", [(10, 0), (10, 11)])
+def test_cloud_volume_size_must_be_positive_and_bounded(tmp_path, limit, part_size):
+    publisher = module("publish")
+    with pytest.raises(ValueError, match="volume size"):
+        publisher.cloud_files(tmp_path, tmp_path / "unused", limit=limit, part_size=part_size)

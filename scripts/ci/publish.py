@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -114,6 +115,64 @@ def release_files(source: Path, destination: Path, prefix: str) -> list[Path]:
     manifest = destination / (prefix + "SHA256SUMS.txt")
     manifest.write_text("".join(f"{digest(p)}  {p.name}\n" for p in paths), encoding="utf-8")
     return [*paths, manifest]
+
+
+def cloud_files(source: Path, destination: Path, limit=128 * 1024**2, part_size=64 * 1024**2):
+    """Keep downloads below legacy OpenList connection limits; retain the full Release image."""
+    if not 0 < part_size <= limit:
+        raise ValueError("Invalid cloud image volume size")
+    images = [p for p in source.iterdir() if p.name.endswith(".tar.gz") and p.stat().st_size > limit]
+    if not images:
+        return source, []
+    if len(images) != 1:
+        raise ValueError("Expected one Docker image per architecture artifact")
+    image = images[0]
+    destination.mkdir()
+    for path in source.iterdir():
+        if path == image or path.name == image.name + ".sha256":
+            continue
+        name = "SOURCE-SHA256SUMS.txt" if path.name == "SHA256SUMS.txt" else path.name
+        shutil.copyfile(path, destination / name)
+    parts = []
+    with image.open("rb") as stream:
+        while payload := stream.read(part_size):
+            part = destination / f"{image.name}.part{len(parts) + 1:03d}"
+            part.write_bytes(payload)
+            parts.append(part)
+    (destination / "IMAGE-PARTS.json").write_text(json.dumps({
+        "original_file": image.name, "original_size": image.stat().st_size,
+        "original_sha256": digest(image),
+        "parts": [{"file": part.name, "size": part.stat().st_size, "sha256": digest(part)} for part in parts],
+    }, indent=2) + "\n", encoding="utf-8")
+    names = " ".join(shlex.quote(part.name) for part in parts)
+    (destination / "load-image.sh").write_text(
+        '#!/usr/bin/env bash\nset -euo pipefail\ncd -- "$(dirname -- "$0")"\n'
+        'sha256sum --check --strict SHA256SUMS.txt\n'
+        f"cat -- {names} | docker load\n", encoding="utf-8", newline="\n")
+    (destination / "IMPORT-IMAGE.txt").write_text(
+        "Docker 镜像分卷包\n\n下载本目录的全部文件，然后运行：\n\nbash load-image.sh\n\n"
+        "脚本校验所有文件并流式导入 Docker。IMAGE-PARTS.json 记录完整镜像及每卷的 SHA-256。\n"
+        "GitHub Releases 同时提供原始 .tar.gz 整包，可直接使用 docker load -i 整包文件名。\n",
+        encoding="utf-8")
+    (destination / "SHA256SUMS.txt").write_text("".join(
+        f"{digest(p)}  {p.name}\n" for p in sorted(destination.iterdir()) if p.name != "SHA256SUMS.txt"
+    ), encoding="utf-8")
+    return destination, parts
+
+
+def release_part_files(parts: list[Path], destination: Path, prefix: str) -> list[Path]:
+    destination.mkdir()
+    files = []
+    for part in parts:
+        target = destination / (prefix + part.name)
+        try:
+            os.link(part, target)
+        except OSError:
+            shutil.copyfile(part, target)
+        files.append(target)
+    manifest = destination / (prefix + "PARTS-SHA256SUMS.txt")
+    manifest.write_text("".join(f"{digest(p)}  {p.name}\n" for p in files), encoding="utf-8")
+    return [*files, manifest]
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -240,17 +299,24 @@ def main() -> None:
         release = github.release(f"build-{args.run_id}-r{attempt}", version, run)
         files = release_files(source, work / "release", f"{software}-{platform}-{architecture}-")
         github.upload(release, files)
+        mirror_source, parts = cloud_files(source, work / "cloud")
+        if parts:
+            github.upload(release, release_part_files(parts, work / "part-assets",
+                                                      f"{software}-{platform}-{architecture}-"))
         remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
                            repository.split("/")[1], version, software, platform, architecture])
         public_assets = f"https://github.com/{repository}/releases/download/{release['tag_name']}/"
-        mirrors.append((source, remote, public_assets, f"{software}-{platform}-{architecture}-"))
+        mirrors.append((mirror_source, remote, public_assets, f"{software}-{platform}-{architecture}-"))
         summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']}) → `{remote}`\n")
     # Make every Release asset available before starting the slower cloud mirror.
     failures = []
     for source, remote, public_assets, prefix in mirrors:
-        for path in sorted(source.iterdir(), key=lambda p: (p.suffix not in {".apk", ".fpk", ".gz", ".aab"}, p.name)):
+        def package(path):
+            return path.suffix in {".apk", ".fpk", ".gz", ".aab"} or re.search(r"\.part\d+$", path.name)
+
+        for path in sorted(source.iterdir(), key=lambda p: (not package(p), p.name)):
             try:
-                if path.suffix in {".apk", ".fpk", ".gz", ".aab"}:
+                if package(path):
                     subprocess.run([sys.executable, str(ROOT / "scripts/ci/mirror-openlist.py"),
                                     "--url", public_assets + urllib.parse.quote(prefix + path.name, safe=""),
                                     "--file", str(path), "--directory", remote], check=True, timeout=7800)
