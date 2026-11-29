@@ -40,7 +40,7 @@ concurrency:
 jobs:
   image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -93,6 +93,22 @@ jobs:
           compression-level: 0
       - name: Publish to Tencent Cloud CCR
         if: github.event_name == 'push' || inputs.publish_registry == true
-        run: |
-          bash scripts/ci/push-image.sh "$IMAGE_REF" "$IMAGE_REF"
-          bash scripts/ci/push-image.sh "$IMAGE_REF" ccr.ccs.tencentyun.com/nanxun111/imagefind:latest
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        timeout-minutes: 300
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE_REF }}
+            ccr.ccs.tencentyun.com/nanxun111/imagefind:latest
+          provenance: false
+          build-args: |
+            NODE_IMAGE=docker.io/library/node:24-bookworm-slim
+            PYTHON_IMAGE=docker.io/library/python:3.12-slim-bookworm
+            PIP_INDEX_URL=https://pypi.org/simple
+            NPM_REGISTRY=https://registry.npmjs.org
+            DEBIAN_MIRROR=https://deb.debian.org/debian
+            DEBIAN_SECURITY_MIRROR=https://deb.debian.org/debian-security
+          cache-from: type=gha,scope=imagefind-main

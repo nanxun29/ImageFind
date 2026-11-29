@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   image:
-    timeout-minutes: 90
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
@@ -97,8 +97,18 @@ jobs:
 
       - name: Publish to Tencent Cloud CCR
         if: github.event_name == 'push' || inputs.publish_registry == true
-        run: |
-          bash scripts/ci/push-image.sh "$IMAGE_REF" "$IMAGE_REF"
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        timeout-minutes: 180
+        with:
+          context: .
+          file: transfer-linux/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_REF }}
+            ccr.ccs.tencentyun.com/nanxun111/imagefind_transfer:latest-${{ matrix.arch }}
+          provenance: false
+          cache-from: type=gha,scope=transfer-linux-${{ matrix.arch }}
 
   publish_multiarch:
     needs: image

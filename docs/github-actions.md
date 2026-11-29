@@ -59,7 +59,9 @@ Android 版本名来自各 App 的 pubspec，CI versionCode 为 `5000 + 源码�
 
 配置 `TENCENT_CCR_USERNAME` 和 `TENCENT_CCR_PASSWORD` 两项 Actions Secrets。用户名和密码来自腾讯云个人版镜像仓库的 Docker 登录指引，不是 GitHub Token。
 
-相关 `main` 提交自动推送；手动构建默认开启 `publish_registry`，也可关闭以只生成归档。主服务发布不可变的 `build-运行ID-重跑次数` 标签和 `latest`；传输端先发布带 `-amd64`、`-arm64` 后缀的架构标签，等两种架构校验成功后再合并为同一构建标签及多架构 `latest`。镜像通过固定版本及 SHA-256 的 regctl 推送，复用 Docker 登录、按 1 MiB 分块传输，并限制单次上传为 25 分钟、最多两次尝试，避免海外连接整层上传长时间挂起。
+相关 `main` 提交自动推送；手动构建默认开启 `publish_registry`，也可关闭以只生成归档。主服务发布不可变的 `build-运行ID-重跑次数` 标签和 `latest`；传输端先发布带 `-amd64`、`-arm64` 后缀的构建标签和 `latest-amd64`、`latest-arm64`，等两种架构校验成功后再合并为同一构建标签及多架构 `latest`。
+
+与已验证的 ProxyGate 工作流一致，镜像直接由 BuildKit 推送。流程先加载本地镜像完成启动验证、保存离线包，再复用同一 builder 的构建缓存推送；源码和构建参数保持一致。海外 runner 到腾讯云的层上传较慢，主服务推送上限为 300 分钟，传输端每架构 180 分钟。超过上限时明确失败，离线包仍保留在 Artifacts 并可发布到 Releases/OpenList。
 
 例如：
 
