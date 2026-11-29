@@ -9,10 +9,17 @@ on:
         default: true
   workflow_call:
     inputs:
+      skip_publication:
+        type: boolean
+        default: false
       publish_registry:
         type: boolean
         default: true
     secrets:
+      OPENLIST_USERNAME:
+        required: false
+      OPENLIST_PASSWORD:
+        required: false
       TENCENT_CCR_USERNAME:
         required: false
       TENCENT_CCR_PASSWORD:
@@ -112,3 +119,17 @@ jobs:
             DEBIAN_MIRROR=https://deb.debian.org/debian
             DEBIAN_SECURITY_MIRROR=https://deb.debian.org/debian-security
           cache-from: type=gha,scope=imagefind-main
+
+  publish:
+    name: Publish Releases and OpenList
+    needs: image
+    if: ${{ always() && !cancelled() && !inputs.skip_publication }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      run_id: ${{ github.run_id }}
+      current_run: true
+      products: docker-main-amd64
+    secrets: inherit

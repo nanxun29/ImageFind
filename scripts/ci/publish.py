@@ -292,17 +292,33 @@ class GitHub:
                             "--repo", self.repository], check=True, timeout=3600)
 
 
+def validate_run(run: dict, repository: str, current_run: bool, products: list[str] | None) -> None:
+    if run["head_repository"]["full_name"] != repository or run["event"] not in {"push", "workflow_dispatch"}:
+        raise ValueError("Only trusted repository builds can be published")
+    if current_run:
+        if (str(run["id"]) != os.environ.get("GITHUB_RUN_ID") or
+                run["head_sha"] != os.environ.get("GITHUB_SHA")):
+            raise ValueError("Inline publication must use the current workflow run and source commit")
+        if not products:
+            raise ValueError("Inline publication requires explicit product filters")
+        if run["status"] not in {"in_progress", "completed"}:
+            raise ValueError("Current workflow run has not started")
+    elif run["status"] != "completed":
+        raise ValueError("Source build is still running")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--current-run", action="store_true",
+                        help="Publish selected artifacts after their build jobs finish in this run")
+    parser.add_argument("--products", nargs="+", choices=sorted(PRODUCTS))
     args = parser.parse_args()
     repository = os.environ["GITHUB_REPOSITORY"]
     github = GitHub(repository)
     run = github.api(f"/actions/runs/{args.run_id}")
-    if run["head_repository"]["full_name"] != repository or run["event"] not in {"push", "workflow_dispatch"}:
-        raise ValueError("Only trusted repository builds can be published")
-    if run["status"] != "completed":
-        raise ValueError("Source build is still running")
+    validate_run(run, repository, args.current_run, args.products)
+    selected = set(args.products or PRODUCTS)
     artifacts, page = [], 1
     while True:
         data = github.api(f"/actions/runs/{args.run_id}/artifacts?per_page=100&page={page}")
@@ -314,7 +330,7 @@ def main() -> None:
     temporary = tempfile.TemporaryDirectory(prefix="imagefind-publish-")
     for artifact in artifacts:
         match = re.fullmatch(r"(.+)-" + str(args.run_id) + r"-(\d+)", artifact["name"])
-        if not match or match[1] not in PRODUCTS or artifact["expired"]:
+        if not match or match[1] not in selected or artifact["expired"]:
             continue
         product, attempt = match.groups()
         print(f"Publishing {artifact['name']}", flush=True)

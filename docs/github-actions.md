@@ -16,7 +16,9 @@
 
 ## Releases 与 OpenList
 
-`Publish Releases and OpenList` 在安装产物构建结束后自动运行，也可手动填写原始构建的 `run_id` 补传，无需重新构建。发布前检查下载 ZIP 摘要、文件 SHA-256 清单、源码提交、仓库、构建编号及重跑次数。只处理本仓库 push 或手动构建产生的已验证产物，不执行下载内容。
+APK、FPK、主服务 Docker 和传输端 Docker 工作流都包含 `Publish Releases and OpenList` 收尾作业，构建和发布显示在同一次运行内。各工作流仅发布自己的产物；Docker 镜像仓库推送失败时，仍可发布已经完成验证的离线包。`Build all deliverables` 会关闭子工作流的重复发布，等四类核心构建结束后统一发布一次。发布失败会反映在原构建工作流的状态中。
+
+`publish.yml` 作为这些作业调用的共享模板，不再通过 `workflow_run` 自动另起运行。Actions 页面保留的 `Republish existing artifacts` 仅供手动填写原始构建 `run_id` 补传，无需重新构建；可选 `products` 用空格分隔指定产物键，留空处理全部安装产物。发布前检查下载 ZIP 摘要、文件 SHA-256 清单、源码提交、仓库、构建编号及重跑次数。内置发布只允许处理当前运行、当前提交和显式指定的产物；手动补传要求源构建已经结束。只处理本仓库 push 或手动构建产生的已验证产物，不执行下载内容。
 
 每次构建使用 `build-运行ID-r重跑次数` Release 标签，显示版本为 `项目版本-build运行ID-r重跑次数`。自动构建发布为预发行版，不覆盖稳定版 Latest。一次 `Build all deliverables` 的产物归到同一个 Release；单独工作流各有一个 Release。Releases 是扁平目录，文件名会添加软件、平台和架构前缀，并生成对应文件名的 SHA-256 清单。
 

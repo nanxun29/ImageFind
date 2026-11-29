@@ -3,6 +3,15 @@ name: fnOS FPK
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      skip_publication:
+        type: boolean
+        default: false
+    secrets:
+      OPENLIST_USERNAME:
+        required: false
+      OPENLIST_PASSWORD:
+        required: false
   push:
     branches: [main]
     paths:
@@ -65,3 +74,17 @@ jobs:
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+  publish:
+    name: Publish Releases and OpenList
+    needs: fpk
+    if: ${{ always() && !cancelled() && !inputs.skip_publication }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      run_id: ${{ github.run_id }}
+      current_run: true
+      products: fnos-x86_64
+    secrets: inherit

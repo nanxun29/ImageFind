@@ -169,15 +169,22 @@ def test_release_uses_verified_existing_tag_without_retargeting(monkeypatch):
         github.release("build-123-r1", "1.0", {"head_sha": "b" * 40})
 
 
-def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_block_others(tmp_path, monkeypatch):
+@pytest.mark.parametrize("inline,selected", [
+    (False, ("android-mobile", "android-transfer-app")),
+    (True, ("android-mobile", "android-transfer-app")),
+    (True, ("android-mobile",)),
+])
+def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_block_others(
+        tmp_path, monkeypatch, inline, selected):
     publisher = module("publish")
     repository = "owner/ImageFind"
-    run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "completed",
+    run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "in_progress" if inline else "completed",
            "head_repository": {"full_name": repository}, "html_url": "https://github.com/owner/ImageFind/actions/runs/123"}
-    events = []
+    events, downloads, mirror_failed = [], [], []
     expected_directories = {
         f"/yidongpan/构建产物/ImageFind/{software}/1.0-build123-r1/Android/arm64-v8a"
-        for software in ("ImageFind", "ImageFindTransfer")
+        for software in ({"android-mobile": "ImageFind", "android-transfer-app": "ImageFindTransfer"}[key]
+                         for key in selected)
     }
     artifacts = [{"id": index, "name": f"{product}-123-1", "expired": False}
                  for index, product in enumerate(("android-mobile", "android-transfer-app"))]
@@ -190,6 +197,7 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
             return {"artifacts": artifacts} if "/artifacts?" in path else run
 
         def download(self, artifact, destination):
+            downloads.append(artifact["name"].rsplit("-123-1", 1)[0])
             files = {"app.apk": b"package", "app.verification.json": b'{"abis":["arm64-v8a"]}',
                      "BUILD.json": json.dumps({"commit": run["head_sha"], "repository": repository,
                                                "run_id": "123", "run_attempt": "1", "project_version": "1.0"}).encode()}
@@ -207,20 +215,50 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
             events.append("release")
 
     def mirror(command, **kwargs):
-        assert events[:2] == ["release", "release"]
+        assert events[:len(selected)] == ["release"] * len(selected)
         remote = command[-1]
         assert remote in expected_directories
         events.append(remote)
-        if len(events) == 3:
+        if not mirror_failed:
+            mirror_failed.append(True)
             raise publisher.subprocess.CalledProcessError(1, command)
 
     monkeypatch.setenv("GITHUB_REPOSITORY", repository)
+    monkeypatch.setenv("GITHUB_RUN_ID", "123")
+    monkeypatch.setenv("GITHUB_SHA", "a" * 40)
     monkeypatch.setattr(publisher, "GitHub", FakeGitHub)
     monkeypatch.setattr(publisher.subprocess, "run", mirror)
-    monkeypatch.setattr("sys.argv", ["publish.py", "--run-id", "123"])
+    arguments = ["publish.py", "--run-id", "123"]
+    if inline:
+        arguments.extend(["--current-run", "--products", *selected])
+    monkeypatch.setattr("sys.argv", arguments)
     with pytest.raises(RuntimeError, match="OpenList mirror failed"):
         publisher.main()
-    assert expected_directories.issubset(set(events[2:]))
+    assert expected_directories.issubset(set(events[len(selected):]))
+    assert set(downloads) == set(selected)
+
+
+@pytest.mark.parametrize("run_id,commit,products", [
+    ("999", "a" * 40, ["android-mobile"]),
+    ("123", "b" * 40, ["android-mobile"]),
+    ("123", "a" * 40, None),
+])
+def test_inline_publication_rejects_other_run_commit_or_missing_product_scope(monkeypatch, run_id, commit, products):
+    publisher = module("publish")
+    monkeypatch.setenv("GITHUB_RUN_ID", run_id)
+    monkeypatch.setenv("GITHUB_SHA", commit)
+    run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "in_progress",
+           "head_repository": {"full_name": "owner/ImageFind"}}
+    with pytest.raises(ValueError, match="current workflow|explicit product"):
+        publisher.validate_run(run, "owner/ImageFind", True, products)
+
+
+def test_manual_backfill_requires_completed_source_build():
+    publisher = module("publish")
+    run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "in_progress",
+           "head_repository": {"full_name": "owner/ImageFind"}}
+    with pytest.raises(ValueError, match="still running"):
+        publisher.validate_run(run, "owner/ImageFind", False, None)
 
 
 def test_cloud_mirror_renames_completed_server_fetch_and_verifies_final_size(tmp_path, monkeypatch):

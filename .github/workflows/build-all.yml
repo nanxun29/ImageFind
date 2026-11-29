@@ -27,23 +27,55 @@ permissions:
 
 jobs:
   android:
+    permissions:
+      contents: write
+      actions: read
     uses: ./.github/workflows/android.yml
     with:
+      skip_publication: true
       all_abis: ${{ inputs.all_abis || false }}
       bundle_aab: ${{ inputs.bundle_aab || false }}
     secrets: inherit
   fnos:
+    permissions:
+      contents: write
+      actions: read
     uses: ./.github/workflows/fnos.yml
+    with:
+      skip_publication: true
+    secrets: inherit
   main_docker:
+    permissions:
+      contents: write
+      actions: read
     secrets: inherit
     uses: ./.github/workflows/docker.yml
     with:
+      skip_publication: true
       publish_registry: ${{ github.event_name == 'push' || inputs.publish_registry == true }}
   transfer_linux:
+    permissions:
+      contents: write
+      actions: read
     secrets: inherit
     uses: ./.github/workflows/transfer-linux.yml
     with:
+      skip_publication: true
       publish_registry: ${{ github.event_name == 'push' || inputs.publish_registry == true }}
   development:
     if: inputs.development_packages == true
     uses: ./.github/workflows/development-packages.yml
+
+  publish:
+    name: Publish all installation artifacts
+    needs: [android, fnos, main_docker, transfer_linux]
+    if: ${{ always() && !cancelled() }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      run_id: ${{ github.run_id }}
+      current_run: true
+      products: android-mobile android-transfer-app fnos-x86_64 docker-main-amd64 docker-transfer-amd64 docker-transfer-arm64
+    secrets: inherit

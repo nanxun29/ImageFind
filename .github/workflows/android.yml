@@ -13,6 +13,9 @@ on:
         default: false
   workflow_call:
     inputs:
+      skip_publication:
+        type: boolean
+        default: false
       all_abis:
         type: boolean
         default: false
@@ -20,6 +23,10 @@ on:
         type: boolean
         default: false
     secrets:
+      OPENLIST_USERNAME:
+        required: false
+      OPENLIST_PASSWORD:
+        required: false
       ANDROID_KEYSTORE_BASE64:
         required: true
       ANDROID_STORE_PASSWORD:
@@ -144,3 +151,17 @@ jobs:
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/imagefind-signing.keystore"
+
+  publish:
+    name: Publish Releases and OpenList
+    needs: apk
+    if: ${{ always() && !cancelled() && !inputs.skip_publication }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      run_id: ${{ github.run_id }}
+      current_run: true
+      products: android-mobile android-transfer-app
+    secrets: inherit

@@ -1,39 +1,47 @@
-name: Publish Releases and OpenList
+name: Republish existing artifacts
 
 on:
-  workflow_run:
-    workflows:
-      - Android APKs
-      - fnOS FPK
-      - Main service Docker
-      - Linux transfer Docker images
-      - Build all deliverables
-    types: [completed]
+  workflow_call:
+    inputs:
+      run_id:
+        type: string
+        required: true
+      products:
+        type: string
+        required: true
+      current_run:
+        type: boolean
+        default: false
+    secrets:
+      OPENLIST_USERNAME:
+        required: true
+      OPENLIST_PASSWORD:
+        required: true
   workflow_dispatch:
     inputs:
       run_id:
         description: Build run ID whose verified APK, FPK and Docker artifacts should be published
         required: true
         type: string
+      products:
+        description: Optional space-separated product keys; empty republishes all installation artifacts
+        type: string
+        default: ''
 
 permissions:
   contents: write
   actions: read
 
 concurrency:
-  group: publish-${{ github.event.workflow_run.id || inputs.run_id }}
+  group: publish-${{ inputs.run_id }}
   cancel-in-progress: false
 
 jobs:
   publish:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.head_repository.full_name == github.repository &&
-       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch'))
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      # Publishing uses trusted default-branch code, never code from an artifact.
+      # Reusable calls stay in the build run and use the same trusted source commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -43,10 +51,19 @@ jobs:
       - name: Publish verified build artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+          CURRENT_RUN: ${{ inputs.current_run || false }}
+          PRODUCTS: ${{ inputs.products }}
           OPENLIST_BASE_URL: https://openlist.nxsir.cn
           OPENLIST_ROOT: /yidongpan/构建产物
           OPENLIST_USERNAME: ${{ secrets.OPENLIST_USERNAME }}
           OPENLIST_PASSWORD: ${{ secrets.OPENLIST_PASSWORD }}
           OPENLIST_UPLOAD_ATTEMPTS: '3'
-        run: python scripts/ci/publish.py --run-id "$SOURCE_RUN_ID"
+        run: |
+          args=(--run-id "$SOURCE_RUN_ID")
+          if [ "$CURRENT_RUN" = true ]; then args+=(--current-run); fi
+          if [ -n "$PRODUCTS" ]; then
+            read -r -a selected_products <<< "$PRODUCTS"
+            args+=(--products "${selected_products[@]}")
+          fi
+          python scripts/ci/publish.py "${args[@]}"

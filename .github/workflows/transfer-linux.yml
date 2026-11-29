@@ -9,10 +9,17 @@ on:
         default: true
   workflow_call:
     inputs:
+      skip_publication:
+        type: boolean
+        default: false
       publish_registry:
         type: boolean
         default: true
     secrets:
+      OPENLIST_USERNAME:
+        required: false
+      OPENLIST_PASSWORD:
+        required: false
       TENCENT_CCR_USERNAME:
         required: false
       TENCENT_CCR_PASSWORD:
@@ -130,3 +137,17 @@ jobs:
             -t "$IMAGE:$TAG" -t "$IMAGE:latest" \
             "$IMAGE:$TAG-amd64" "$IMAGE:$TAG-arm64"
           docker buildx imagetools inspect "$IMAGE:$TAG"
+
+  publish:
+    name: Publish Releases and OpenList
+    needs: [image, publish_multiarch]
+    if: ${{ always() && !cancelled() && !inputs.skip_publication }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/publish.yml
+    with:
+      run_id: ${{ github.run_id }}
+      current_run: true
+      products: docker-transfer-amd64 docker-transfer-arm64
+    secrets: inherit
