@@ -74,18 +74,25 @@ class OpenList:
         task_ids = []
         if self.size(downloaded) != expected_size:
             data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [source_url],
-                "tool": "SimpleHttp", "delete_policy": "delete_on_upload_succeed"})
+                "tool": "SimpleHttp", "delete_policy": "upload_download_stream"})
             task_ids = [task["id"] for task in (data or {}).get("tasks", [])]
             print(f"OpenList server is fetching {file.name} ({expected_size} bytes)", flush=True)
         deadline = time.monotonic() + timeout
+        download_ready = False
         while self.size(downloaded) != expected_size:
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"OpenList server fetch timed out: {file.name}")
             for task_id in task_ids:
+                if download_ready:
+                    break
                 endpoint = "/api/task/offline_download/info?tid=" + urllib.parse.quote(task_id, safe="")
                 info = self.api(endpoint, {}, missing_ok=True)
                 if info:
-                    print(f"OpenList fetch {file.name}: {info.get('progress', 0):.1f}%", flush=True)
+                    if info.get("state") == 2:
+                        print(f"OpenList stream transfer started: {file.name}; waiting for the stored file", flush=True)
+                        download_ready = True
+                    else:
+                        print(f"OpenList fetch {file.name}: {info.get('progress', 0):.1f}%", flush=True)
                     # Tache states 5/8/9 retain errors while retrying. Only canceled
                     # (4) and finally failed (7) are terminal failures; error text
                     # may contain signed download URLs and must not be printed.

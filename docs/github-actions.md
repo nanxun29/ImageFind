@@ -34,7 +34,7 @@ OpenList 配置 `OPENLIST_USERNAME`、`OPENLIST_PASSWORD` 两项 Actions Secrets
 | 主服务 Docker 离线包 | ImageFind | Linux | amd64 |
 | 独立传输 Docker 离线包 | ImageFindTransfer | Linux | amd64、arm64 分目录 |
 
-OpenList 保留原始包名，附带构建信息、校验和及相应安装说明。APK、FPK 和 Docker 归档通过 OpenList 的 SimpleHttp 任务从本仓库公开 Release 拉取，轮询到文件真正写入网盘、确认大小后恢复原始包名；不向 OpenList 发送 GitHub Token。只接受本仓库公开 Release 链接，若将仓库设为私有，需要先调整此传输方式。构建信息、校验清单等小文件继续流式上传。失败可从发布工作流重跑，已有同大小文件会跳过，大小冲突的安装包不会覆盖。Docker 归档先保存到 Actions Artifacts，腾讯云推送随后进行，因此即使仓库推送失败，也能发布已经完成验证的离线包。
+OpenList 保留原始包名，附带构建信息、校验和及相应安装说明。APK、FPK 和 Docker 归档通过 OpenList 的 SimpleHttp 流式转存（`upload_download_stream`）从本仓库公开 Release 拉取，使用服务端可续传读取处理连接中断，避免普通下载任务遇到 EOF 后从头重下。发布器轮询到文件真正写入网盘、确认大小后恢复原始包名；不向 OpenList 发送 GitHub Token。只接受本仓库公开 Release 链接，若将仓库设为私有，需要先调整此传输方式。构建信息、校验清单等小文件继续流式上传。失败可从发布工作流重跑，已有同大小文件会跳过，大小冲突的安装包不会覆盖。Docker 归档先保存到 Actions Artifacts，腾讯云推送随后进行，因此即使仓库推送失败，也能发布已经完成验证的离线包。
 
 单个安装包的服务器拉取最多等待 120 分钟，完整发布作业最多 300 分钟，为“一键全部”同时同步多种大包预留时间。超时后仍需查看 OpenList 后台任务；已完成下载的文件在重跑时会直接核对大小并恢复原包名。
 

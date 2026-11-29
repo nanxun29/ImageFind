@@ -275,6 +275,7 @@ def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_p
     def api(endpoint, body, **kwargs):
         calls.append(endpoint)
         if endpoint == "/api/fs/add_offline_download":
+            assert body["delete_policy"] == "upload_download_stream"
             return {"tasks": [{"id": "our-task"}]}
         if endpoint.startswith("/api/task/"):
             state = next(states)
