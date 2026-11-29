@@ -257,7 +257,8 @@ def test_cloud_mirror_does_not_overwrite_conflict_or_fetch_other_repositories(tm
         client.mirror(file, "/target", "https://github.com/other/repo/releases/download/v1/app.apk")
 
 
-def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_path, monkeypatch):
+@pytest.mark.parametrize("task_states", [(2, 2), (5, 8)])
+def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_path, monkeypatch, task_states):
     cloud = module("mirror-openlist")
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
     file = tmp_path / "app.apk"
@@ -266,6 +267,7 @@ def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_p
     monkeypatch.setattr(client, "ensure_directory", lambda path: None)
     calls, sleeps, renamed = [], [], []
     checks = iter([None, None, None, None, 3])
+    states = iter(task_states)
 
     def size(path):
         return 3 if renamed else next(checks)
@@ -275,7 +277,8 @@ def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_p
         if endpoint == "/api/fs/add_offline_download":
             return {"tasks": [{"id": "our-task"}]}
         if endpoint.startswith("/api/task/"):
-            return {"progress": 100, "state": 2, "error": ""}
+            state = next(states)
+            return {"progress": 100, "state": state, "error": "temporary connection failure" if state != 2 else ""}
         renamed.append(body)
 
     monkeypatch.setattr(client, "size", size)
@@ -284,3 +287,23 @@ def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_p
     client.mirror(file, "/target", "https://github.com/owner/ImageFind/releases/download/build-1-r1/prefix-app.apk")
     assert sleeps == [15, 15]
     assert calls[-1] == "/api/fs/rename"
+
+
+@pytest.mark.parametrize("state", [4, 7])
+def test_cloud_mirror_stops_when_server_task_is_canceled_or_finally_failed(tmp_path, monkeypatch, state):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
+    file = tmp_path / "app.apk"
+    file.write_bytes(b"APK")
+    client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "ensure_directory", lambda path: None)
+    monkeypatch.setattr(client, "size", lambda path: None)
+
+    def api(endpoint, body, **kwargs):
+        if endpoint == "/api/fs/add_offline_download":
+            return {"tasks": [{"id": "our-task"}]}
+        return {"progress": 0, "state": state, "error": ""}
+
+    monkeypatch.setattr(client, "api", api)
+    with pytest.raises(RuntimeError, match="server download failed"):
+        client.mirror(file, "/target", "https://github.com/owner/ImageFind/releases/download/build-1-r1/app.apk")

@@ -86,8 +86,10 @@ class OpenList:
                 info = self.api(endpoint, {}, missing_ok=True)
                 if info:
                     print(f"OpenList fetch {file.name}: {info.get('progress', 0):.1f}%", flush=True)
-                    # Error text can contain signed download URLs; do not print it.
-                    if info.get("error"):
+                    # Tache states 5/8/9 retain errors while retrying. Only canceled
+                    # (4) and finally failed (7) are terminal failures; error text
+                    # may contain signed download URLs and must not be printed.
+                    if info.get("state") in {4, 7}:
                         raise RuntimeError(f"OpenList server download failed: {file.name}")
             time.sleep(15)
         if downloaded != final:
