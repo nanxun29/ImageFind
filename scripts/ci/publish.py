@@ -341,7 +341,7 @@ def main() -> None:
             github.upload(release, release_part_files(parts, work / "part-assets",
                                                       f"{software}-{platform}-{architecture}-"))
         remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
-                           repository.split("/")[1], version, software, platform, architecture])
+                           repository.split("/")[1], software, version, platform, architecture])
         public_assets = f"https://github.com/{repository}/releases/download/{release['tag_name']}/"
         mirrors.append((mirror_source, remote, public_assets, f"{software}-{platform}-{architecture}-"))
         summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']}) → `{remote}`\n")

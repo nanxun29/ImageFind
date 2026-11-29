@@ -175,6 +175,10 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
     run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "completed",
            "head_repository": {"full_name": repository}, "html_url": "https://github.com/owner/ImageFind/actions/runs/123"}
     events = []
+    expected_directories = {
+        f"/yidongpan/构建产物/ImageFind/{software}/1.0-build123-r1/Android/arm64-v8a"
+        for software in ("ImageFind", "ImageFindTransfer")
+    }
     artifacts = [{"id": index, "name": f"{product}-123-1", "expired": False}
                  for index, product in enumerate(("android-mobile", "android-transfer-app"))]
 
@@ -205,7 +209,7 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
     def mirror(command, **kwargs):
         assert events[:2] == ["release", "release"]
         remote = command[-1]
-        assert remote.startswith("/yidongpan/构建产物/ImageFind/1.0-build123-r1/")
+        assert remote in expected_directories
         events.append(remote)
         if len(events) == 3:
             raise publisher.subprocess.CalledProcessError(1, command)
@@ -216,7 +220,7 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
     monkeypatch.setattr("sys.argv", ["publish.py", "--run-id", "123"])
     with pytest.raises(RuntimeError, match="OpenList mirror failed"):
         publisher.main()
-    assert any("/ImageFindTransfer/Android/arm64-v8a" in event for event in events[2:])
+    assert expected_directories.issubset(set(events[2:]))
 
 
 def test_cloud_mirror_renames_completed_server_fetch_and_verifies_final_size(tmp_path, monkeypatch):
@@ -224,7 +228,7 @@ def test_cloud_mirror_renames_completed_server_fetch_and_verifies_final_size(tmp
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
     file = tmp_path / "app.apk"
     file.write_bytes(b"verified APK")
-    directory = "/yidongpan/构建产物/ImageFind/1.0/ImageFind/Android/arm64-v8a"
+    directory = "/yidongpan/构建产物/ImageFind/ImageFind/1.0/Android/arm64-v8a"
     final, staged = directory + "/app.apk", directory + "/ImageFind-Android-arm64-v8a-app.apk"
     sizes, calls = {staged: file.stat().st_size}, []
     client = cloud.OpenList.__new__(cloud.OpenList)

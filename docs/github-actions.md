@@ -23,7 +23,7 @@
 OpenList 配置 `OPENLIST_USERNAME`、`OPENLIST_PASSWORD` 两项 Actions Secrets；凭据不进入仓库或产物。上传位置固定为：
 
 ```text
-/yidongpan/构建产物/ImageFind/项目版本-build运行ID-r重跑次数/软件名称/平台/架构/包文件
+/yidongpan/构建产物/ImageFind/软件名称/项目版本-build运行ID-r重跑次数/平台/架构/包文件
 ```
 
 | 产物 | 软件名称 | 平台 | 架构 |
