@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import threading
 import zipfile
 from pathlib import Path
 
@@ -274,6 +275,8 @@ def test_cloud_mirror_waits_for_remote_file_not_just_download_task_success(tmp_p
 
     def api(endpoint, body, **kwargs):
         calls.append(endpoint)
+        if endpoint.endswith("/undone"):
+            return []
         if endpoint == "/api/fs/add_offline_download":
             assert body["delete_policy"] == "delete_on_upload_succeed"
             return {"tasks": [{"id": "our-task"}]}
@@ -301,6 +304,8 @@ def test_cloud_mirror_stops_when_server_task_is_canceled_or_finally_failed(tmp_p
     monkeypatch.setattr(client, "size", lambda path: None)
 
     def api(endpoint, body, **kwargs):
+        if endpoint.endswith("/undone"):
+            return []
         if endpoint == "/api/fs/add_offline_download":
             return {"tasks": [{"id": "our-task"}]}
         return {"progress": 0, "state": state, "error": ""}
@@ -358,3 +363,68 @@ def test_cloud_volume_size_must_be_positive_and_bounded(tmp_path, limit, part_si
     publisher = module("publish")
     with pytest.raises(ValueError, match="volume size"):
         publisher.cloud_files(tmp_path, tmp_path / "unused", limit=limit, part_size=part_size)
+
+
+def test_cloud_mirror_reuses_only_active_download_for_exact_source_and_destination(tmp_path, monkeypatch):
+    cloud = module("mirror-openlist")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ImageFind")
+    file = tmp_path / "app.apk"
+    file.write_bytes(b"APK")
+    url = "https://github.com/owner/ImageFind/releases/download/build-1-r1/prefix-app.apk"
+    client = cloud.OpenList.__new__(cloud.OpenList)
+    monkeypatch.setattr(client, "ensure_directory", lambda path: None)
+    checks, renamed, calls = iter([None, None, None, 3]), [], []
+    monkeypatch.setattr(client, "size", lambda path: 3 if renamed else next(checks))
+
+    def api(endpoint, body, **kwargs):
+        calls.append(endpoint)
+        if endpoint.endswith("/undone"):
+            assert kwargs["method"] == "GET"
+            return [
+                {"id": "other-directory", "name": f"download {url} to (/other)", "state": 1},
+                {"id": "our-active-task", "name": f"download {url} to (/target)", "state": 8},
+                {"id": "canceled-task", "name": f"download {url} to (/target)", "state": 4},
+            ]
+        if endpoint.endswith("tid=our-active-task"):
+            return {"state": 2, "progress": 100}
+        assert endpoint == "/api/fs/rename"
+        renamed.append(body)
+
+    monkeypatch.setattr(client, "api", api)
+    monkeypatch.setattr(cloud.time, "sleep", lambda seconds: None)
+    client.mirror(file, "/target", url)
+    assert "/api/fs/add_offline_download" not in calls
+    assert "/api/task/offline_download/info?tid=our-active-task" in calls
+
+
+def test_cloud_volumes_transfer_in_parallel_after_destination_preparation(tmp_path, monkeypatch):
+    publisher = module("publish")
+    for name in ("BUILD.json", "SHA256SUMS.txt", "image.part001", "image.part002", "image.part003", "image.part004"):
+        (tmp_path / name).write_bytes(b"payload")
+    parts = {f"image.part{index:03d}" for index in range(1, 5)}
+    lock, barrier = threading.Lock(), threading.Barrier(2)
+    attempted, threads, events = set(), set(), []
+
+    def run(command, **kwargs):
+        path = Path(command[command.index("--file") + 1]) if "--file" in command else Path(command[2])
+        if path.name in parts:
+            with lock:
+                assert events[0] == "BUILD.json"
+                threads.add(threading.get_ident())
+            barrier.wait(timeout=5)
+            with lock:
+                attempted.add(path.name)
+            if path.name == "image.part003":
+                raise publisher.subprocess.CalledProcessError(1, command)
+        else:
+            with lock:
+                if path.name != "BUILD.json":
+                    assert attempted == parts
+                events.append(path.name)
+
+    monkeypatch.setattr(publisher.subprocess, "run", run)
+    failures = publisher.upload_cloud_files(
+        tmp_path, "/target", "https://github.com/owner/repo/releases/download/build-1/", "prefix-", workers=2)
+    assert len(threads) == 2
+    assert failures == ["/target/image.part003"]
+    assert events == ["BUILD.json", "SHA256SUMS.txt"]

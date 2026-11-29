@@ -19,9 +19,13 @@ class OpenList:
                                              "password": os.environ["OPENLIST_PASSWORD"]})
         self.token = data["token"]
 
-    def api(self, endpoint: str, body: dict, missing_ok=False):
-        request = urllib.request.Request(self.base + endpoint, data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json", "Authorization": self.token}, method="POST")
+    def api(self, endpoint: str, body: dict, missing_ok=False, method="POST"):
+        headers = {"Authorization": self.token}
+        data = None
+        if method == "POST":
+            data = json.dumps(body).encode()
+            headers["Content-Type"] = "application/json"
+        request = urllib.request.Request(self.base + endpoint, data=data, headers=headers, method=method)
         for attempt in range(4):
             try:
                 with urllib.request.urlopen(request, timeout=90) as response:
@@ -73,9 +77,16 @@ class OpenList:
             raise ValueError("Existing OpenList package has a different size; refusing to overwrite")
         task_ids = []
         if self.size(downloaded) != expected_size:
-            data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [source_url],
-                "tool": "SimpleHttp", "delete_policy": "delete_on_upload_succeed"})
-            task_ids = [task["id"] for task in (data or {}).get("tasks", [])]
+            tasks = self.api("/api/task/offline_download/undone", {}, method="GET") or []
+            expected_name = f"download {source_url} to ({directory.rstrip('/') or '/'})"
+            task_ids = [task["id"] for task in tasks if task.get("name") == expected_name
+                        and task.get("state") in {0, 1, 5, 8, 9}]
+            if task_ids:
+                print(f"Reusing active OpenList download: {file.name}", flush=True)
+            else:
+                data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [source_url],
+                    "tool": "SimpleHttp", "delete_policy": "delete_on_upload_succeed"})
+                task_ids = [task["id"] for task in (data or {}).get("tasks", [])]
             print(f"OpenList server is fetching {file.name} ({expected_size} bytes)", flush=True)
         deadline = time.monotonic() + timeout
         download_ready = False

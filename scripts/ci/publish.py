@@ -18,6 +18,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -175,6 +176,42 @@ def release_part_files(parts: list[Path], destination: Path, prefix: str) -> lis
     return [*files, manifest]
 
 
+def upload_cloud_files(source: Path, remote: str, public_assets: str, prefix: str, workers=3) -> list[str]:
+    def package(path):
+        return path.suffix in {".apk", ".fpk", ".gz", ".aab"} or re.search(r"\.part\d+$", path.name)
+
+    def upload(path):
+        try:
+            if package(path):
+                subprocess.run([sys.executable, str(ROOT / "scripts/ci/mirror-openlist.py"),
+                                "--url", public_assets + urllib.parse.quote(prefix + path.name, safe=""),
+                                "--file", str(path), "--directory", remote], check=True, timeout=7800)
+            else:
+                subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
+                               check=True, timeout=11500)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return remote + "/" + path.name
+        return None
+
+    paths = sorted(source.iterdir(), key=lambda p: (not package(p), p.name))
+    parts = [path for path in paths if re.search(r"\.part\d+$", path.name)]
+    failures = []
+    if len(parts) > 1:
+        # Establish the destination once before parallel workers check its parents.
+        provenance = source / "BUILD.json"
+        error = upload(provenance)
+        if error:
+            return [error]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            failures.extend(error for error in pool.map(upload, parts) if error)
+        paths = [path for path in paths if path not in parts and path != provenance]
+    for path in paths:
+        error = upload(path)
+        if error:
+            failures.append(error)
+    return failures
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -311,20 +348,7 @@ def main() -> None:
     # Make every Release asset available before starting the slower cloud mirror.
     failures = []
     for source, remote, public_assets, prefix in mirrors:
-        def package(path):
-            return path.suffix in {".apk", ".fpk", ".gz", ".aab"} or re.search(r"\.part\d+$", path.name)
-
-        for path in sorted(source.iterdir(), key=lambda p: (not package(p), p.name)):
-            try:
-                if package(path):
-                    subprocess.run([sys.executable, str(ROOT / "scripts/ci/mirror-openlist.py"),
-                                    "--url", public_assets + urllib.parse.quote(prefix + path.name, safe=""),
-                                    "--file", str(path), "--directory", remote], check=True, timeout=7800)
-                else:
-                    subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
-                                   check=True, timeout=11500)
-            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-                failures.append(str(remote + "/" + path.name))
+        failures.extend(upload_cloud_files(source, remote, public_assets, prefix))
     temporary.cleanup()
     if failures:
         raise RuntimeError("OpenList mirror failed for: " + ", ".join(failures))
