@@ -74,7 +74,7 @@ class OpenList:
         task_ids = []
         if self.size(downloaded) != expected_size:
             data = self.api("/api/fs/add_offline_download", {"path": directory, "urls": [source_url],
-                "tool": "SimpleHttp", "delete_policy": "upload_download_stream"})
+                "tool": "SimpleHttp", "delete_policy": "delete_on_upload_succeed"})
             task_ids = [task["id"] for task in (data or {}).get("tasks", [])]
             print(f"OpenList server is fetching {file.name} ({expected_size} bytes)", flush=True)
         deadline = time.monotonic() + timeout
@@ -89,7 +89,7 @@ class OpenList:
                 info = self.api(endpoint, {}, missing_ok=True)
                 if info:
                     if info.get("state") == 2:
-                        print(f"OpenList stream transfer started: {file.name}; waiting for the stored file", flush=True)
+                        print(f"OpenList download completed: {file.name}; waiting for the stored file", flush=True)
                         download_ready = True
                     else:
                         print(f"OpenList fetch {file.name}: {info.get('progress', 0):.1f}%", flush=True)
