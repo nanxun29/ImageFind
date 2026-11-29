@@ -253,7 +253,7 @@ def main() -> None:
                 if path.suffix in {".apk", ".fpk", ".gz", ".aab"}:
                     subprocess.run([sys.executable, str(ROOT / "scripts/ci/mirror-openlist.py"),
                                     "--url", public_assets + urllib.parse.quote(prefix + path.name, safe=""),
-                                    "--file", str(path), "--directory", remote], check=True, timeout=6000)
+                                    "--file", str(path), "--directory", remote], check=True, timeout=7800)
                 else:
                     subprocess.run(["bash", str(ROOT / "scripts/upload-openlist-artifact.sh"), str(path), remote],
                                    check=True, timeout=11500)

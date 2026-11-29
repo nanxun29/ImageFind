@@ -52,7 +52,7 @@ class OpenList:
             if data is None:
                 self.api("/api/fs/mkdir", {"path": current})
 
-    def mirror(self, file: Path, directory: str, source_url: str, timeout=5400):
+    def mirror(self, file: Path, directory: str, source_url: str, timeout=7200):
         url = urllib.parse.urlsplit(source_url)
         repository = os.environ["GITHUB_REPOSITORY"]
         if (url.scheme != "https" or url.netloc != "github.com" or
