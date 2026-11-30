@@ -323,6 +323,7 @@ class Cloud139 {
     required UploadCancellationToken token,
     required Future<void> Function() checkpoint,
     required void Function(int, int) progress,
+    void Function(int)? onPayloadBytes,
   }) async {
     final size = await file.length();
     final partSize = size > 30 * 1024 * 1024 * 1024
@@ -445,6 +446,7 @@ class Cloud139 {
                 throw StateError('分片刷新地址无效');
             }
           }
+          onPayloadBytes?.call(length);
           completed.add(number);
           session['parts'] = completed.toList();
           await checkpoint();

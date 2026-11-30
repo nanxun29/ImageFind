@@ -129,7 +129,12 @@ class RcloneCryptParameters {
 typedef DirectManifestRefresher = Future<DirectAccessManifest> Function();
 
 class DirectCloudReader {
-  DirectCloudReader(this.manifest, this.refresh, {this.playback = false})
+  DirectCloudReader(
+    this.manifest,
+    this.refresh, {
+    this.playback = false,
+    this.onPayloadBytes,
+  })
     : _dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 15),
@@ -146,6 +151,7 @@ class DirectCloudReader {
   final bool playback;
   bool _measured = false;
   final DirectManifestRefresher refresh;
+  final void Function(int)? onPayloadBytes;
   final Dio _dio;
   Future<DirectAccessManifest>? _refreshing;
   DirectAccessManifest? _refreshFrom;
@@ -246,7 +252,10 @@ class DirectCloudReader {
       final builder = BytesBuilder(copy: false);
       var received = 0;
       int? firstByteAt;
-      final stream = response.data!.stream;
+      final stream = response.data!.stream.map((chunk) {
+        onPayloadBytes?.call(chunk.length);
+        return chunk;
+      });
       await for (final chunk
           in playback ? stream.timeout(const Duration(seconds: 15)) : stream) {
         if (chunk.isNotEmpty) firstByteAt ??= clock.elapsedMilliseconds;
@@ -889,8 +898,13 @@ Future<void> downloadDirectMedia({
   required int offset,
   void Function(int received, int? total)? onProgress,
   UploadCancellationToken? cancelled,
+  void Function(int)? onPayloadBytes,
 }) async {
-  final reader = DirectCloudReader(manifest, refresh);
+  final reader = DirectCloudReader(
+    manifest,
+    refresh,
+    onPayloadBytes: onPayloadBytes,
+  );
   cancelled?.onCancel(reader.close);
   RcloneRangeDecryptor? decryptor;
   RandomAccessFile? output;

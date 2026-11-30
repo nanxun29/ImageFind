@@ -195,6 +195,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     DocumentStager? documents,
     this.remote,
     this.acquirePermit,
+    this.onPayloadBytes,
   }) : _wakeLock = wakeLock ?? _toggleWakelock,
        _concurrency = concurrency < 1 ? 1 : concurrency,
        super(const []) {
@@ -214,6 +215,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   }
 
   final AndroidTransferHost? remote;
+  final void Function(bool cellular, int bytes)? onPayloadBytes;
   final Future<void Function()> Function(UploadCancellationToken)?
   acquirePermit;
   StreamSubscription<Map<String, dynamic>>? _remoteSubscription;
@@ -1407,6 +1409,8 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     );
     var sent = _bytesFor(record.received, record.chunkSize, row.sizeBytes);
     runtime.sent = sent;
+    final context = await _database.transferContext('upload', row.key);
+    final cellular = context?['cellular'] == 1;
     final handle = await file.open();
     try {
       for (final chunk in pending) {
@@ -1442,6 +1446,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
           'chunk ${chunk.index} ${chunk.length}B digest=${digestMs}ms '
           'send=${sendWatch.elapsedMilliseconds}ms',
         );
+        onPayloadBytes?.call(cellular, chunk.length);
         sent += chunk.length;
         runtime.sent = sent;
         await _store.patch(

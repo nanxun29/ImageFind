@@ -1,6 +1,7 @@
 import 'file_connections_screen.dart';
 import 'media_types.dart';
-import 'worker.dart' show clearableTransferHistory, resumeBlockLabels;
+import 'worker.dart'
+    show clearableTransferHistory, isNetworkPayloadTask, resumeBlockLabels;
 import 'dual_pane.dart';
 import 'task_order.dart';
 import 'transfer_awake.dart';
@@ -618,7 +619,7 @@ class _TransferHomeState extends State<TransferHome> {
         ],
       },
     );
-    await host.invokeMethod<void>('schedule');
+    await host.invokeMethod<void>('schedule', true);
     if (mounted) setState(() => tab = 1);
   }
 
@@ -692,7 +693,7 @@ class _TransferHomeState extends State<TransferHome> {
         ],
       },
     );
-    await host.invokeMethod<void>('schedule');
+    await host.invokeMethod<void>('schedule', !local);
     if (mounted) setState(() => tab = 1);
   }
 
@@ -801,7 +802,7 @@ class _TransferHomeState extends State<TransferHome> {
         ],
       },
     );
-    await host.invokeMethod<void>('schedule');
+    await host.invokeMethod<void>('schedule', destination['local'] != true);
     if (mounted) setState(() => tab = 1);
   }
 
@@ -824,7 +825,7 @@ class _TransferHomeState extends State<TransferHome> {
         ],
       },
     );
-    await host.invokeMethod<void>('schedule');
+    await host.invokeMethod<void>('schedule', true);
     if (mounted) setState(() => tab = 1);
   }
 
@@ -936,7 +937,13 @@ class _TransferHomeState extends State<TransferHome> {
       'action': action,
       'keys': ?keys,
     });
-    await host.invokeMethod<void>('schedule');
+    await host.invokeMethod<void>(
+      'schedule',
+      {'resumeAll', 'retryFailed'}.contains(action) &&
+          tasks.any((task) =>
+              (keys == null || keys.contains(task['id'])) &&
+              isNetworkPayloadTask(task)),
+    );
     if (mounted && (result?['skipped'] as num? ?? 0) > 0) {
       final reasons = Map<String, dynamic>.from(
         result?['blocked_reasons'] as Map? ?? {},
@@ -1117,7 +1124,7 @@ class _TransferHomeState extends State<TransferHome> {
                               ],
                             },
                           );
-                          await host.invokeMethod<void>('schedule');
+                          await host.invokeMethod<void>('schedule', isNetworkPayloadTask({'kind': 'file', ...operation}));
                           if (mounted) setState(() => tab = 1);
                           return id;
                         },
@@ -1751,6 +1758,7 @@ class _TransferHomeState extends State<TransferHome> {
 
   Widget taskRow(Map<String, dynamic> task) {
     final status = '${task['status']}';
+    final canResume = {'paused', 'failed', 'waiting_system'}.contains(status);
     final size = task['size'] as num? ?? 0, done = task['done'] as num? ?? 0;
     final finished = {
       'registered',
@@ -1803,11 +1811,11 @@ class _TransferHomeState extends State<TransferHome> {
                 IconButton(
                   tooltip: status == 'failed'
                       ? '重试'
-                      : status == 'paused'
+                      : {'paused', 'waiting_system'}.contains(status)
                       ? '恢复'
                       : '暂停',
                   icon: Icon(
-                    {'paused', 'failed'}.contains(status)
+                    canResume
                         ? Icons.play_arrow
                         : Icons.pause,
                   ),
@@ -1815,12 +1823,15 @@ class _TransferHomeState extends State<TransferHome> {
                       ? null
                       : () => perform(() async {
                           await command(
-                            {'paused', 'failed'}.contains(status)
+                            canResume
                                 ? 'resume'
                                 : 'pause',
                             extra: {'key': task['id']},
                           );
-                          await host.invokeMethod<void>('schedule');
+                          await host.invokeMethod<void>(
+                            'schedule',
+                            canResume && isNetworkPayloadTask(task),
+                          );
                         }),
                 ),
               if (status != 'deleting')
@@ -1859,7 +1870,7 @@ class _TransferHomeState extends State<TransferHome> {
                           value: password,
                         );
                         await command('resume', extra: {'key': task['id']});
-                        await host.invokeMethod<void>('schedule');
+                        await host.invokeMethod<void>('schedule', isNetworkPayloadTask(task));
                       }
                       return;
                     }
@@ -1871,7 +1882,7 @@ class _TransferHomeState extends State<TransferHome> {
                           'target',
                           extra: {'key': task['id'], 'target': uri},
                         );
-                      await host.invokeMethod<void>('schedule');
+                      await host.invokeMethod<void>('schedule', isNetworkPayloadTask(task));
                       return;
                     }
                     if (action == 'organize') {
@@ -1897,7 +1908,7 @@ class _TransferHomeState extends State<TransferHome> {
                     if (action == 'resume' ||
                         action == 'cellular' ||
                         action == 'retryFailed')
-                      await host.invokeMethod<void>('schedule');
+                      await host.invokeMethod<void>('schedule', isNetworkPayloadTask(task));
                   }),
                   itemBuilder: (_) => [
                     if ((task['failed_children'] as num? ?? 0) > 0)

@@ -24,25 +24,16 @@ class TransferSchedulingTest {
         assertEquals(TransferRoute(true, true, true), transferRoute(false, false, false, true))
         assertEquals(TransferRoute(false, false, false), transferRoute(false, false, false, false))
     }
-    @Test fun repairOnlyMissingForegroundJobOnce() {
-        val record = TransferScheduleRecord()
-        record.requested(1000)
-        assertFalse(record.repairMissing(10999, true, false, false))
-        assertFalse(record.repairMissing(11000, false, false, false))
-        assertFalse(record.repairMissing(11000, true, true, false))
-        assertFalse(record.repairMissing(11000, true, false, true))
-        assertTrue(record.repairMissing(11000, true, false, false))
-        record.requested(11000, repair = true)
-        assertFalse(record.repairMissing(21000, true, false, false))
-        record.requested(22000)
-        assertTrue(record.repairMissing(32000, true, false, false))
+    @Test fun stoppedPolicyRemainsBlockedUntilExplicitResumeEvenWithALease() {
+        assertFalse(transferExecutionAllowed(true, true, userStopped = true))
+        assertFalse(transferExecutionAllowed(false, true, userStopped = true))
+        assertTrue(transferExecutionAllowed(false, true, userStopped = false))
     }
     @Test fun waitingIsNotAnInterruptionAndFailurePersistsUntilResume() {
         val record = TransferScheduleRecord()
         assertEquals("waiting_system", record.blockingReason())
         record.failed("quota")
         assertEquals("schedule_failed", record.blockingReason())
-        assertFalse(record.repairMissing(20000, true, false, false))
         record.requested(21000)
         record.started(21050)
         record.stopped(22000, "stopReason:7")
@@ -51,5 +42,8 @@ class TransferSchedulingTest {
         assertEquals(21050L, record.snapshot()["startedAt"])
         record.requested(23000)
         assertEquals("waiting_system", record.blockingReason())
+        record.finished(24000, retry = false)
+        assertEquals("completed", record.state)
+        assertEquals(24000L, record.snapshot()["finishedAt"])
     }
 }

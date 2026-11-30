@@ -60,7 +60,7 @@ class AndroidTransferHost {
 
   Future<void> schedule() async {
     await initialize();
-    await channel.invokeMethod<void>('schedule');
+    await channel.invokeMethod<void>('schedule', true);
     await const MethodChannel(
       'imagefind/transfer_permissions',
     ).invokeMethod<void>('notifications');

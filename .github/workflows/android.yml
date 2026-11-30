@@ -3,6 +3,10 @@ name: Android APKs
 on:
   workflow_dispatch:
     inputs:
+      skip_openlist:
+        description: Publish verified GitHub Release assets without mirroring to OpenList
+        type: boolean
+        default: false
       all_abis:
         description: Include ARMv7 and x86_64 as well as ARM64
         type: boolean
@@ -163,5 +167,6 @@ jobs:
     with:
       run_id: ${{ github.run_id }}
       current_run: true
+      skip_openlist: ${{ inputs.skip_openlist == true }}
       products: android-mobile android-transfer-app
     secrets: inherit

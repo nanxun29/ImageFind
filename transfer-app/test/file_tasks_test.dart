@@ -26,8 +26,26 @@ void main() {
     await temp.delete(recursive: true);
   });
   test('local file tasks do not require cloud login or network', () {
+    expect(worker.blocked({'kind': 'local'}), 'waiting_system');
+    worker.visible = true;
     expect(worker.blocked({'kind': 'local'}), isNull);
     expect(worker.owned({'kind': 'local'}), isTrue);
+  });
+  test('a cellular lease does not authorize a Wi-Fi-only file job', () {
+    final row = {
+      'kind': 'file',
+      'file_source': {'connection_id': 'smb'},
+      'file_target': {'local': true},
+      'cellular': false,
+    };
+    worker
+      ..connected = true
+      ..wifi = true
+      ..cellularLeased = true;
+    expect(worker.blocked(row), 'waiting_system');
+    expect(worker.blocked({...row, 'cellular': true}), isNull);
+    worker.wifiLeased = true;
+    expect(worker.blocked(row), isNull);
   });
   test(
     'failed destination export retains downloaded bytes and retries without cloud',

@@ -174,8 +174,9 @@ def test_release_uses_verified_existing_tag_without_retargeting(monkeypatch):
     (True, ("android-mobile", "android-transfer-app")),
     (True, ("android-mobile",)),
 ])
+@pytest.mark.parametrize("skip_openlist", [False, True])
 def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_block_others(
-        tmp_path, monkeypatch, inline, selected):
+        tmp_path, monkeypatch, inline, selected, skip_openlist):
     publisher = module("publish")
     repository = "owner/ImageFind"
     run = {"id": 123, "head_sha": "a" * 40, "event": "push", "status": "in_progress" if inline else "completed",
@@ -215,6 +216,7 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
             events.append("release")
 
     def mirror(command, **kwargs):
+        assert not skip_openlist
         assert events[:len(selected)] == ["release"] * len(selected)
         remote = command[-1]
         assert remote in expected_directories
@@ -231,10 +233,16 @@ def test_all_releases_precede_cloud_mirrors_and_one_mirror_failure_does_not_bloc
     arguments = ["publish.py", "--run-id", "123"]
     if inline:
         arguments.extend(["--current-run", "--products", *selected])
+    if skip_openlist:
+        arguments.append("--skip-openlist")
     monkeypatch.setattr("sys.argv", arguments)
-    with pytest.raises(RuntimeError, match="OpenList mirror failed"):
+    if skip_openlist:
         publisher.main()
-    assert expected_directories.issubset(set(events[len(selected):]))
+        assert events == ["release"] * len(selected)
+    else:
+        with pytest.raises(RuntimeError, match="OpenList mirror failed"):
+            publisher.main()
+        assert expected_directories.issubset(set(events[len(selected):]))
     assert set(downloads) == set(selected)
 
 

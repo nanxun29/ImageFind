@@ -12,6 +12,9 @@ on:
       current_run:
         type: boolean
         default: false
+      skip_openlist:
+        type: boolean
+        default: false
     secrets:
       OPENLIST_USERNAME:
         required: true
@@ -54,6 +57,7 @@ jobs:
           SOURCE_RUN_ID: ${{ inputs.run_id }}
           CURRENT_RUN: ${{ inputs.current_run || false }}
           PRODUCTS: ${{ inputs.products }}
+          SKIP_OPENLIST: ${{ inputs.skip_openlist || false }}
           OPENLIST_BASE_URL: https://openlist.nxsir.cn
           OPENLIST_ROOT: /yidongpan/构建产物
           OPENLIST_USERNAME: ${{ secrets.OPENLIST_USERNAME }}
@@ -62,6 +66,7 @@ jobs:
         run: |
           args=(--run-id "$SOURCE_RUN_ID")
           if [ "$CURRENT_RUN" = true ]; then args+=(--current-run); fi
+          if [ "$SKIP_OPENLIST" = true ]; then args+=(--skip-openlist); fi
           if [ -n "$PRODUCTS" ]; then
             read -r -a selected_products <<< "$PRODUCTS"
             args+=(--products "${selected_products[@]}")

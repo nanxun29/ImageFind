@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'file_provider.dart';
+import 'extracted_files.dart';
 import 'queue_store.dart';
 import 'upload_api.dart';
 import 'system_api.dart';
@@ -26,10 +27,19 @@ class FileTaskRunner {
     this.save,
     this.api, {
     this.openProvider = providerForLocation,
+    this.onPayloadBytes,
   });
   final QueueStore store;
   final void Function(Map<String, dynamic>, String) save;
   final TransferApi api;
+  final void Function(String direction, int bytes)? onPayloadBytes;
+
+  void _payload(FileProvider provider, String direction, int bytes) {
+    if (provider is! LocalDocumentProvider && provider is! ExtractedFiles) {
+      onPayloadBytes?.call(direction, bytes);
+    }
+  }
+
   final Future<FileProvider> Function(Map<String, dynamic>) openProvider;
   static const channel = MethodChannel('imagefind/saf');
   void check(UploadCancellationToken token) {
@@ -45,6 +55,7 @@ class FileTaskRunner {
               .bind(
                 provider.read(path).map((b) {
                   check(token);
+                  _payload(provider, 'Download', b.length);
                   return b;
                 }),
               )
@@ -192,6 +203,7 @@ class FileTaskRunner {
             await for (final bytes in source.read('${entry['source']}')) {
               check(token);
               sink.add(bytes);
+              _payload(source, 'Download', bytes.length);
               size += bytes.length;
               if (DateTime.now().difference(sample).inMilliseconds > 750) {
                 row['preparation_done'] = size;
@@ -235,14 +247,16 @@ class FileTaskRunner {
           save(row, 'copying');
         }
         save(row, 'copying');
+        final payloadSize = (entry['actual_size'] as num).toInt();
         await destination.write(
           temporary,
           payload.openRead().map((b) {
             check(token);
             return b;
           }),
-          (entry['actual_size'] as num).toInt(),
+          payloadSize,
         );
+        _payload(destination, 'Upload', payloadSize);
         check(token);
         save(row, 'verifying');
         if (await digest(destination, temporary, token) != entry['sha256'])
@@ -592,6 +606,7 @@ class FileTaskRunner {
           )) {
             check(token);
             await sink.writeFrom(bytes);
+            _payload(provider, 'Download', bytes.length);
           }
           await sink.flush();
         } finally {

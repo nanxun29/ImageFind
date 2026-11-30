@@ -43,7 +43,15 @@ class BackgroundTransfers {
   late final DeviceUploadController uploads;
   late final OfflineDownloadController downloads;
   final Set<String> _downloadRuns = {};
-  bool _leased = false, _wifi = false, _connected = false;
+  bool _wifiLeased = false, _cellularLeased = false;
+  bool _wifi = false, _connected = false;
+  final Map<String, int> _payloadBytes = {};
+
+  void _recordPayload(bool cellular, String direction, int bytes) {
+    final key = '${cellular ? 'cellular' : 'wifi'}${direction}Transferred';
+    _payloadBytes.update(key, (value) => value + bytes, ifAbsent: () => bytes);
+  }
+
   bool _thermalPause = false;
   bool _authenticated = false, _closed = false, _engineAuthenticated = false;
   Map<String, dynamic> _scheduleReasons = const {};
@@ -69,12 +77,16 @@ class BackgroundTransfers {
       observeLifecycle: false,
       wakeLock: (_) async {},
       acquirePermit: permits.acquire,
+      onPayloadBytes: (cellular, bytes) =>
+          _recordPayload(cellular, 'Upload', bytes),
     );
     uploads.eligibleKeys = {};
     downloads = OfflineDownloadController(
       api,
       database,
       acquirePermit: permits.acquire,
+      onPayloadBytes: (cellular, bytes) =>
+          _recordPayload(cellular, 'Download', bytes),
     );
     // A process can disappear at any instruction. Only durable user pauses
     // stay paused; an interrupted writer is safe to reconcile and claim again.
@@ -143,7 +155,8 @@ class BackgroundTransfers {
           _authenticated = args['cookie'] != null;
         } else if (method == 'network') {
           _networkEpoch = (args['epoch'] as num?)?.toInt() ?? 0;
-          _leased = args['leased'] == true;
+          _wifiLeased = args['wifiLeased'] == true;
+          _cellularLeased = args['cellularLeased'] == true;
           _wifi = args['wifi'] == true;
           _connected = args['connected'] == true;
           final budget = (args['transferBudget'] as num?)?.toInt() ?? 2;
@@ -159,7 +172,10 @@ class BackgroundTransfers {
         } else if (method == 'command') {
           await _command(args);
         }
-        await _reconcile();
+        await _reconcile(
+          forceSummary: method == 'network' ||
+              (method == 'command' && args['action'] == 'refresh'),
+        );
       });
 
   Future<void> _command(Map<String, dynamic> args) async {
@@ -284,7 +300,7 @@ class BackgroundTransfers {
       connected: _connected,
       wifi: _wifi,
       cellular: context?['cellular'] == 1,
-      leased: _leased,
+      leased: cellular ? _cellularLeased : _wifiLeased,
       schedulerReason:
           '${_scheduleReasons[context?['cellular'] == 1 ? 'cellular' : 'wifi'] ?? 'waiting_system'}',
     );
@@ -313,7 +329,7 @@ class BackgroundTransfers {
     }
   }
 
-  Future<void> _reconcile() async {
+  Future<void> _reconcile({bool forceSummary = false}) async {
     if (_closed) return;
     if (_engineAuthenticated && !uploads.isAuthenticated) {
       _authenticated = false;
@@ -401,7 +417,7 @@ class BackgroundTransfers {
     }
     await uploads.refresh();
     _acknowledgedNetworkEpoch = _networkEpoch;
-    await _publish();
+    await _publish(force: forceSummary);
   }
 
   Future<void> _download(String id, Map payload) async {
@@ -519,6 +535,11 @@ class BackgroundTransfers {
         _lastSummary = now;
         var wifiPending = 0, cellularPending = 0, total = 0, done = 0;
         var runnable = 0;
+        final remaining = <String, int>{
+          for (final policy in ['wifi', 'cellular'])
+            for (final direction in ['Upload', 'Download'])
+              '$policy${direction}Remaining': 0,
+        };
         final uploadRows = await database.uploadQueue();
         final hidden = await database.watchHiddenDownloadHistory().first;
         final downloadRows = (await database.watchDownloads().first).where(
@@ -553,6 +574,15 @@ class BackgroundTransfers {
             cellularPending++;
           else
             wifiPending++;
+          final policy = context?['cellular'] == 1 ? 'cellular' : 'wifi';
+          final direction = item.$1 == 'upload' ? 'Upload' : 'Download';
+          final estimate = '$policy${direction}Remaining';
+          if (item.$4 <= 0) {
+            remaining[estimate] = -1;
+          } else if (remaining[estimate] != -1) {
+            remaining[estimate] = remaining[estimate]! +
+                (item.$4 - item.$5).clamp(0, item.$4).toInt();
+          }
           total += item.$4;
           done += item.$5;
           if (await _blocked(item.$1, item.$2) == null) runnable++;
@@ -578,6 +608,7 @@ class BackgroundTransfers {
           );
         }
         _summary = {
+          ...remaining,
           'runnable': runnable,
           'wifiPending': wifiPending,
           'cellularPending': cellularPending,
@@ -586,6 +617,7 @@ class BackgroundTransfers {
         };
       }
       final snapshot = <String, dynamic>{
+        ..._payloadBytes,
         'networkEpoch': _acknowledgedNetworkEpoch,
         'uploads': [
           for (final task in uploads.tasks)

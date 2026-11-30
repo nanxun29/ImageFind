@@ -25,6 +25,7 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
     this._database, {
     this.remote,
     this.acquirePermit,
+    this.onPayloadBytes,
   }) : super(const {}) {
     if (remote != null) {
       _remoteSubscription = remote!.changes.stream.listen((snapshot) {
@@ -44,6 +45,7 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
       },
   };
   final AndroidTransferHost? remote;
+  final void Function(bool cellular, int bytes)? onPayloadBytes;
   final Future<void Function()> Function(UploadCancellationToken)?
   acquirePermit;
   StreamSubscription<Map<String, dynamic>>? _remoteSubscription;
@@ -349,6 +351,8 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
         proxy: usingProxy,
         directAccess: usingProxy ? null : directAccess,
         onProgress: onProgress,
+        onPayloadBytes: (bytes) =>
+            onPayloadBytes?.call(owner?['cellular'] == 1, bytes),
         cancelled: token,
       );
       try {

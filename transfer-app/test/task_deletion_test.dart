@@ -105,6 +105,7 @@ void main() {
         'status': 'failed',
         'server': 'another-server',
       });
+      worker.visible = true;
       final result = await worker.handle('command', {
         'action': 'clearHistory',
         'keys': ['done', 'paused', 'indexing', 'failed'],

@@ -46,6 +46,7 @@ class BindingCloud extends Cloud139 {
     required UploadCancellationToken token,
     required Future<void> Function() checkpoint,
     required void Function(int, int) progress,
+    void Function(int)? onPayloadBytes,
   }) async {
     uploads++;
     expect(await file.readAsString(), 'a' * 64);

@@ -1086,6 +1086,7 @@ class ImageFindApi implements UploadApi {
     DirectAccessManifest? directAccess,
     void Function(int received, int? total)? onProgress,
     UploadCancellationToken? cancelled,
+    void Function(int)? onPayloadBytes,
   }) async {
     _requireConfigured();
     if (cancelled?.isCancelled == true) throw const UploadPaused();
@@ -1101,6 +1102,7 @@ class ImageFindApi implements UploadApi {
           offset: offset,
           onProgress: onProgress,
           cancelled: cancelled,
+          onPayloadBytes: onPayloadBytes,
         );
         return;
       } on DirectMediaException catch (error) {
@@ -1181,6 +1183,7 @@ class ImageFindApi implements UploadApi {
           directAccess: directAccess,
           onProgress: onProgress,
           cancelled: cancelled,
+          onPayloadBytes: onPayloadBytes,
         );
         return;
       }
@@ -1192,6 +1195,7 @@ class ImageFindApi implements UploadApi {
         await for (final chunk in response.data!.stream) {
           if (cancelled?.isCancelled == true) throw const UploadPaused();
           sink.add(chunk);
+          onPayloadBytes?.call(chunk.length);
           received += chunk.length;
           onProgress?.call(received, total);
         }

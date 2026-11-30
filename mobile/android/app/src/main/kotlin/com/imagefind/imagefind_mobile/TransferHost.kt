@@ -1,9 +1,12 @@
 package com.imagefind.mobile
 
+import android.app.ActivityManager
+import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
@@ -72,15 +75,26 @@ object TransferHost {
         appliedThermalLevel = thermalLevel
         refreshTransferBudget()
     }
-    private val leases = mutableMapOf<String, (Boolean) -> Unit>()
+    private data class Lease(val cellular: Boolean, val finish: (Boolean) -> Unit)
+    private val leases = mutableMapOf<String, Lease>()
+    private val jobUpdates = mutableMapOf<Int, () -> Unit>()
+    private val fallbackPending = mutableSetOf<Boolean>()
+    private var allowSubmission = false
+    private val debugDiagnostics get() = context.applicationInfo.flags and
+        android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     private var snapshot: Map<String, Any?> = emptyMap()
+    private val payloadBase = mutableMapOf<String, Long>()
+    private val payloadTotals = mutableMapOf<String, Long>()
+    private val payloadKeys = listOf("wifiDownload", "wifiUpload", "cellularDownload", "cellularUpload")
     private var pendingCommands = 0
     private var lastNotification = 0L
     private var lastNotificationState = ""
     private var shutdownPosted = false
     private var shuttingDown = false
     private var initialized = false
+    private val availableNetworks = linkedMapOf<Network, NetworkCapabilities>()
     private var defaultNetwork: Network? = null
+    private var lastRoute = ""
     private val records = mutableMapOf(false to TransferScheduleRecord(), true to TransferScheduleRecord())
     private val replies = mutableListOf<MethodChannel.Result>()
     private var scheduling = false
@@ -95,6 +109,23 @@ object TransferHost {
         if (initialized) return
         initialized = true
         context = caller.applicationContext
+        if (Build.VERSION.SDK_INT >= 30) {
+            val exits = runCatching {
+                context.getSystemService(ActivityManager::class.java)
+                    .getHistoricalProcessExitReasons(context.packageName, 0, 5)
+            }.getOrDefault(emptyList())
+            val latest = exits.maxByOrNull { it.timestamp }
+            if (latest != null && latest.timestamp > preferences().getLong("last_exit_seen", 0L)) {
+                val edit = preferences().edit().putLong("last_exit_seen", latest.timestamp)
+                if (latest.reason == android.app.ApplicationExitInfo.REASON_USER_REQUESTED) {
+                    edit.putBoolean("hold_false", true).putBoolean("hold_true", true)
+                }
+                edit.apply()
+            }
+            if (debugDiagnostics) exits.forEach {
+                recordEvent("exit", "pid=${it.pid} process=${it.processName} reason=${it.reason} at=${it.timestamp}")
+            }
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             val power = context.getSystemService(PowerManager::class.java)
             thermalLevel = power.currentThermalStatus
@@ -119,9 +150,9 @@ object TransferHost {
                 record.requestedAt = json.optLong("requestedAt")
                 record.startedAt = json.optLong("startedAt")
                 record.stoppedAt = json.optLong("stoppedAt")
+                record.finishedAt = json.optLong("finishedAt")
                 record.detail = json.optString("detail")
                 record.stopReason = json.optString("stopReason")
-                record.missingRetryUsed = json.optBoolean("missingRetryUsed")
                 if (json.has("result") && !json.isNull("result")) record.result = json.getInt("result")
             }
         }
@@ -140,10 +171,13 @@ object TransferHost {
         // INTERNET/VALIDATED are intentionally absent: a NAS-only Wi-Fi is
         // eligible even when Android labels it "no internet".
         val changes = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = changed()
-            override fun onLost(network: Network) = changed()
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = changed()
-            private fun changed() { main.post { sendNetwork() } }
+            override fun onLost(network: Network) {
+                main.post { availableNetworks.remove(network); sendNetwork() }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                main.post { availableNetworks[network] = caps; sendNetwork() }
+            }
         }
         connectivity.registerNetworkCallback(NetworkRequest.Builder()
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), changes)
@@ -182,7 +216,7 @@ object TransferHost {
                         result.success(null)
                     }
                     "command" -> invoke("command", call.arguments, result)
-                    "schedule" -> schedule(result)
+                    "schedule" -> schedule(result, userInitiated = call.arguments == true)
                     else -> result.notImplemented()
                 }
             } catch (error: Exception) {
@@ -194,10 +228,6 @@ object TransferHost {
     fun resumeVisible() {
         visible = true
         if (initialized) sendNetwork()
-        // Staging can outlive the visible Activity. Submit a missed UIDT when
-        // the user returns, without creating an engine for an empty queue.
-        if (initialized && (preferences().getBoolean("schedule_pending", false) ||
-            number("wifiPending") + number("cellularPending") > 0L)) schedule()
     }
 
     fun pauseVisible() {
@@ -216,6 +246,7 @@ object TransferHost {
         val loader = FlutterInjector.instance().flutterLoader()
         loader.startInitialization(context)
         loader.ensureInitializationComplete(context, null)
+        payloadBase.putAll(payloadTotals)
         val created = FlutterEngine(context)
         engine = created
         ready = false
@@ -238,6 +269,9 @@ object TransferHost {
                     "progress" -> {
                         @Suppress("UNCHECKED_CAST")
                         snapshot = call.arguments as? Map<String, Any?> ?: emptyMap()
+                        for (key in payloadKeys) {
+                            payloadTotals[key] = (payloadBase[key] ?: 0L) + number("${key}Transferred")
+                        }
                         TransferAwake.active((snapshot["active"] as? Number)?.toInt()?.let { it > 0 } == true)
                         broadcast()
                         updateNotification()
@@ -288,7 +322,15 @@ object TransferHost {
         diagnosticEvents.addLast(mapOf("at" to System.currentTimeMillis(), "event" to event, "detail" to detail))
         while (diagnosticEvents.size > 40) diagnosticEvents.removeFirst()
         preferences().edit().putString("diagnostics", JSONArray(diagnosticEvents.map { JSONObject(it) }).toString()).apply()
-        android.util.Log.i("ImageFindTransfer", "$event: $detail")
+        if (debugDiagnostics) logDiagnostic(event, detail)
+    }
+
+    private fun logDiagnostic(event: String, detail: String) {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        val process = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else context.packageName
+        android.util.Log.i("ImageFindTransfer",
+            "pid=${android.os.Process.myPid()} process=$process importance=${info.importance} $event: $detail")
     }
 
     private fun broadcast() {
@@ -312,16 +354,20 @@ object TransferHost {
         return network.build()
     }
 
-    fun schedule(result: MethodChannel.Result? = null) {
+    fun schedule(result: MethodChannel.Result? = null, userInitiated: Boolean = false) {
         if (!initialized) { result?.error("not-ready", "后台传输尚未初始化", null); return }
-        preferences().edit().putBoolean("schedule_pending", true).commit()
+        if (userInitiated && visible) {
+            allowSubmission = true
+            preferences().edit().remove("hold_false").remove("hold_true").apply()
+        }
         result?.let { replies.add(it) }
         if (scheduling) { scheduleAgain = true; return }
         scheduling = true
         val refreshResult = object : MethodChannel.Result {
             override fun success(value: Any?) {
                 var failure: String? = null
-                var deferred = false
+                val maySubmit = visible && allowSubmission
+                allowSubmission = false
                 for ((cellular, count) in listOf(false to number("wifiPending"), true to number("cellularPending"))) {
                     if (count == 0L) continue
                     val record = records.getValue(cellular)
@@ -329,6 +375,7 @@ object TransferHost {
                         if (Build.VERSION.SDK_INT >= 34) {
                             val jobId = if (cellular) ANY_JOB else WIFI_JOB
                             val scheduler = context.getSystemService(JobScheduler::class.java)
+                            if (leases.containsKey("fallback:$cellular") || cellular in fallbackPending) continue
                             if (leases.containsKey("job:$jobId") || scheduler.getPendingJob(jobId) != null) {
                                 // Never replace a queued/running UIDT on resume or repeated taps.
                                 if (!leases.containsKey("job:$jobId")) {
@@ -338,23 +385,24 @@ object TransferHost {
                                 }
                                 continue
                             }
-                            if (!visible) {
-                                deferred = true
-                                record.state = "waiting_system"
-                                record.detail = "等待应用回到前台后提交系统任务"
-                                continue
-                            }
+                            if (!maySubmit) continue
                             submit(cellular)
-                        } else {
+                        } else if (maySubmit) {
                             record.requested(System.currentTimeMillis())
                             enqueueLegacy(cellular)
                         }
-                    } catch (error: Exception) {
-                        failure = error.message ?: "系统未接受后台传输任务"
-                        record.failed(failure!!)
+                    } catch (_: IllegalStateException) {
+                        if (!startFallback(cellular, maySubmit)) {
+                            failure = "系统未接受后台传输任务，请在前台手动继续"
+                            record.failed(failure)
+                        }
+                    } catch (_: SecurityException) {
+                        if (!startFallback(cellular, maySubmit)) {
+                            failure = "系统拒绝后台传输任务，请在前台手动继续"
+                            record.failed(failure)
+                        }
                     }
                 }
-                preferences().edit().putBoolean("schedule_pending", deferred).apply()
                 complete(failure)
             }
             override fun error(code: String, message: String?, details: Any?) = complete(message ?: code)
@@ -376,20 +424,48 @@ object TransferHost {
         catch (error: Exception) { refreshResult.error("startup-failed", error.message, null) }
     }
 
-    private fun submit(cellular: Boolean, repair: Boolean = false) {
+    private fun submit(cellular: Boolean) {
         val record = records.getValue(cellular)
-        record.requested(System.currentTimeMillis(), repair)
+        record.requested(System.currentTimeMillis())
         val extras = PersistableBundle().apply { putBoolean("cellular", cellular) }
         val id = if (cellular) ANY_JOB else WIFI_JOB
         val job = JobInfo.Builder(id, ComponentName(context, TransferJobService::class.java))
-            .setUserInitiated(true).setPersisted(true).setRequiredNetwork(requiredNetwork(cellular))
-            .setEstimatedNetworkBytes(number("totalBytes").coerceAtLeast(1), number("totalBytes").coerceAtLeast(1))
+            .setUserInitiated(true).setRequiredNetwork(requiredNetwork(cellular))
+            .setEstimatedNetworkBytes(estimate(cellular, "Download"), estimate(cellular, "Upload"))
             .setExtras(extras).build()
         val result = context.getSystemService(JobScheduler::class.java).schedule(job)
         record.result = result
         recordEvent("提交后台任务", "job=$id result=$result visible=$visible")
         check(result == JobScheduler.RESULT_SUCCESS) { "系统未接受后台传输任务（返回 $result）" }
         watchStart(cellular)
+    }
+
+    private fun startFallback(cellular: Boolean, maySubmit: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || !maySubmit || !visible || held(cellular)) return false
+        fallbackPending.add(cellular)
+        return try {
+            context.startForegroundService(Intent(context, TransferFallbackService::class.java)
+                .putExtra("cellular", cellular))
+            main.postDelayed({
+                if (fallbackPending.remove(cellular)) fallbackFailed(cellular)
+            }, 10_000)
+            true
+        } catch (_: IllegalStateException) {
+            fallbackPending.remove(cellular)
+            false
+        } catch (_: SecurityException) {
+            fallbackPending.remove(cellular)
+            false
+        }
+    }
+
+    fun claimFallback(cellular: Boolean): Boolean = fallbackPending.remove(cellular)
+
+    fun fallbackFailed(cellular: Boolean) {
+        records.getValue(cellular).failed("前台服务无法启动，请在前台手动继续")
+        jobEvent("fgs", "fallback policyCellular=$cellular promotionDenied=true")
+        saveSchedules()
+        sendNetwork()
     }
 
     private fun watchStart(cellular: Boolean) {
@@ -401,9 +477,8 @@ object TransferHost {
             val id = if (cellular) ANY_JOB else WIFI_JOB
             val exists = context.getSystemService(JobScheduler::class.java).getPendingJob(id) != null
             val leased = leases.containsKey("job:$id")
-            if (record.repairMissing(System.currentTimeMillis(), visible, exists, leased)) {
-                try { submit(cellular, repair = true) }
-                catch (error: Exception) { record.failed(error.message ?: "补提交失败") }
+            if (!leased && !exists && record.state == "waiting_system") {
+                record.failed("系统任务已结束，请手动继续")
             } else if (!leased && exists && record.state == "waiting_system") {
                 val scheduler = context.getSystemService(JobScheduler::class.java)
                 val reasons = if (Build.VERSION.SDK_INT >= 35) scheduler.getPendingJobReasons(id).toList()
@@ -413,11 +488,10 @@ object TransferHost {
             }
             saveSchedules()
             sendNetwork()
-            if (exists && !leased && !visible) watchStart(cellular)
         }, 10_000)
     }
 
-    fun enqueueLegacy(cellular: Boolean, replace: Boolean = false): androidx.work.Operation {
+    fun enqueueLegacy(cellular: Boolean): androidx.work.Operation {
         val name = if (cellular) "transfer_cellular" else "transfer_wifi"
         val request = OneTimeWorkRequestBuilder<TransferWorker>()
             // WorkManager CONNECTED requires validated internet. A separate
@@ -427,7 +501,7 @@ object TransferHost {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10, TimeUnit.SECONDS)
             .addTag("imagefind_transfers").build()
         return WorkManager.getInstance(context).enqueueUniqueWork(name,
-            if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
+            ExistingWorkPolicy.KEEP, request)
     }
 
     private fun manageLegacyWakeups() {
@@ -435,7 +509,8 @@ object TransferHost {
         val scheduler = context.getSystemService(JobScheduler::class.java)
         for ((cellular, count) in listOf(false to number("wifiPending"), true to number("cellularPending"))) {
             val id = if (cellular) 4819 else 4818
-            if (count == 0L) { scheduler.cancel(id); continue }
+            if (count == 0L || held(cellular)) { scheduler.cancel(id); continue }
+            if (scheduler.getPendingJob(id) != null) continue
             val network = requiredNetwork(cellular)
             val extras = PersistableBundle().apply { putBoolean("cellular", cellular) }
             val wake = JobInfo.Builder(id, ComponentName(context, TransferNetworkWakeService::class.java))
@@ -450,19 +525,18 @@ object TransferHost {
 
     fun begin(context: Context, lease: String, cellular: Boolean, finished: (Boolean) -> Unit) {
         initialize(context)
-        android.util.Log.i("ImageFindTransfer", "begin $lease")
         recordEvent("系统任务接管", lease)
-        leases[lease] = finished
+        leases[lease] = Lease(cellular, finished)
         records.getValue(cellular).started(System.currentTimeMillis())
         saveSchedules()
         ensureEngine()
         sendNetwork()
     }
 
-    fun stop(lease: String, cellular: Boolean, reason: String) {
-        android.util.Log.i("ImageFindTransfer", "stop $lease: $reason")
+    fun stop(lease: String, cellular: Boolean, reason: String, userStopped: Boolean = false) {
         recordEvent("系统任务停止", "$lease $reason")
-        leases.remove(lease)
+        if (leases.remove(lease) == null) return
+        if (userStopped) preferences().edit().putBoolean("hold_$cellular", true).commit()
         records.getValue(cellular).stopped(System.currentTimeMillis(), reason)
         saveSchedules()
         sendNetwork()
@@ -479,21 +553,25 @@ object TransferHost {
         if (transferBudget() > 0 && number("wifiPending") + number("cellularPending") > 0L) schedule()
     }
 
+    private fun held(cellular: Boolean) = preferences().getBoolean("hold_$cellular", false)
+
     private fun sendNetwork() {
         if (engine == null || shuttingDown) return
         val manager = context.getSystemService(ConnectivityManager::class.java)
         // Network callbacks can arrive before the new default is published.
         // Any VPN visible to this app must prevent a physical-network binding.
-        val vpnNetwork = manager.allNetworks.firstOrNull {
-            manager.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        }
-        val active = vpnNetwork ?: defaultNetwork ?: manager.activeNetwork
-        val activeCaps = manager.getNetworkCapabilities(active)
+        val currentDefault = defaultNetwork ?: manager.activeNetwork
+        val defaultCaps = currentDefault?.let { availableNetworks[it] ?: manager.getNetworkCapabilities(it) }
+        val vpnCaps = availableNetworks.values.firstOrNull { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+        val activeCaps = vpnCaps ?: defaultCaps
         val vpn = activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        val lan = manager.allNetworks.firstOrNull { network ->
-            val caps = manager.getNetworkCapabilities(network)
-            caps != null && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+        val lan = availableNetworks.entries.firstOrNull { (_, caps) ->
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                 (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+        }?.key ?: currentDefault?.takeIf {
+            defaultCaps != null && !defaultCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                (defaultCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    defaultCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
         }
         fun wifiCaps(caps: NetworkCapabilities?): Boolean = caps != null &&
             !caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
@@ -503,12 +581,19 @@ object TransferHost {
         // network: that network may not carry this tunnel.
         val vpnWifi = wifiCaps(activeCaps)
         val route = transferRoute(vpn, activeCaps != null, vpnWifi, lan != null)
+        val state = "connected=${route.connected} wifi=${route.wifi} vpn=$vpn"
+        if (debugDiagnostics && state != lastRoute) recordEvent("network", state)
+        lastRoute = state
         // Preserve VPN routing. Binding a physical Wi-Fi here bypasses it.
-        manager.bindProcessToNetwork(if (route.bindLan) lan else null)
+        val binding = if (route.bindLan) lan else null
+        if (manager.boundNetworkForProcess != binding) manager.bindProcessToNetwork(binding)
         networkEpoch++
         invoke("network", mapOf("epoch" to networkEpoch, "wifi" to route.wifi, "connected" to route.connected,
             "transferBudget" to transferBudget(),
-            "leased" to transferExecutionAllowed(visible, leases.isNotEmpty()), "reasons" to mapOf(
+            "visible" to visible,
+            "wifiLeased" to transferExecutionAllowed(visible, leases.values.any { !it.cellular }, held(false)),
+            "cellularLeased" to transferExecutionAllowed(visible, leases.values.any { it.cellular }, held(true)),
+            "reasons" to mapOf(
                 "wifi" to records.getValue(false).blockingReason(),
                 "cellular" to records.getValue(true).blockingReason())))
     }
@@ -517,15 +602,23 @@ object TransferHost {
         if (!ready || scheduling || pendingCommands > 0 || !transferSnapshotSettled(number("networkEpoch"), networkEpoch) || number("active") > 0L || number("runnable") > 0L) return
         val pendingNetwork = number("wifiPending") + number("cellularPending") > 0
         if (pendingNetwork && transferBudget() == 0 && leases.isNotEmpty()) return
-        if (leases.isNotEmpty()) android.util.Log.i("ImageFindTransfer", "idle: active=${number("active")} runnable=${number("runnable")}")
         manageLegacyWakeups()
         // A runnable snapshot from before lease acquisition must never finish
         // the new job. Wait for Dart to reconcile this exact network epoch.
-        val callbacks = leases.values.toList(); leases.clear()
-        // UIDT reschedules on constraint/system interruption. Old WorkManager
-        // retains its durable request while waiting for a network.
-        callbacks.forEach { it(pendingNetwork) }
-        if (callbacks.isNotEmpty()) sendNetwork()
+        val callbacks = leases.toMap()
+        leases.clear()
+        callbacks.forEach { (name, lease) ->
+            val pending = number(if (lease.cellular) "cellularPending" else "wifiPending") > 0L
+            val retry = pending && !held(lease.cellular) && !name.startsWith("fallback:")
+            val record = records.getValue(lease.cellular)
+            if (pending && !retry) record.stopped(System.currentTimeMillis(), "waiting_user")
+            else record.finished(System.currentTimeMillis(), retry)
+            lease.finish(retry)
+        }
+        if (callbacks.isNotEmpty()) {
+            saveSchedules()
+            sendNetwork()
+        }
         if (visible && pendingNetwork) return
         if (shutdownPosted) return
         shutdownPosted = true
@@ -556,6 +649,36 @@ object TransferHost {
                 }
             }
         }, 1000)
+    }
+
+    fun estimate(cellular: Boolean, direction: String): Long {
+        val prefix = if (cellular) "cellular" else "wifi"
+        return (snapshot["${prefix}${direction}Remaining"] as? Number)?.toLong()
+            ?: JobInfo.NETWORK_BYTES_UNKNOWN.toLong()
+    }
+
+    fun transferred(cellular: Boolean, direction: String): Long {
+        val prefix = if (cellular) "cellular" else "wifi"
+        return payloadTotals["$prefix$direction"] ?: 0L
+    }
+
+    fun jobNetworkChanged(id: Int, assigned: Boolean) {
+        if (debugDiagnostics) logDiagnostic("uidt-network", "job=$id assigned=$assigned")
+        sendNetwork()
+    }
+
+    fun observeJob(id: Int, update: (() -> Unit)?) {
+        if (update == null) jobUpdates.remove(id) else jobUpdates[id] = update
+    }
+
+    fun jobEvent(event: String, detail: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { jobEvent(event, detail) }
+            return
+        }
+        if (event == "uidt-progress") {
+            if (debugDiagnostics) logDiagnostic(event, detail)
+        } else recordEvent(event, detail)
     }
 
     fun notification(): Notification {
@@ -630,7 +753,13 @@ object TransferHost {
         if (now - lastNotification < 1000 && number("active") != 0L && state == lastNotificationState) return
         lastNotification = now
         lastNotificationState = state
-        context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification())
+        jobUpdates.values.toList().forEach { it() }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (jobUpdates.isNotEmpty() && leases.keys.none { it.startsWith("fallback:") }) {
+            manager.cancel(NOTIFICATION)
+        } else {
+            manager.notify(NOTIFICATION, notification())
+        }
         publishDirection(UPLOAD_NOTICE, "uploadProgress", "上传", android.R.drawable.stat_sys_upload)
         publishDirection(DOWNLOAD_NOTICE, "downloadProgress", "下载", android.R.drawable.stat_sys_download)
     }
@@ -650,9 +779,23 @@ object TransferHost {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())
     }
 
-    fun notificationCommand(context: Context, action: String) {
-        initialize(context)
-        invoke("command", mapOf("action" to action))
+    fun notificationCommand(context: Context, action: String, done: () -> Unit) {
+        val timeout = Runnable { done() }
+        main.postDelayed(timeout, 8_000)
+        val result = object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                main.removeCallbacks(timeout)
+                done()
+            }
+            override fun error(code: String, message: String?, details: Any?) = success(null)
+            override fun notImplemented() = success(null)
+        }
+        try {
+            initialize(context)
+            invoke("command", mapOf("action" to action), result)
+        } catch (_: Exception) {
+            result.error("notification-command", null, null)
+        }
     }
 
     fun opened() {
@@ -663,27 +806,129 @@ object TransferHost {
 
 class TransferJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        if (Build.VERSION.SDK_INT < 34 || !params.isUserInitiatedJob) return false
         TransferHost.initialize(this)
-        if (Build.VERSION.SDK_INT >= 34) setNotification(params, TransferHost.NOTIFICATION,
-            TransferHost.notification(), JOB_END_NOTIFICATION_POLICY_REMOVE)
-        TransferHost.begin(this, "job:${params.jobId}", params.extras.getBoolean("cellular")) { retry -> jobFinished(params, retry) }
+        val id = params.jobId
+        val cellular = params.extras.getBoolean("cellular")
+        val startDown = TransferHost.transferred(cellular, "Download")
+        val startUp = TransferHost.transferred(cellular, "Upload")
+        val notice = 10_000 + id
+        var lastReport = 0L
+        setNotification(params, notice, TransferHost.notification(), JOB_END_NOTIFICATION_POLICY_REMOVE)
+        fun report(updateNotice: Boolean) {
+            val down = TransferHost.estimate(cellular, "Download")
+            val up = TransferHost.estimate(cellular, "Upload")
+            val received = (TransferHost.transferred(cellular, "Download") - startDown).coerceAtLeast(0)
+            val sent = (TransferHost.transferred(cellular, "Upload") - startUp).coerceAtLeast(0)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (lastReport == 0L || now - lastReport >= 5_000L || !updateNotice) {
+                lastReport = now
+                updateEstimatedNetworkBytes(params, down, up)
+                updateTransferredNetworkBytes(params, received, sent)
+                TransferHost.jobEvent("uidt-progress",
+                    "job=$id remainingDown=$down remainingUp=$up transferredDown=$received transferredUp=$sent")
+            }
+            if (updateNotice) setNotification(params, notice, TransferHost.notification(), JOB_END_NOTIFICATION_POLICY_REMOVE)
+        }
+        TransferHost.observeJob(id) { report(true) }
+        TransferHost.begin(this, "job:$id", cellular) { retry ->
+            report(false)
+            TransferHost.observeJob(id, null)
+            TransferHost.jobEvent("uidt-finished", "job=$id retry=$retry")
+            jobFinished(params, retry)
+        }
         return true
     }
+
+    override fun onNetworkChanged(params: JobParameters) {
+        TransferHost.jobNetworkChanged(params.jobId, params.network != null)
+    }
+
     override fun onStopJob(params: JobParameters): Boolean {
-        // Returning true preserves the UIDT request after network/system stop.
-        TransferHost.stop("job:${params.jobId}", params.extras.getBoolean("cellular"), "stopReason:${params.stopReason}")
-        return true
+        val id = params.jobId
+        val reason = params.stopReason
+        TransferHost.observeJob(id, null)
+        TransferHost.stop("job:$id", params.extras.getBoolean("cellular"), "stopReason:$reason",
+            userStopped = reason == JobParameters.STOP_REASON_USER)
+        return reason != JobParameters.STOP_REASON_USER && reason != JobParameters.STOP_REASON_CANCELLED_BY_APP
+    }
+}
+
+/** A visible, explicit transfer may fall back if the platform rejects UIDT. */
+class TransferFallbackService : Service() {
+    private val active = mutableSetOf<Boolean>()
+    private var latestStartId = 0
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
+        val cellular = intent?.getBooleanExtra("cellular", false) ?: false
+        if (Build.VERSION.SDK_INT < 34 || !TransferHost.claimFallback(cellular)) {
+            if (active.isEmpty()) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        try {
+            startForeground(TransferHost.NOTIFICATION, TransferHost.notification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } catch (_: IllegalStateException) {
+            TransferHost.fallbackFailed(cellular)
+            if (active.isEmpty()) stopSelf(startId)
+            return START_NOT_STICKY
+        } catch (_: SecurityException) {
+            TransferHost.fallbackFailed(cellular)
+            if (active.isEmpty()) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        active.add(cellular)
+        TransferHost.jobEvent("fgs", "fallback policyCellular=$cellular promoted=true")
+        TransferHost.begin(this, "fallback:$cellular", cellular) {
+            active.remove(cellular)
+            TransferHost.jobEvent("fgs", "fallback policyCellular=$cellular finished=true")
+            if (active.isEmpty()) stopSelf(latestStartId)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        release("fgs_timeout")
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        release("fgs_destroyed")
+        super.onDestroy()
+    }
+
+    private fun release(reason: String) {
+        active.toList().forEach { cellular ->
+            TransferHost.stop("fallback:$cellular", cellular, reason)
+        }
+        active.clear()
     }
 }
 
 class TransferWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         TransferHost.initialize(applicationContext)
-        setForeground(ForegroundInfo(TransferHost.NOTIFICATION, TransferHost.notification(),
-            if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0))
+        // A persisted compatibility worker may survive an OS upgrade.
+        if (Build.VERSION.SDK_INT >= 34) return Result.success()
+        try {
+            setForeground(ForegroundInfo(TransferHost.NOTIFICATION, TransferHost.notification(),
+                if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0))
+        } catch (_: IllegalStateException) {
+            TransferHost.jobEvent("fgs", "work=$id promotionDenied=true retry=true")
+            return Result.retry()
+        } catch (_: SecurityException) {
+            TransferHost.jobEvent("fgs", "work=$id permissionDenied=true")
+            return Result.failure()
+        }
         return suspendCancellableCoroutine { continuation ->
             Handler(Looper.getMainLooper()).post {
+                if (!continuation.isActive) return@post
+                TransferHost.jobEvent("fgs", "work=$id promoted=true")
                 TransferHost.begin(applicationContext, "work:$id", inputData.getBoolean("cellular", false)) { retry ->
+                    TransferHost.jobEvent("fgs", "work=$id finished=true retry=$retry")
                     if (continuation.isActive) continuation.resume(if (retry) Result.retry() else Result.success())
                 }
             }
@@ -701,7 +946,14 @@ class TransferNotificationReceiver : BroadcastReceiver() {
             "imagefind.cancelTransfers" -> "cancelAll"
             else -> return
         }
-        TransferHost.notificationCommand(context, action)
+        val pending = goAsync()
+        var completed = false
+        TransferHost.notificationCommand(context, action) {
+            if (!completed) {
+                completed = true
+                pending.finish()
+            }
+        }
     }
 }
 
@@ -709,27 +961,44 @@ class TransferNotificationReceiver : BroadcastReceiver() {
 /** Pre-14 network constraints without INTERNET/VALIDATED. Execution is still
  * delegated to the foreground WorkManager worker, including after reboot. */
 class TransferNetworkWakeService : JobService() {
-    private var pending: androidx.lifecycle.LiveData<androidx.work.Operation.State>? = null
-    private var observer: androidx.lifecycle.Observer<androidx.work.Operation.State>? = null
+    private val observers = mutableMapOf<Int, Pair<
+        androidx.lifecycle.LiveData<androidx.work.Operation.State>,
+        androidx.lifecycle.Observer<androidx.work.Operation.State>>>()
 
-    private fun clear() {
-        observer?.let { pending?.removeObserver(it) }
-        observer = null; pending = null
+    private fun clear(jobId: Int) {
+        observers.remove(jobId)?.let { (state, observer) -> state.removeObserver(observer) }
     }
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (Build.VERSION.SDK_INT >= 34) return false
         TransferHost.initialize(this)
-        val operation = TransferHost.enqueueLegacy(params.extras.getBoolean("cellular"), true)
-        pending = operation.state
-        observer = androidx.lifecycle.Observer { state ->
-            if (state is androidx.work.Operation.State.SUCCESS || state is androidx.work.Operation.State.FAILURE) {
-                clear()
-                jobFinished(params, state is androidx.work.Operation.State.FAILURE)
+        val id = params.jobId
+        clear(id)
+        val state = TransferHost.enqueueLegacy(params.extras.getBoolean("cellular")).state
+        val observer = androidx.lifecycle.Observer<androidx.work.Operation.State> { outcome ->
+            if (outcome is androidx.work.Operation.State.SUCCESS || outcome is androidx.work.Operation.State.FAILURE) {
+                val current = observers[id]
+                // Observe may deliver a terminal state synchronously.
+                Handler(Looper.getMainLooper()).post {
+                    if (current != null && observers[id] === current) {
+                        clear(id)
+                        jobFinished(params, outcome is androidx.work.Operation.State.FAILURE)
+                    }
+                }
             }
         }
-        pending!!.observeForever(observer!!)
+        observers[id] = state to observer
+        state.observeForever(observer)
         return true
     }
-    override fun onStopJob(params: JobParameters): Boolean { clear(); return true }
-    override fun onDestroy() { clear(); super.onDestroy() }
+
+    override fun onStopJob(params: JobParameters): Boolean {
+        clear(params.jobId)
+        return true
+    }
+
+    override fun onDestroy() {
+        observers.keys.toList().forEach(::clear)
+        super.onDestroy()
+    }
 }

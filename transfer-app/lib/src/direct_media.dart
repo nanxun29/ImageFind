@@ -128,7 +128,7 @@ class RcloneCryptParameters {
 typedef DirectManifestRefresher = Future<DirectAccessManifest> Function();
 
 class DirectCloudReader {
-  DirectCloudReader(this.manifest, this.refresh)
+  DirectCloudReader(this.manifest, this.refresh, {this.onPayloadBytes})
     : _dio = Dio(
         BaseOptions(
           connectTimeout: const Duration(seconds: 15),
@@ -141,6 +141,7 @@ class DirectCloudReader {
 
   DirectAccessManifest manifest;
   final DirectManifestRefresher refresh;
+  final void Function(int)? onPayloadBytes;
   final Dio _dio;
   Future<DirectAccessManifest>? _refreshing;
   DirectAccessManifest? _refreshFrom;
@@ -227,6 +228,7 @@ class DirectCloudReader {
       final builder = BytesBuilder(copy: false);
       var received = 0;
       await for (final chunk in response.data!.stream) {
+        onPayloadBytes?.call(chunk.length);
         received += chunk.length;
         if (received > expected) {
           throw const DirectMediaException('云盘返回了超出请求范围的数据');
@@ -551,8 +553,13 @@ Future<void> downloadDirectMedia({
   required int offset,
   void Function(int received, int? total)? onProgress,
   UploadCancellationToken? cancelled,
+  void Function(int)? onPayloadBytes,
 }) async {
-  final reader = DirectCloudReader(manifest, refresh);
+  final reader = DirectCloudReader(
+    manifest,
+    refresh,
+    onPayloadBytes: onPayloadBytes,
+  );
   cancelled?.onCancel(reader.close);
   RcloneRangeDecryptor? decryptor;
   RandomAccessFile? output;

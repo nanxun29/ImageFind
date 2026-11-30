@@ -312,6 +312,8 @@ def main() -> None:
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--current-run", action="store_true",
                         help="Publish selected artifacts after their build jobs finish in this run")
+    parser.add_argument("--skip-openlist", action="store_true",
+                        help="Publish GitHub Releases without mirroring to OpenList")
     parser.add_argument("--products", nargs="+", choices=sorted(PRODUCTS))
     args = parser.parse_args()
     repository = os.environ["GITHUB_REPOSITORY"]
@@ -356,6 +358,9 @@ def main() -> None:
         if parts:
             github.upload(release, release_part_files(parts, work / "part-assets",
                                                       f"{software}-{platform}-{architecture}-"))
+        if args.skip_openlist:
+            summary.append(f"- [{software} {platform}/{architecture}]({release['html_url']})\n")
+            continue
         remote = "/".join([os.environ.get("OPENLIST_ROOT", "/yidongpan/构建产物").rstrip("/"),
                            repository.split("/")[1], software, version, platform, architecture])
         public_assets = f"https://github.com/{repository}/releases/download/{release['tag_name']}/"

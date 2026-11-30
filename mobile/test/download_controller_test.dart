@@ -27,6 +27,7 @@ class DownloadApi extends ImageFindApi {
     DirectAccessManifest? directAccess,
     void Function(int, int?)? onProgress,
     UploadCancellationToken? cancelled,
+    void Function(int)? onPayloadBytes,
   }) async {
     routes.add(proxy);
     if (!proxy && failDirect) {

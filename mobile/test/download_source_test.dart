@@ -45,12 +45,15 @@ void main() {
         });
         final api = ImageFindApi(const FlutterSecureStorage())
           ..debugConfigure('http://127.0.0.1:${server.port}');
+        var transferred = 0;
         await api.downloadVideoToFile(
           video: const VideoRecord(id: 'v', title: 'v', durationMs: 0),
           partialPath: partial.path,
           offset: 8,
           proxy: true,
+          onPayloadBytes: (bytes) => transferred += bytes,
         );
+        expect(transferred, changed ? 16 : 8);
         expect(await partial.readAsBytes(), source);
         expect(requests, changed ? ['bytes=8-', null] : ['bytes=8-']);
       },
