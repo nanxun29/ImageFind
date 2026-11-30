@@ -4266,6 +4266,60 @@ def delete_video_marker(
             raise HTTPException(404, "时间点不存在")
 
 
+class MediaDeletionTarget(BaseModel):
+    kind: Literal['video', 'collection', 'group']
+    id: str = Field(min_length=1, max_length=128)
+    collection_id: str | None = Field(default=None, max_length=128)
+
+
+class MediaDeletionBody(BaseModel):
+    targets: list[MediaDeletionTarget] = Field(min_length=1, max_length=500)
+    delete_videos: bool = False
+    delete_source: bool = False
+    revision: str | None = Field(default=None, max_length=64)
+    request_id: str | None = Field(default=None, min_length=8, max_length=128, pattern=r'^[A-Za-z0-9_-]+$')
+
+
+def _media_deletion_options(body: MediaDeletionBody):
+    if any(item.kind == 'group' and not item.collection_id for item in body.targets):
+        raise HTTPException(422, '分组必须指定所属合集')
+    options = body.model_dump()
+    options['targets'] = list({
+        (item['kind'], item['id'], item['collection_id']): item for item in options['targets']
+    }.values())
+    return options
+
+
+@router.post('/v1/media-deletions/preview')
+def preview_media_deletions(body: MediaDeletionBody, app: Annotated[Services, Depends(services)],
+                            _: Annotated[dict, Depends(require_auth)]):
+    try:
+        return app.media_deletions.preview(_media_deletion_options(body))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post('/v1/media-deletions', status_code=202)
+def start_media_deletions(body: MediaDeletionBody, app: Annotated[Services, Depends(services)],
+                          auth: Annotated[dict, Depends(require_auth)],
+                          idempotency_key: Annotated[str | None, Header()] = None):
+    try:
+        return app.media_deletions.start(_media_deletion_options(body), auth, idempotency_key or body.request_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.get('/v1/media-deletions/{job_id}')
+def media_deletion_status(job_id: str, app: Annotated[Services, Depends(services)],
+                          _: Annotated[dict, Depends(require_auth)]):
+    try:
+        return app.media_deletions.status(job_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.delete("/v1/videos/{video_id}")
 def delete_video(
     video_id: str,

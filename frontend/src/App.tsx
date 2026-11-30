@@ -1,3 +1,5 @@
+import {clientDownloads,forgetClientDownload} from './clientDownloads';
+import {MediaDeletionHost,openMediaDeletion} from './components/MediaDeletionDialog';
 import {ImageViewer} from "./components/ImageViewer";
 import {isImageMedia,isSupportedMediaFile,MEDIA_UPLOAD_ACCEPT} from "./media";
 import { playbackState, savePlayback } from "./playbackResume";
@@ -352,7 +354,7 @@ function AvatarMark({profile,className="",loading=false}:{profile:Profile|null;c
 }
 
 function jobLabel(kind:string){
-  return ({suggest_duplicates:"重复内容检查",set_video_cover:"设置视频封面",index_video:"解析视频资料",scan_source:"扫描媒体库",refresh_path:"刷新上传文件",install_models:"安装 AI 模型",prepare_ai_runtime:"修复 AI 运行环境",suggest_tags:"生成标签建议",transfer_upload:"传输上传文件",server_directory_upload:"服务端目录上传",aria2_download:"后台下载"} as Record<string,string>)[kind]||kind.replaceAll("_"," ");
+  return ({media_delete:"删除媒体与合集",suggest_duplicates:"重复内容检查",set_video_cover:"设置视频封面",index_video:"解析视频资料",scan_source:"扫描媒体库",refresh_path:"刷新上传文件",install_models:"安装 AI 模型",prepare_ai_runtime:"修复 AI 运行环境",suggest_tags:"生成标签建议",transfer_upload:"传输上传文件",server_directory_upload:"服务端目录上传",aria2_download:"后台下载"} as Record<string,string>)[kind]||kind.replaceAll("_"," ");
 }
 
 const jobLaneLabels:Record<JobLane,string>={ai:"AI 识别",transfer:"上传转存",download:"后台下载",scan:"来源扫描"};
@@ -762,7 +764,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   useEffect(()=>{setLocked(false);setUnlockVisible(true)},[video.id]);
   useEffect(()=>{if(!locked||!unlockVisible)return;const timer=window.setTimeout(()=>setUnlockVisible(false),4000);return()=>window.clearTimeout(timer)},[locked,unlockVisible]);
   const [collectionOpen,setCollectionOpen]=useState(false);const [coverOpen,setCoverOpen]=useState(false);
-  const [deleting,setDeleting]=useState(false);const [deleteError,setDeleteError]=useState("");
+  const [deleting]=useState(false);const [deleteError,setDeleteError]=useState("");
   const [markers,setMarkers]=useState<VideoMarker[]>([]);const [markersLoading,setMarkersLoading]=useState(true);const [markerError,setMarkerError]=useState("");const [markersOpen,setMarkersOpen]=useState(false);const [directoryOpen,setDirectoryOpen]=useState(false);const [collectionDetail,setCollectionDetail]=useState<CollectionDetail|null>(null);const [collectionError,setCollectionError]=useState('');const [collectionRevision,setCollectionRevision]=useState(0);
   const [playing,setPlaying]=useState(false);const [currentTime,setCurrentTime]=useState(0);const [duration,setDuration]=useState(Math.max(0,(video.duration_ms||0)/1000));const [controlsVisible,setControlsVisible]=useState(true);const [muted,setMuted]=useState(false);const [volume,setVolume]=useState(1);const [rate,setRate]=useState(1);const [rateMenu,setRateMenu]=useState(false);const [gesture,setGesture]=useState("");
   const [route,setRoute]=useState<'direct'|'proxy'>(()=>!['direct','encrypted'].includes(video.source_mode||'')||localStorage.getItem('imagefind:playback-route')==='proxy'?'proxy':'direct');
@@ -1115,36 +1117,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   async function deleteMarker(marker:VideoMarker){if(!await appConfirm("删除时间点",`${marker.title||formatTime(marker.position_ms)} 将从当前视频中移除。`,true))return;try{await api(`/videos/${video.id}/markers/${marker.id}`,{method:"DELETE"});setMarkers(current=>current.filter(item=>item.id!==marker.id))}catch(reason){setMarkerError((reason as Error).message)}}
   function jumpMarker(marker:VideoMarker){seekTo(marker.position_ms/1000);void element.current?.play().catch(()=>{});showControls()}
   async function deleteVideo(){
-    const deleteSource=await appChoice(
-      `删除“${displayTitle}”`,
-      "你可以同时把源文件移入 ImageFind 回收站，也可以只从媒体库移除。仅移除时会清理任务、封面和 AI 索引，并阻止扫描再次自动加入。",
-      "移入回收站",
-      "仅移出媒体库",
-      true,
-    );
-    if(deleteSource===null)return;
-    const confirmed=await appConfirm(
-      deleteSource?"确认移入回收站":"确认仅移出媒体库",
-      deleteSource
-        ?"源文件会移入 ImageFind 回收站，同时清理封面、预览和 AI 索引；到期前可恢复。"
-        :"源文件保持不变，但该路径会被标记为已移除，后续扫描不会让它重新出现。",
-      true,
-    );
-    if(!confirmed)return;
-    setDeleting(true);setDeleteError("");
-    const remove=async(withSource:boolean)=>api<{cancelled_jobs:number;source_deleted:boolean}>(`/videos/${video.id}?delete_source=${withSource}`,{method:"DELETE"});
-    try{
-      let result;
-      try{result=await remove(deleteSource)}catch(reason){
-        if(!deleteSource)throw reason;
-        const fallback=await appConfirm("源文件处理失败",`${(reason as Error).message}。是否改为仅从媒体库移除？源文件不会被改动。`,true);
-        if(!fallback)throw reason;
-        result=await remove(false);
-      }
-      element.current?.pause();
-      toast(`${result.source_deleted?"视频已移入回收站":"视频已从媒体库移除"}，索引与缓存已清理${result.cancelled_jobs?`，取消 ${result.cancelled_jobs} 个任务`:""}`);
-      await onDeleted();
-    }catch(reason){setDeleteError((reason as Error).message)}finally{setDeleting(false)}
+    openMediaDeletion([{kind:'video',id:video.id}],()=>{element.current?.pause();void onDeleted()});
   }
   function saveProgress(completed=false,keepalive=false){
     if(completed)playbackDone.current=true;
@@ -1803,7 +1776,7 @@ function TransferDetail({kind,task,target,statusText,onClose,onPlay,onTasks}:{ki
   </Sheet>;
 }
 
-function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, filters, reload, onPage, onUpdate, onUpload, onTasks, queue, onQueuePause, onQueueResume, onQueueRetry, onQueueCancel, onQueueAttach, onPlay }: { onPlay:(id:string)=>void;uploads: UploadTask[];uploadPage:UploadPage;downloads:DownloadTask[];onDownloads:(items:DownloadTask[])=>void;sources:Source[];filters:UploadFilters;reload: () => Promise<unknown>;onPage:(page:number,filters?:UploadFilters)=>Promise<unknown>;onUpdate:(ids:string[],action:"cancel"|"retry"|"discard")=>void;onUpload:()=>void;onTasks:()=>void;queue:QueueEntry[];onQueuePause:(id:string)=>void;onQueueResume:(id:string)=>void;onQueueRetry:(id:string)=>void;onQueueCancel:(id:string)=>void;onQueueAttach:(id:string,file:File)=>Promise<{ok:boolean;error?:string}> }) {
+function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, filters, reload, onPage, onUpdate, onUpload, onTasks, queue, onQueuePause, onQueueResume, onQueueRetry, onQueueCancel, onQueueAttach, onPlay, serverTasks=false }: { serverTasks?:boolean; onPlay:(id:string)=>void;uploads: UploadTask[];uploadPage:UploadPage;downloads:DownloadTask[];onDownloads:(items:DownloadTask[])=>void;sources:Source[];filters:UploadFilters;reload: () => Promise<unknown>;onPage:(page:number,filters?:UploadFilters)=>Promise<unknown>;onUpdate:(ids:string[],action:"cancel"|"retry"|"discard")=>void;onUpload:()=>void;onTasks:()=>void;queue:QueueEntry[];onQueuePause:(id:string)=>void;onQueueResume:(id:string)=>void;onQueueRetry:(id:string)=>void;onQueueCancel:(id:string)=>void;onQueueAttach:(id:string,file:File)=>Promise<{ok:boolean;error?:string}> }) {
   const isMobile=useIsMobile();const [mobilePanel,setMobilePanel]=useMobilePanel();
   const visiblePage=uploadPage;
   const visibleUploads=uploads.filter(task=>!queue.some(entry=>entry.serverId===task.id&&LOCAL_QUEUE_STATUSES.includes(entry.status))).map(task=>({...task,can_retry:task.can_retry??task.status==="failed",can_cancel:task.can_cancel??!["completed","cancelled","indexing"].includes(task.status)}));
@@ -1824,15 +1797,16 @@ function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, fil
   const [proxyTask,setProxyTask]=useState<DownloadTask|null>(null);
   const [tab,setTab]=useState<"all"|"uploads"|"downloads">("all");const [moreFilters,setMoreFilters]=useState(false);const [paging,setPaging]=useState(false);const [runtime,setRuntime]=useState<{available:boolean;running:boolean}|null>(null);const [runtimeLoad,setRuntimeLoad]=useState<LoadStatus>(idleLoad());const [showAdd,setShowAdd]=useState(false);const [url,setUrl]=useState("");const [sourceId,setSourceId]=useState("");const [relativePath,setRelativePath]=useState("");const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [queryDraft,setQueryDraft]=useState(filters.query);const [selected,setSelected]=useState<Set<string>>(new Set());const [selectMode,setSelectMode]=useState(false);const [rowMenu,setRowMenu]=useState<Set<string>>(new Set());const [taskBusy,setTaskBusy]=useState<Set<string>>(new Set());const [purgeOpen,setPurgeOpen]=useState(false);const [lastPurge,setLastPurge]=useState<{freed:number;removed:number}|null>(null);const torrentInput=useRef<HTMLInputElement>(null);
   const writable=useMemo(()=>sources.filter(source=>source.config.writable||source.config.driver==="alist"||source.config.storage_backend==="openlist_native"),[sources]);
-  const loadDownloads=useCallback(async()=>{setRuntimeLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{const [items,state]=await Promise.all([api<DownloadTask[]>("/downloads"),api<{available:boolean;running:boolean}>("/downloads/runtime")]);onDownloads(items);setRuntime(state);setRuntimeLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setError(message);setRuntimeLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[onDownloads,setError,setRuntime,setRuntimeLoad]);
+  const loadDownloads=useCallback(async()=>{if(!serverTasks){onDownloads(await clientDownloads());setRuntimeLoad({phase:'ready',refreshing:false});return}setRuntimeLoad(current=>({phase:current.phase==="ready"?"ready":"loading",refreshing:current.phase==="ready"}));try{const [items,state]=await Promise.all([api<DownloadTask[]>("/downloads"),api<{available:boolean;running:boolean}>("/downloads/runtime")]);onDownloads(items);setRuntime(state);setRuntimeLoad({phase:"ready",refreshing:false})}catch(reason){const message=(reason as Error).message;setError(message);setRuntimeLoad(current=>current.phase==="ready"?{phase:"ready",refreshing:false,error:message}:{phase:"error",refreshing:false,error:message})}},[onDownloads,setError,setRuntime,setRuntimeLoad,serverTasks]);
   useEffect(()=>{if(tab==="uploads")return;void loadDownloads();const refresh=()=>{if(!document.hidden)void loadDownloads()};const timer=window.setInterval(refresh,1000);document.addEventListener("visibilitychange",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh)}},[tab,loadDownloads]);
   useEffect(()=>{if(!sourceId&&writable[0])setSourceId(writable[0].id)},[sourceId,writable]);
-  const labels: Record<string,string>={queued:"等待下载",downloading:"下载中",paused:"已暂停",completed:"下载完成",failed:"下载失败",cancelled:"已取消"};
-  function openDownloadDialog(){setDownloadProxy(defaultDownloadProxy);setError("");setShowAdd(true)}
+  const labels: Record<string,string>={handed_to_browser:"已交给浏览器（请在浏览器下载中查看结果）",interrupted:"页面已关闭，可重新发起下载",preparing:"正在准备",queued:"等待下载",downloading:"下载中",paused:"已暂停",completed:"下载完成",failed:"下载失败",cancelled:"已取消"};
+  useEffect(()=>{if(serverTasks&&sessionStorage.getItem('imagefind:open-server-download')==='1'){sessionStorage.removeItem('imagefind:open-server-download');setShowAdd(true)}},[serverTasks]);
+  function openDownloadDialog(){if(!serverTasks){sessionStorage.setItem('imagefind:open-server-download','1');onTasks();return}setDownloadProxy(defaultDownloadProxy);setError("");setShowAdd(true)}
   async function createDownload(event:FormEvent){event.preventDefault();if(!url.trim()||!sourceId)return;setBusy(true);setError("");try{await api("/downloads",{method:"POST",body:JSON.stringify({url:url.trim(),source_id:sourceId,relative_path:relativePath,proxy:downloadProxy})});setUrl("");setShowAdd(false);await loadDownloads()}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}}
   async function createTorrent(file?:File){if(!file||!sourceId)return;setBusy(true);setError("");try{const form=new FormData();form.append("file",file);form.append("source_id",sourceId);form.append("relative_path",relativePath);form.append("proxy",JSON.stringify(downloadProxy));await api("/downloads/torrent",{method:"POST",body:form});setShowAdd(false);await loadDownloads()}catch(reason){setError((reason as Error).message)}finally{setBusy(false);if(torrentInput.current)torrentInput.current.value=""}}
-  async function action(task:DownloadTask,name:"pause"|"resume"|"retry"){try{await api(`/downloads/${task.id}/${name}`,{method:"POST",body:"{}"});await loadDownloads()}catch(reason){setError((reason as Error).message)}}
-  async function removeDownload(task:DownloadTask){if(!await appConfirm(`移除“${task.display_name}”`,"未完成的暂存文件会一并删除；已写入媒体库的文件不会受影响。",true))return;await api(`/downloads/${task.id}`,{method:"DELETE"});await loadDownloads()}
+  async function action(task:DownloadTask,name:"pause"|"resume"|"retry"){try{if(!serverTasks){toast("请在原下载页面或浏览器下载中管理此任务");return;}await api(`/downloads/${task.id}/${name}`,{method:"POST",body:"{}"});await loadDownloads()}catch(reason){setError((reason as Error).message)}}
+  async function removeDownload(task:DownloadTask){if(!serverTasks){await forgetClientDownload(task.id);await loadDownloads();return}if(!await appConfirm(`移除“${task.display_name}”`,"未完成的暂存文件会一并删除；已写入媒体库的文件不会受影响。",true))return;await api(`/downloads/${task.id}`,{method:"DELETE"});await loadDownloads()}
   async function refreshUploadView(afterAction=false){
     const result=await reload();
     if(result!==undefined)setError(current=>current.includes("列表刷新失败")?"":current);
@@ -1849,6 +1823,7 @@ function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, fil
     if(taskBusy.has(task.id))return;
     const title=task.title?.trim()||cleanMediaTitle(task.filename);
     if(action==="cancel"&&!await appConfirm(`取消“${title}”`,"任务会停止，但恢复副本会保留，之后仍可重试。",true))return;
+    if(action==="discard"&&!serverTasks){if(!await appConfirm(`清理“${title}”的本地记录`,"保留媒体文件和服务器处理任务。",true))return;await uploadQueue.forgetServerRecords([task.id]);reconcileAction([task.id],action);await refreshUploadView(true);return}
     if(action==="discard"&&!await appConfirm(`删除“${title}”及恢复副本`,"这会永久删除上传暂存和任务记录，无法撤销。",true))return;
     setTaskBusy(current=>new Set(current).add(task.id));setError("");
     try{await api(action==="discard"?`/uploads/${task.id}/recovery`:action==="retry"?`/uploads/${task.id}/retry`:`/uploads/${task.id}`,{method:action==="retry"?"POST":"DELETE",body:action==="retry"?"{}":undefined});reconcileAction([task.id],action);await refreshUploadView(true)}catch(reason){setError((reason as Error).message)}finally{setTaskBusy(current=>{const next=new Set(current);next.delete(task.id);return next})}
@@ -1856,6 +1831,7 @@ function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, fil
   async function bulkAction(action:"cancel"|"retry"|"discard"){
     const ids=[...selected].filter(id=>{const task=visibleUploads.find(item=>item.id===id);return action==="cancel"?task?.can_cancel:action==="retry"?task?.can_retry:task?.can_discard});
     if(!ids.length)return;
+    if(action==="discard"&&!serverTasks){if(!await appConfirm(`清理 ${ids.length} 条本地记录`,"保留媒体文件和服务器处理任务。",true))return;await uploadQueue.forgetServerRecords(ids);reconcileAction(ids,action);await refreshUploadView(true);return}
     if(action==="cancel"&&!await appConfirm(`取消 ${ids.length} 个上传任务`,"任务会停止，所有可恢复副本都会保留。",true))return;
     if(action==="discard"&&!await appConfirm(`删除所选 ${ids.length} 条记录及恢复副本`,"这会永久删除上传暂存和任务记录，无法撤销；已写入媒体库的文件不受影响。",true))return;
     setBusy(true);setError("");try{const response=await api<{results:Array<{id:string;ok:boolean;error?:string}>}>("/uploads/bulk-actions",{method:"POST",body:JSON.stringify({upload_ids:ids,action})});const failures=response.results.filter(item=>!item.ok);if(failures.length)setError(`${response.results.length-failures.length} 条成功，${failures.length} 条失败：${failures[0].error||"状态不允许"}`);else toast(action==="discard"?`已删除 ${response.results.length} 条上传记录`:`已提交 ${response.results.length} 条${action==="cancel"?"取消":"重试"}`);reconcileAction(response.results.filter(item=>item.ok).map(item=>item.id),action);await refreshUploadView(true)}catch(reason){setError((reason as Error).message)}finally{setBusy(false)}
@@ -1972,7 +1948,7 @@ function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, fil
   // 来源·目标 / 时间 / 操作），因此「全部」标签下两类任务可以排在**同一张表**里。
   function renderDownloadTask(task:DownloadTask){
     const target=sources.find(source=>source.id===task.source_id);const tone=task.status==="failed"?"failed":task.status==="completed"?"ended":["queued","paused"].includes(task.status)?"waiting":"active";
-    const title=task.display_name;const menuOpen=rowMenu.has(task.id);const terminal=["completed","failed","cancelled"].includes(task.status);
+    const title=task.display_name;const menuOpen=rowMenu.has(task.id);const terminal=["completed","failed","cancelled","handed_to_browser","interrupted"].includes(task.status);
     const percent=terminal?null:["downloading","paused"].includes(task.status)||task.progress>0?Math.round(Math.max(0,Math.min(1,task.progress||0))*100):null;
     const primary=task.status==="downloading"?{key:"pause" as const,label:"暂停",name:"暂停下载"}:task.status==="paused"?{key:"resume" as const,label:"继续",name:"继续下载"}:task.status==="failed"?{key:"retry" as const,label:"重试",name:"重试下载"}:null;
     return <article className={`transfer-row lane-download ${tone}`} key={task.id} onClick={event=>{if((event.target as HTMLElement).closest("button,input,label,a,select"))return;openDetail("download",task.id,task)}}>
@@ -1985,14 +1961,14 @@ function UploadsPage({ uploads, uploadPage, downloads, onDownloads, sources, fil
       </span>
       <span className="cell-target"><Folder/><span>{target?[target.name,task.relative_path].filter(Boolean).join("/"):"—"}</span></span>
       <span className="cell-time">{relativeTime(task.created_at)}</span>
-      <span className="cell-actions"><button className="icon-button" aria-label="设置任务代理" title="设置任务代理（请先暂停）" disabled={!['paused','queued','failed'].includes(task.status)} onClick={()=>{setError("");setProxyTask(task);setDownloadProxy(task.proxy||defaultDownloadProxy)}}><Settings/></button>
+      <span className="cell-actions">{serverTasks&&<><button className="icon-button" aria-label="设置任务代理" title="设置任务代理（请先暂停）" disabled={!['paused','queued','failed'].includes(task.status)} onClick={()=>{setError("");setProxyTask(task);setDownloadProxy(task.proxy||defaultDownloadProxy)}}><Settings/></button>
         {primary&&<button type="button" className="primary" onClick={()=>void action(task,primary.key)} aria-label={`${primary.name} ${title}`}>{primary.key==="pause"?<Pause/>:primary.key==="resume"?<Play/>:<RefreshCw/>}{primary.label}</button>}
-        <span className="row-menu-wrap"><button type="button" className="icon-button" aria-expanded={menuOpen} aria-haspopup="menu" aria-label={`${title} 的更多操作`} onClick={()=>toggleRowMenu(task.id)}><MoreVertical/></button>{menuOpen&&<span className="row-more" role="menu"><button type="button" role="menuitem" className="danger-text" onClick={()=>{toggleRowMenu(task.id);void removeDownload(task)}}>取消并移除下载</button>{terminal&&<button type="button" role="menuitem" onClick={()=>{toggleRowMenu(task.id);void api(`/downloads/${task.id}/clear-history`,{method:'POST'}).then(loadDownloads).catch(reason=>setError((reason as Error).message))}}>清理记录（保留文件）</button>}</span>}</span>
+        </>}{!serverTasks&&<button className="secondary" onClick={()=>void removeDownload(task)}>清理本地记录</button>}{serverTasks&&<span className="row-menu-wrap"><button type="button" className="icon-button" aria-expanded={menuOpen} aria-haspopup="menu" aria-label={`${title} 的更多操作`} onClick={()=>toggleRowMenu(task.id)}><MoreVertical/></button>{menuOpen&&<span className="row-more" role="menu"><button type="button" role="menuitem" className="danger-text" onClick={()=>{toggleRowMenu(task.id);void removeDownload(task)}}>取消并移除下载</button>{terminal&&<button type="button" role="menuitem" onClick={()=>{toggleRowMenu(task.id);void api(`/downloads/${task.id}/clear-history`,{method:'POST'}).then(loadDownloads).catch(reason=>setError((reason as Error).message))}}>清理记录（保留文件）</button>}</span>}</span>}
       </span>
     </article>;
   }
 
-  return <div className="page transfer-center">{isMobile&&<button className="primary mobile-create-download" onClick={openDownloadDialog}><Download/>新建后台下载</button>}<PageHead title={PAGE_HEAD.uploads.title} subtitle={PAGE_HEAD.uploads.subtitle} back actions={<><button className="secondary" onClick={openDownloadDialog}><Download/>{PAGE_ACTIONS.newDownload}</button>{showUploads&&<button className="primary continue-upload" onClick={onUpload}><Upload/>{PAGE_ACTIONS.uploadVideo}</button>}</>}/>
+  return <div className="page transfer-center">{isMobile&&<button className="primary mobile-create-download" onClick={openDownloadDialog}><Download/>新建后台下载</button>}<PageHead title={serverTasks?"服务器传输任务":PAGE_HEAD.uploads.title} subtitle={serverTasks?"由 NAS 执行，不计入本机传输进度":"仅显示本浏览器的上传和下载记录"} back actions={<><button className="secondary" onClick={openDownloadDialog}><Download/>{PAGE_ACTIONS.newDownload}</button>{showUploads&&<button className="primary continue-upload" onClick={onUpload}><Upload/>{PAGE_ACTIONS.uploadVideo}</button>}</>}/>
     <ServerUploadBatches/>
     {purgeOpen&&<UploadPurgeDialog onClose={()=>setPurgeOpen(false)} onDone={async(freed,removed)=>{setLastPurge({freed,removed});setSelected(new Set());toast(`已删除 ${removed} 条记录，释放 ${formatSize(freed)}`);setRowMenu(new Set());setDetail(null);await refreshUploadView(true)}}/>}
     {lastPurge&&<p className="status-line purge-result" role="status"><CheckCircle2/>上次清理删除 {lastPurge.removed} 条，实际释放 {formatSize(lastPurge.freed)}<button type="button" className="link-button" onClick={()=>setLastPurge(null)}>知道了</button></p>}
@@ -2164,9 +2140,8 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
     catch(reason){setError((reason as Error).message)}
   }
   async function dissolve(){
-    if(!detail||!await appConfirm(`解散“${detail.name}”`,`${detail.video_count} 项媒体会移出合集，但不会删除影片文件。`,true))return;
-    try{await api(`/collections/${detail.id}`,{method:"DELETE"});setDetail(null);await reload();onRoute({mode:"manage"},true);toast("合集已解散")}
-    catch(reason){setError((reason as Error).message)}
+    if(!detail)return;
+    openMediaDeletion([{kind:'collection',id:detail.id}],()=>{setDetail(null);void reload();onRoute({mode:'manage'},true)});
   }
   async function addSelected(){
     if(!detail||!selected.length)return;setBusy(true);
@@ -2196,9 +2171,8 @@ function CollectionsPage({collections,allVideos,groups,reload,onPlay,route,onRou
     catch(reason){setError((reason as Error).message)}
   }
   async function removeGroup(item:CollectionTreeItem){
-    if(!detail||!await appConfirm(`删除“${item.name}”`,"其中的媒体和子分组会提升到上一级，不会删除任何媒体。",true))return;
-    try{await api(`/collections/${detail.id}/groups/${item.id}`,{method:"DELETE"});await loadDetail(detail.id);toast("分组已删除，内容已提升")}
-    catch(reason){setError((reason as Error).message)}
+    if(!detail)return;
+    openMediaDeletion([{kind:'group',id:item.id,collection_id:detail.id}],()=>{void reload();void loadDetail(detail.id)});
   }
   async function moveItem(item:CollectionTreeItem,parentId:string|null,position:number){
     if(!detail)return;
@@ -2840,7 +2814,21 @@ function TaskGroupRow({kind,error,jobs,open,onToggle,retrying,cancelling,onRetry
   </details>;
 }
 
-function TaskCentrePage({onUploads,onSources}:{onUploads:()=>void;onSources:()=>void}){
+function ServerTransferCentre({sources,onUploads,onTasks}:{sources:Source[];onUploads:()=>void;onTasks:()=>void}){
+  const [open,setOpen]=useState(()=>sessionStorage.getItem('imagefind:open-server-download')==='1');
+  const [page,setPage]=useState<UploadPage>({items:[],status_items:[],active_count:0,failed_count:0,page:1,page_size:10,total:0,pages:1});
+  const [downloads,setDownloads]=useState<DownloadTask[]>([]);
+  const [filters,setFilters]=useState<UploadFilters>({status:"all",source_id:"",query:""});
+  const load=useCallback(async(next=1,filter:UploadFilters=filters)=>{
+    const params=new URLSearchParams({page:String(next),page_size:"10",status:filter.status,source_id:filter.source_id,query:filter.query});
+    setPage(normalizeUploadPage(await api<UploadPage>(`/uploads?${params}`),next));
+  },[filters]);
+  useEffect(()=>{void load().catch(reason=>toast((reason as Error).message,"error"))},[load]);
+  useEffect(()=>{if(!open)return;const timer=window.setInterval(()=>{if(!document.hidden)void load(page.page).catch(()=>{})},2000);return()=>window.clearInterval(timer)},[load,open,page.page]);
+  return <details className="server-transfers" open={open} onToggle={event=>setOpen(event.currentTarget.open)}><summary>服务器传输任务：离线下载与后台转存</summary><UploadsPage serverTasks sources={sources} uploads={page.items} uploadPage={page} downloads={downloads} onDownloads={setDownloads} filters={filters} reload={()=>load()} onPage={async(n,f)=>{if(f)setFilters(f);await load(n,f||filters)}} onUpdate={()=>void load()} onUpload={onUploads} onTasks={onTasks} queue={[]} onPlay={()=>{}} onQueuePause={()=>{}} onQueueResume={()=>{}} onQueueRetry={()=>{}} onQueueCancel={()=>{}} onQueueAttach={async()=>({ok:false})}/></details>;
+}
+
+function TaskCentrePage({onUploads,onSources,sources}:{onUploads:()=>void;onSources:()=>void;sources:Source[]}){
   const [mobilePanel,setMobilePanel]=useMobilePanel();
   const [moreFilters,setMoreFilters]=useState(false);
   const [jobData,setJobData]=useState<JobPage>({items:[],page:1,page_size:10,total:0,pages:1,retryable_failed_count:0});
@@ -3011,15 +2999,17 @@ function TaskCentrePage({onUploads,onSources}:{onUploads:()=>void;onSources:()=>
       <span className="task-search-total" role="status">{query?`「${query}」命中 ${jobData.total} 条`:`当前筛选共 ${jobData.total} 条`}</span>
     </form>);
   return <div className="page task-center">
+    <ServerTransferCentre sources={sources} onUploads={onUploads} onTasks={()=>document.querySelector('.task-queue-cards')?.scrollIntoView({block:'start'})}/>
+
     <PageHead title={PAGE_HEAD.tasks.title} subtitle={PAGE_HEAD.tasks.subtitle} back actions={<button className="secondary job-retry-all" disabled={retryingFailedJobs||!jobData.retryable_failed_count} onClick={()=>void retryFailedJobs()} title={jobData.retryable_failed_count?`${jobData.retryable_failed_count} 条可重试`:"没有可重试的失败任务"}>{retryingFailedJobs?<RefreshCw className="spin"/>:<RefreshCw/>}{retryingFailedJobs?"正在重试":PAGE_ACTIONS.retryFailed}</button>}/>
     <section className="resource-lanes task-queue-cards" aria-label="任务队列">
       {OWNED_JOB_LANES.map(([lane,label])=>{
-        const counts=queueSummary?.queues[lane];
+        const counts=queueSummary?.queues?.[lane];
         return <article key={lane}>
           <header><button type="button" className="link-button" onClick={()=>{setJobLane(lane);setJobStatus("moving");setSelected(new Set())}}>{label}</button></header>
           <p>进行中 {counts?.running??"—"} · 等待中 {counts?.queued??"—"}</p>
           {lane==="ai"&&<p>待补齐 {queueSummary?.pending_videos??"—"} 部影片</p>}
-          {lane==="ai"&&!!queueSummary?.unavailable_components.length&&<small>暂不可运行：{queueSummary.unavailable_components.map(name=>({visual:"画面语义",ocr:"OCR",faces:"人物识别"}[name]??name)).join("、")}</small>}
+          {lane==="ai"&&!!queueSummary?.unavailable_components?.length&&<small>暂不可运行：{queueSummary.unavailable_components.map(name=>({visual:"画面语义",ocr:"OCR",faces:"人物识别"}[name]??name)).join("、")}</small>}
           {!!counts?.failed&&<><button className="secondary" onClick={()=>{setJobLane(lane);setJobStatus("failed");setSelected(new Set())}}>失败 {counts.failed} 条</button><button className="secondary" disabled={queueAction} onClick={()=>void runQueueAction(lane)}>清除失败</button></>}
           {lane==="ai"&&<button className="secondary" disabled={queueAction||!queueSummary?.pending_videos} onClick={()=>void runQueueAction()}>仅处理缺失项</button>}
           {lane==="scan"&&<button className="secondary" onClick={onSources}>管理来源</button>}
@@ -3038,7 +3028,7 @@ function TaskCentrePage({onUploads,onSources}:{onUploads:()=>void;onSources:()=>
       <span className="push"/>
       {taskStatusSelect}
     </div>
-    {moreFilters&&<div className="task-more-panel">{queuePaused&&<div className="task-pause-banner" role="alert" data-queue-paused="true"><Pause/><div><strong>AI 与扫描已暂停 · {queuedOwned} 条排队中</strong><small>{pausedReason?`原因：${pausedReason}。`:"队列处于手动暂停状态。"}</small></div><button type="button" className="primary" onClick={()=>void resumeQueue()}><Play/>恢复</button></div>}{externalFailed>0&&<p className="task-context-note"><button className="link-button" onClick={onUploads}>在上传中心查看 {externalFailed} 条失败记录</button></p>}{taskSearchControls}<section className="lane-strip" aria-label="本页通道并发">
+    {moreFilters&&<div className="task-more-panel">{queuePaused&&<div className="task-pause-banner" role="alert" data-queue-paused="true"><Pause/><div><strong>AI 与扫描已暂停 · {queuedOwned} 条排队中</strong><small>{pausedReason?`原因：${pausedReason}。`:"队列处于手动暂停状态。"}</small></div><button type="button" className="primary" onClick={()=>void resumeQueue()}><Play/>恢复</button></div>}{externalFailed>0&&<p className="task-context-note"><button className="link-button" onClick={()=>{const panel=document.querySelector<HTMLDetailsElement>('.server-transfers');if(panel){panel.open=true;panel.scrollIntoView({block:'start'})}}}>查看 {externalFailed} 条服务器传输失败记录</button></p>}{taskSearchControls}<section className="lane-strip" aria-label="本页通道并发">
       {OWNED_JOB_LANES.map(([lane,label])=>{const value=resources?.lanes?.[lane];const note=value?.pressure_reason;const running=queuePaused?0:value?.running||0;return <article className={!queuePaused&&note?"paused":running?"running":"idle"} key={lane} title={note||undefined}><strong>{label}</strong><span>{`运行 ${running}`} · 排队 {value?.queued||0}</span>{queuePaused?<b className="quiet">已暂停</b>:note?<b>让行</b>:<b className="quiet">并发 {value?.limit||1}</b>}</article>})}
     </section><button type="button" className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw className={jobsLoad.refreshing?"spin":""}/>刷新任务列表</button></div>}
     {mobilePanel&&<Sheet title="筛选与管理" className="task-management-sheet" onClose={()=>setMobilePanel(false)}><div className="panel-controls">{taskStatusSelect}{taskSearchControls}{jobData.retryable_failed_count>0&&<button className="secondary job-retry-all" disabled={retryingFailedJobs} onClick={()=>void retryFailedJobs()}><RefreshCw/>重试失败任务 ({jobData.retryable_failed_count})</button>}<button className="secondary" disabled={jobsLoad.refreshing} onClick={()=>void Promise.all([loadJobs(jobData.page),loadCounts()])}><RefreshCw/>刷新任务</button></div></Sheet>}
@@ -3188,8 +3178,7 @@ export default function App() {
     if(nextFilters){uploadFiltersRef.current=nextFilters;setUploadFilters(nextFilters)}const filters=uploadFiltersRef.current;
     const requestSequence=++uploadRequestSequence.current;
     if(requestedPage!==undefined)uploadPageNumber.current=target;
-    const params=new URLSearchParams({page:String(target),page_size:"10",status:filters.status});if(filters.source_id)params.set("source_id",filters.source_id);if(filters.query)params.set("query",filters.query);
-    return runResource("uploads",()=>api<UploadPage|UploadTask[]>(`/uploads?${params}`,{cache:"no-store"}),value=>{
+    return runResource("uploads",()=>uploadQueue.clientRecords<UploadTask>().then(items=>{const status=(t:UploadTask)=>filters.status==="all"||(filters.status==="active"?["receiving","queued","transferring","indexing"].includes(t.status):t.status===filters.status);const filtered=items.filter(t=>status(t)&&(!filters.source_id||t.source_id===filters.source_id)&&(!filters.query||`${t.filename} ${t.title||""}`.toLowerCase().includes(filters.query.toLowerCase())));return {items:filtered.slice((target-1)*10,target*10),status_items:items,active_count:items.filter(t=>["receiving","queued","transferring","indexing"].includes(t.status)).length,failed_count:items.filter(t=>t.status==="failed").length,total:filtered.length,page:target,page_size:10,pages:Math.max(1,Math.ceil(filtered.length/10))}}),value=>{
       if(requestSequence!==uploadRequestSequence.current)return;
       const normalized=normalizeUploadPage(value,target);uploadPageNumber.current=normalized.page;setUploadPage(normalized);setUploads(normalized.status_items)
     },quiet);
@@ -3205,7 +3194,7 @@ export default function App() {
     });
     setUploads(update);
   };
-  const loadDownloads=useCallback((quiet=false)=>runResource("downloads",()=>api<DownloadTask[]>("/downloads"),setDownloads,quiet),[runResource]);
+  const loadDownloads=useCallback((quiet=false)=>runResource("downloads",()=>clientDownloads(),setDownloads,quiet),[runResource]);
   const loadGroups=useCallback((quiet=false)=>runResource("groups",()=>api<TagGroup[]>("/tag-groups"),setGroups,quiet),[runResource]);
   const loadPreferences=useCallback((quiet=false)=>runResource("preferences",()=>api<Preferences>("/preferences"),value=>{setPreferences(value);setMasked(value.mask_covers)},quiet),[runResource]);
   const loadActivity=useCallback((quiet=false)=>runResource("activity",()=>api<{items:ActivityItem[];unread:number}>("/activity?limit=40"),events=>{setActivity(events.items);setUnread(events.unread)},quiet),[runResource]);
@@ -3219,11 +3208,12 @@ export default function App() {
   // 应用级上传队列：启动一次领导权选举，订阅队列状态；切换账号时按「服务地址 + 用户」
   // 载入各自的队列，退出登录立即停止当前浏览器上传。
   useEffect(()=>startUploadQueue(),[]);
+  useEffect(()=>{const refresh=()=>void loadDownloads(true);window.addEventListener('imagefind-client-downloads-changed',refresh);return()=>window.removeEventListener('imagefind-client-downloads-changed',refresh)},[loadDownloads]);
   useEffect(()=>uploadQueue.subscribe(setQueueEntries),[]);
   useEffect(()=>{
     if(!authenticated){uploadQueue.stop();return}
-    void uploadQueue.setAccount(`${appBase}|${profile?.nickname||"default"}`);
-  },[authenticated,profile?.nickname]);
+    void uploadQueue.setAccount(`${appBase}|admin`,`${appBase}|${profile?.nickname||"default"}`).then(()=>Promise.all([loadUploads(true),loadDownloads(true)]));
+  },[authenticated,profile?.nickname,loadUploads,loadDownloads]);
   useEffect(()=>{
     if(!authenticated){setLiveEvents(false);return}
     let refreshTimer:number|undefined;const source=new EventSource(appUrl("/api/v1/events"),{withCredentials:true});
@@ -3619,7 +3609,7 @@ export default function App() {
       <RetainedPage active={page==="series"}><AsyncBoundary status={mergeLoadStatus(loadStatus.collections,loadStatus.videos,loadStatus.groups)} label="合集" onRetry={()=>void Promise.all([loadCollections(),loadVideos(),loadGroups()])}><CollectionsPage collections={collections} allVideos={videos} groups={groups} route={collectionRoute} onRoute={openCollectionRoute} reload={async()=>{await Promise.all([loadHome(true),loadCollections(),loadVideos()])}} onPlay={playFromList}/></AsyncBoundary></RetainedPage>
       {page==="tags"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.groups,loadStatus.videos)} label="分类与标签" onRetry={()=>void Promise.all([loadGroups(),loadVideos()])}><TagsPage groups={groups} videos={videos} reload={loadSecondary} onVideosChanged={()=>void Promise.all([loadHome(true),loadVideos()])} onBrowse={tagId=>{setSearchFilters(current=>({...current,tag_ids:tagId?[tagId]:[]}));navigate("library")}}/></AsyncBoundary>}
       {page==="actors"&&<ActorsPage reload={()=>{void loadSecondary();void loadHome(true);void loadVideos(true)}} onTasks={()=>navigate("tasks")} onPlay={playFromList}/>}
-      {page==="uploads"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.uploads,loadStatus.downloads,loadStatus.sources)} label="传输任务" onRetry={()=>void Promise.all([loadUploads(),loadDownloads(),loadSources()])}><UploadsPage onPlay={id=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video)).catch(reason=>toast((reason as Error).message,"error"))}} uploads={uploadPage.items} uploadPage={uploadPage} downloads={downloads} onDownloads={setDownloads} sources={sources} filters={uploadFilters} reload={()=>loadUploads()} onPage={(next,filters)=>loadUploads(false,next,filters)} onUpdate={updateUploadTasks} onUpload={()=>setUploadOpen(true)} onTasks={()=>navigate("tasks")} queue={queueEntries} onQueuePause={id=>void uploadQueue.pause(id)} onQueueResume={id=>void uploadQueue.resume(id)} onQueueRetry={id=>void uploadQueue.retry(id)} onQueueCancel={id=>void uploadQueue.cancel(id)} onQueueAttach={(id,file)=>uploadQueue.attachFile(id,file)}/></AsyncBoundary>} {page==="profile"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.profile,loadStatus.preferences)} label="个人中心" onRetry={()=>void Promise.all([loadProfile(),loadPreferences()])}><ProfilePage profile={profile} preferences={preferences} onPreferences={updatePreferences} onProfile={setProfile} onLogout={()=>{uploadQueue.stop();setAuthenticated(false);void check()}} onPlay={playFromList} onBrowse={()=>navigate("library")} masked={masked} accessMode={accessMode}/></AsyncBoundary>} {page==="tasks"&&<TaskCentrePage onUploads={()=>navigate("uploads")} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}}/>} {page==="settings"&&<SettingsPage onDuplicatePlay={(id,start)=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video,start)).catch(reason=>toast((reason as Error).message,"error"))}} onDuplicateChanged={()=>{void reloadAll()}} preferences={preferences} sources={sources} onPreferences={updatePreferences} reduceMotion={reduceMotion} onReduceMotion={setReduceMotion} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}} onTasks={()=>navigate("tasks")}/>}
+      {page==="uploads"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.uploads,loadStatus.downloads,loadStatus.sources)} label="传输任务" onRetry={()=>void Promise.all([loadUploads(),loadDownloads(),loadSources()])}><UploadsPage onPlay={id=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video)).catch(reason=>toast((reason as Error).message,"error"))}} uploads={uploadPage.items} uploadPage={uploadPage} downloads={downloads} onDownloads={setDownloads} sources={sources} filters={uploadFilters} reload={()=>loadUploads()} onPage={(next,filters)=>loadUploads(false,next,filters)} onUpdate={updateUploadTasks} onUpload={()=>setUploadOpen(true)} onTasks={()=>navigate("tasks")} queue={queueEntries} onQueuePause={id=>void uploadQueue.pause(id)} onQueueResume={id=>void uploadQueue.resume(id)} onQueueRetry={id=>void uploadQueue.retry(id)} onQueueCancel={id=>void uploadQueue.cancel(id)} onQueueAttach={(id,file)=>uploadQueue.attachFile(id,file)}/></AsyncBoundary>} {page==="profile"&&<AsyncBoundary status={mergeLoadStatus(loadStatus.profile,loadStatus.preferences)} label="个人中心" onRetry={()=>void Promise.all([loadProfile(),loadPreferences()])}><ProfilePage profile={profile} preferences={preferences} onPreferences={updatePreferences} onProfile={setProfile} onLogout={()=>{uploadQueue.stop();setAuthenticated(false);void check()}} onPlay={playFromList} onBrowse={()=>navigate("library")} masked={masked} accessMode={accessMode}/></AsyncBoundary>} {page==="tasks"&&<TaskCentrePage sources={sources} onUploads={()=>navigate("uploads")} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}}/>} {page==="settings"&&<SettingsPage onDuplicatePlay={(id,start)=>{void api<Video>(`/videos/${encodeURIComponent(id)}`).then(video=>play(video,start)).catch(reason=>toast((reason as Error).message,"error"))}} onDuplicateChanged={()=>{void reloadAll()}} preferences={preferences} sources={sources} onPreferences={updatePreferences} reduceMotion={reduceMotion} onReduceMotion={setReduceMotion} onSources={()=>{sessionStorage.setItem("imagefind:open-sources","1");navigate("library")}} onTasks={()=>navigate("tasks")}/>}
       {page==="player"&&!activeVideo&&<div className="page"><div className={error?"empty async-error":"loading"} role="status">{error?<><AlertCircle/><h3>无法读取视频</h3><p>{error}</p><button className="secondary" onClick={()=>window.history.back()}>返回</button></>:<><RefreshCw className="spin"/><p>正在读取视频…</p></>}</div></div>}
       {page==="player"&&activeVideo?.id===detailRefreshError?.id&&detailRefreshError&&<div className="error banner" role="alert">{detailRefreshError.message}<button className="secondary" disabled={detailRefreshing} onClick={()=>void refreshEditedVideo(detailRefreshError.id)}>重新读取详情</button></div>}
       {page==="player"&&activeVideo&&isImageMedia(activeVideo)&&<ImageViewer media={activeVideo} queue={playbackQueue.length?playbackQueue:videos} onBack={()=>window.history.back()} onOpen={next=>void play(next,undefined,false,playbackQueue)} onState={updateVideoState}/>}
@@ -3627,7 +3617,7 @@ export default function App() {
     </main>
     <UploadDialog open={uploadOpen} sources={sources} groups={groups} collections={collections} preferences={preferences} onPreferences={updatePreferences} onClose={()=>setUploadOpen(false)} onEnqueue={async(files,options)=>{const added=await uploadQueue.enqueue(files,options);void Promise.all([loadUploads(true,1),loadVideos(true)]);return added}} onCollectionsChanged={async()=>{await Promise.all([loadHome(true),loadCollections(true)])}}/>
     {editVideo&&<MetadataDialog video={editVideo} groups={groups} seriesOptions={collections.map(item=>item.name)} onClose={()=>setEditVideo(null)} onSaved={async()=>{await Promise.all([refreshEditedVideo(editVideo.id),loadHome(true),loadCollections()])}}/>}
-    <AppDialogHost/>
+    <AppDialogHost/><MediaDeletionHost/>
     <DialogAccessibility/><ToastHost/>
   </div>;
 }

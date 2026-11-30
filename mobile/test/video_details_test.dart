@@ -30,6 +30,7 @@ class DetailsApi extends ImageFindApi {
   String jobStatus = 'running';
   int previews = 0, submissions = 0, polls = 0;
   final deleted = <String>[];
+  final deletionOptions = <Map>[];
   final assignments = <String?>[];
   final raw = <String, dynamic>{
     'id': 'video',
@@ -52,6 +53,8 @@ class DetailsApi extends ImageFindApi {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+    if (path.startsWith('media-deletions/'))
+      return {'status': 'completed', 'completed': 1, 'failed': 0, 'items': []};
     if (path.startsWith('jobs/')) {
       polls++;
       if (failPoll) throw const ApiException('offline');
@@ -138,6 +141,23 @@ class DetailsApi extends ImageFindApi {
   }) async {
     submissions++;
     return {'job_id': 'job'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> postMap(String path, {Object? data}) async {
+    if (path == 'media-deletions/preview')
+      return {
+        'revision': 'rev',
+        'video_count': 1,
+        'organization_count': 0,
+        'protected_count': 0,
+      };
+    if (path == 'media-deletions') {
+      deletionOptions.add(Map.from(data as Map));
+      if (failDelete) throw const ApiException('delete failed');
+      return {'job_id': 'delete-job'};
+    }
+    return {};
   }
 
   @override
@@ -536,14 +556,22 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(CheckboxListTile));
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        false,
+      );
+      await tester.tap(find.text('预览影响范围'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('删除'));
+      await tester.tap(find.text('确认删除'));
       await tester.pumpAndSettle();
-      expect(api.deleted.single, 'videos/video?delete_source=false');
+      expect(api.deletionOptions.single['delete_source'], false);
       expect(find.textContaining('delete failed'), findsOneWidget);
       api.failDelete = false;
-      await tester.tap(find.text('删除'));
+      await tester.tap(find.text('预览影响范围'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭').last);
       await tester.pumpAndSettle();
       expect(find.byType(DeleteVideoDialog), findsNothing);
     },

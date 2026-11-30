@@ -1,3 +1,4 @@
+import '../media_deletion_dialog.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
@@ -372,75 +373,13 @@ class DeleteVideoDialog extends ConsumerStatefulWidget {
 }
 
 class _DeleteVideoDialogState extends ConsumerState<DeleteVideoDialog> {
-  bool deleteSource = true, busy = false;
-  String? error;
-  Future<void> _delete() async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      await ref
-          .read(apiProvider)
-          .delete('videos/${widget.videoId}?delete_source=$deleteSource');
-      if (mounted) {
-        showMessage(context, '视频删除操作已完成');
-        Navigator.pop(context, true);
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = '$e');
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: AlertDialog(
-      scrollable: true,
-      titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-      contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-      title: const Text('删除视频？'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(widget.title),
-            const SizedBox(height: 12),
-            const Text('将删除媒体库记录、识别结果和收藏时刻。本机离线缓存保留。'),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: deleteSource,
-              onChanged: busy
-                  ? null
-                  : (value) => setState(() => deleteSource = value!),
-              title: const Text('同时将服务器源文件移入回收站'),
-            ),
-            if (!deleteSource) const Text('保留源文件，并从媒体库隐藏该视频。'),
-            if (error != null)
-              Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-          onPressed: busy ? null : _delete,
-          child: Text(busy ? '删除中…' : '删除'),
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => MediaDeletionDialog(
+    targets: [
+      {'kind': 'video', 'id': widget.videoId},
+    ],
+    request: (method, path, data) => method == 'GET'
+        ? ref.read(apiProvider).getMap(path)
+        : ref.read(apiProvider).postMap(path, data: data),
   );
 }

@@ -33,6 +33,7 @@ from .inference import (
 )
 from .jobs import JobQueue
 from .media import MediaService
+from .media_deletions import MediaDeletions
 from .models import ModelManager
 from .openlist_native import OpenListNativeService
 from .playback_quality import PlaybackQualityService
@@ -134,6 +135,8 @@ class Services:
         self.deletions = VideoDeletionService(
             self.db, self.jobs, self.storage, self.vectors, self.preview, settings, self.remote_cache
         )
+        self.media_deletions = MediaDeletions(self)
+        self.jobs.register('media_delete', self.media_deletions.handle)
         self.scanner = Scanner(self.db, self.sources, self.jobs, self.vectors, self.openlist_native)
         self.indexer = Indexer(
             self.db,

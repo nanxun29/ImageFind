@@ -21,7 +21,6 @@ import '../transfer_policy.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../transfer_feed.dart';
-import '../server_downloads.dart';
 import '../transfer_cover.dart';
 import '../upload_cover_cache.dart';
 import '../transfer_tile.dart';
@@ -34,7 +33,13 @@ import '../widgets.dart';
 class WorkbenchScreen extends ConsumerWidget {
   const WorkbenchScreen({super.key});
   static const sections = [
-    _Section('transfers', '传输', '上传、服务器下载与离线内容', Icons.swap_vert_rounded),
+    _Section('transfers', '传输', '本机上传、下载与离线内容', Icons.swap_vert_rounded),
+    _Section(
+      'server-transfers',
+      '服务器传输',
+      'NAS 离线下载与后台转存',
+      Icons.cloud_sync_outlined,
+    ),
     _Section('files', '文件', '浏览媒体来源中的文件', Icons.folder_outlined),
     _Section('sources', '数据源', '本地目录、WebDAV 与 AList', Icons.dns_outlined),
     _Section('jobs', '后台任务', '扫描、索引和维护任务', Icons.schedule_rounded),
@@ -207,7 +212,7 @@ class _ManagementSectionScreenState
     if (widget.section == 'transfers') {
       Future.microtask(() {
         if (!mounted) return;
-        unawaited(ref.read(serverDownloadsProvider.notifier).refresh());
+
         unawaited(
           ref
               .read(offlineDownloadControllerProvider.notifier)
@@ -280,10 +285,9 @@ class _ManagementSectionScreenState
   );
 
   Widget _transferBody() {
-    final snapshot = ref.watch(serverDownloadsProvider);
     return TransferCenter(
-      serverDownloads: snapshot.items,
-      downloadError: snapshot.error,
+      serverDownloads: const [],
+      downloadError: null,
       onReload: _reload,
     );
   }
@@ -319,6 +323,8 @@ class _ManagementSectionScreenState
 
   Widget _body(BuildContext context, dynamic data) {
     if (widget.section == 'storage') return const StorageLocationsControls();
+    if (widget.section == 'server-transfers')
+      return const ServerTransfersPanel();
     if (widget.section == 'transfers') {
       final groups = asJsonMap(data);
       return TransferCenter(
@@ -410,8 +416,9 @@ class _ManagementSectionScreenState
       'online',
       'accepted',
     }.contains(status);
-    final title =
-        '${row['name'] ?? row['label'] ?? row['filename'] ?? row['display_name'] ?? row['message'] ?? row['kind'] ?? '项目'}';
+    final title = row['kind'] == 'media_delete'
+        ? '删除媒体与合集'
+        : '${row['name'] ?? row['label'] ?? row['filename'] ?? row['display_name'] ?? row['message'] ?? row['kind'] ?? '项目'}';
     final subtitle = _subtitle(row);
     return AppListTile(
       icon: _iconFor(widget.section, row),
@@ -504,9 +511,7 @@ class _ManagementSectionScreenState
 
   void _reload() {
     if (widget.section == 'transfers') {
-      unawaited(
-        ref.read(serverDownloadsProvider.notifier).refresh(force: true),
-      );
+      ref.read(transferFeedProvider.notifier).refreshNow();
     } else {
       setState(() => _future = _load());
     }
@@ -1092,8 +1097,6 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     final hiddenHistory =
         ref.watch(hiddenDownloadHistoryProvider).valueOrNull ?? <String>{};
     final downloads = <Map<String, dynamic>>[
-      for (final row in widget.serverDownloads)
-        {...row, 'type': 'nas_download'},
       for (final item in offline)
         if (!hiddenHistory.contains(item.videoId))
           {
@@ -2070,18 +2073,6 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
   }
 
   Future<void> _discardServerUpload(String id) async {
-    final result = await ref
-        .read(apiProvider)
-        .postMap(
-          'uploads/bulk-actions',
-          data: {
-            'action': 'discard',
-            'upload_ids': [id],
-          },
-        );
-    for (final value in result['results'] as List? ?? const []) {
-      if (value['ok'] != true) throw ApiException('${value['error']}');
-    }
     await UploadCoverCache.remove(ref.read(apiProvider).serverRoot ?? '', id);
     if (AndroidTransferHost.supported) {
       await AndroidTransferHost.instance.command(
@@ -2090,7 +2081,9 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
       );
       return;
     }
-    await ref.read(offlineDatabaseProvider).clearLinkedUploadHistory(id);
+    await ref
+        .read(offlineDatabaseProvider)
+        .clearLinkedUploadHistory(id, server: ref.read(apiProvider).serverRoot);
     final engine = ref.read(deviceUploadProvider.notifier);
     for (final task
         in engine.tasks
@@ -2192,36 +2185,9 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     final errors = <String>[];
     var done = 0;
     try {
-      // Resolve all history pages before confirmation, rather than clearing only
-      // the currently filtered/visible page. Freeze the resulting identities.
-      final uploads = _allUploads.where((r) => r.isDevice).toList();
-      final byUploadId = <String, int>{
-        for (var i = 0; i < uploads.length; i++)
-          if (uploads[i].uploadId != null) uploads[i].uploadId!: i,
-      };
-      final api = ref.read(apiProvider);
-      var pageNumber = 1;
-      while (true) {
-        final page = await api.uploadPage(page: pageNumber, pageSize: 100);
-        if (!mounted) return;
-        final rows = mergeTransferRows(
-          deviceRows: const [],
-          serverItems: page.items,
-          serverStatusItems: const [],
-        );
-        for (final row in rows) {
-          final index = byUploadId[row.uploadId];
-          if (index == null) {
-            if (row.uploadId != null)
-              byUploadId[row.uploadId!] = uploads.length;
-            uploads.add(row);
-          } else if (!uploads[index].isDevice || uploads[index].received) {
-            uploads[index] = row;
-          }
-        }
-        if (pageNumber * 100 >= page.total || page.items.isEmpty) break;
-        pageNumber++;
-      }
+      // Freeze only this installation's complete local list. Never discover
+      // additional work from the global server list during a cleanup action.
+      final uploads = List<UploadRow>.from(_allUploads);
       bool matches(String status) =>
           scope == 'all' ||
           (scope == 'completed'
@@ -2534,3 +2500,136 @@ String _backupStatus(Map<String, dynamic> row) => switch (row['status']) {
   'queued' => '等待创建',
   _ => '${row['status'] ?? '状态未知'}',
 };
+
+class ServerTransfersPanel extends ConsumerStatefulWidget {
+  const ServerTransfersPanel({super.key});
+  @override
+  ConsumerState<ServerTransfersPanel> createState() =>
+      _ServerTransfersPanelState();
+}
+
+class _ServerTransfersPanelState extends ConsumerState<ServerTransfersPanel> {
+  int page = 1, pages = 1;
+  List<Map<String, dynamic>> uploads = [], downloads = [];
+  String? error;
+  Timer? timer;
+  bool loading = false;
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(load);
+    timer = Timer.periodic(const Duration(seconds: 8), (_) => load());
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    if (loading) return;
+    loading = true;
+    try {
+      final api = ref.read(apiProvider);
+      final values = await Future.wait([
+        api.getMap('uploads', query: {'page': page, 'page_size': 20}),
+        api.getList('downloads'),
+      ]);
+      if (!mounted) return;
+      final up = values[0] as Map<String, dynamic>;
+      setState(() {
+        uploads = asJsonList(up['items']);
+        pages = (up['pages'] as num?)?.toInt() ?? 1;
+        downloads = List<Map<String, dynamic>>.from(values[1] as List);
+        error = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    } finally {
+      loading = false;
+    }
+  }
+
+  Future<void> action(String path) async {
+    try {
+      await ref.read(apiProvider).postMap(path);
+      await load();
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.all(16),
+    children: [
+      const Text('这些任务由 NAS 执行，不计入本机传输列表和总进度。'),
+      if (error != null)
+        Text(
+          error!,
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      TextButton(onPressed: load, child: const Text('刷新服务器任务')),
+      const ListTile(title: Text('后台转存')),
+      for (final row in uploads)
+        ListTile(
+          title: Text('${row['filename']}'),
+          subtitle: Text(
+            '${row['status']} · ${row['message'] ?? row['error'] ?? ''}',
+          ),
+          trailing: row['status'] == 'failed'
+              ? TextButton(
+                  onPressed: () => action('uploads/${row['id']}/retry'),
+                  child: const Text('重试'),
+                )
+              : null,
+        ),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          TextButton(
+            onPressed: page > 1
+                ? () {
+                    setState(() => page--);
+                    load();
+                  }
+                : null,
+            child: const Text('上一页'),
+          ),
+          Text('$page / $pages'),
+          TextButton(
+            onPressed: page < pages
+                ? () {
+                    setState(() => page++);
+                    load();
+                  }
+                : null,
+            child: const Text('下一页'),
+          ),
+        ],
+      ),
+      const ListTile(title: Text('NAS 离线下载')),
+      for (final row in downloads)
+        ListTile(
+          title: Text('${row['display_name']}'),
+          subtitle: Text('${row['status']} · ${row['error'] ?? ''}'),
+          trailing: PopupMenuButton<String>(
+            onSelected: (v) => action('downloads/${row['id']}/$v'),
+            itemBuilder: (_) => [
+              if ({
+                'queued',
+                'downloading',
+                'transferring',
+              }.contains(row['status']))
+                const PopupMenuItem(value: 'pause', child: Text('暂停')),
+              if (row['status'] == 'paused')
+                const PopupMenuItem(value: 'resume', child: Text('恢复')),
+              if (row['status'] == 'failed')
+                const PopupMenuItem(value: 'retry', child: Text('重试')),
+            ],
+          ),
+        ),
+    ],
+  );
+}

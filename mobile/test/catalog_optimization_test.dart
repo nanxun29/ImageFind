@@ -78,6 +78,8 @@ class OptimizationApi extends ImageFindApi {
     String path, {
     Map<String, dynamic>? query,
   }) async {
+    if (path.startsWith('media-deletions/'))
+      return {'status': 'completed', 'completed': 1, 'failed': 0, 'items': []};
     if (path.startsWith('search-tasks/')) {
       final id = path.split('/')[1];
       if (!path.endsWith('/results')) return {'label': 'Search'};
@@ -154,6 +156,14 @@ class OptimizationApi extends ImageFindApi {
   @override
   Future<Map<String, dynamic>> postMap(String path, {Object? data}) async {
     writes.add((path, data));
+    if (path == 'media-deletions/preview')
+      return {
+        'revision': 'rev',
+        'video_count': 0,
+        'organization_count': 1,
+        'protected_count': 0,
+      };
+    if (path == 'media-deletions') return {'job_id': 'delete-job'};
     if (saveFails) throw const ApiException('save failed');
     if (path == 'search-tasks') {
       final body = data as Map;
@@ -410,10 +420,18 @@ void main() {
       await tester.tap(find.text('解散合集'));
       await tester.pumpAndSettle();
       expect(api.deleted, isEmpty);
-      expect(find.text('只解散合集和其中的组织关系，视频文件会保留。'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, '解散合集'));
+      expect(find.textContaining('默认保留视频'), findsOneWidget);
+      await tester.tap(find.text('预览影响范围'));
       await tester.pumpAndSettle();
-      expect(api.deleted, ['collections/c']);
+      await tester.tap(find.text('确认删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭').last);
+      await tester.pumpAndSettle();
+      expect(api.deleted, isEmpty);
+      expect(
+        api.writes.where((r) => r.$1 == 'media-deletions').single.$2,
+        containsPair('delete_videos', false),
+      );
       expect(find.text('library'), findsOneWidget);
       expect(find.byType(CollectionDetailScreen), findsNothing);
     },

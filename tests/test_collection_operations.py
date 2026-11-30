@@ -10,6 +10,8 @@ from imagefind.database import Database
 
 class UnitConnection(sqlite3.Connection):
     def execute(self, sql, parameters=()):
+        if 'pg_advisory_xact_lock' in sql:
+            return super().execute('SELECT 1')
         return super().execute(sql.replace(" FOR UPDATE", ""), parameters)
 
 

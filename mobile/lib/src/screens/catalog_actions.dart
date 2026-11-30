@@ -1,3 +1,4 @@
+import '../media_deletion_dialog.dart';
 import '../overlay_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -70,32 +71,11 @@ Future<void> showCollectionActions(
         ),
       );
     } else {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          scrollable: true,
-          titlePadding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          contentPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          title: const Text('解散合集？'),
-          content: const Text('只解散合集和其中的组织关系，视频文件会保留。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('解散合集'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true || !context.mounted) return;
-      await api.delete('collections/$id');
-      if (context.mounted) {
-        showMessage(context, '合集已解散，视频文件已保留');
-        if (context.canPop()) context.pop();
-      }
+      await showSystemMediaDeletion(context, api, [
+        {'kind': 'collection', 'id': id},
+      ]);
+      api.catalogMemory.clear();
+      if (context.mounted && context.canPop()) context.pop();
     }
   } catch (error) {
     if (context.mounted) showMessage(context, '$error', error: true);

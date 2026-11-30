@@ -45,6 +45,8 @@ String bytes(num size) {
 
 const statusLabels = {
   'enumerating': '读取所选目录',
+  'partial_failed': '部分文件失败，可重试失败项',
+  'waiting_space': '等待暂存空间',
   'file_waiting': '等待媒体入库与校验',
   'committing': '提交目标文件',
   'deleting_source': '删除已校验来源',
@@ -104,7 +106,8 @@ class _TransferHomeState extends State<TransferHome> {
       selectedSource = '',
       cloudRoot = '/',
       cloudRootName = '尚未选择目录';
-  int tab = 0;
+  int tab = 0, parallelFiles = 2;
+  Map<String, dynamic> totalProgress = {};
   bool busy = false, loadingFiles = false, cellular = false;
   String? notice, fileError;
   String cloudAccount = '';
@@ -119,6 +122,11 @@ class _TransferHomeState extends State<TransferHome> {
       if (!mounted) return;
       if (call.method == 'progress') {
         final snap = Map<String, dynamic>.from(call.arguments as Map);
+        totalProgress = Map<String, dynamic>.from(
+          snap['totalProgress'] as Map? ?? {},
+        );
+        parallelFiles =
+            (snap['parallelFiles'] as num?)?.toInt() ?? parallelFiles;
         setState(
           () => tasks = (snap['tasks'] as List? ?? [])
               .map((e) => Map<String, dynamic>.from(e as Map))
@@ -204,6 +212,10 @@ class _TransferHomeState extends State<TransferHome> {
     }
     try {
       final snapshot = await host.invokeMapMethod<String, dynamic>('snapshot');
+      totalProgress = Map<String, dynamic>.from(
+        snapshot?['totalProgress'] as Map? ?? {},
+      );
+      parallelFiles = (snapshot?['parallelFiles'] as num?)?.toInt() ?? 2;
       tasks = (snapshot?['tasks'] as List? ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
@@ -213,6 +225,8 @@ class _TransferHomeState extends State<TransferHome> {
     if (!mounted) return;
     // Local and network file management are available without a system login.
     setState(() {});
+    await host.invokeMethod<void>('bind', {});
+    await host.invokeMethod<void>('schedule');
     if (api.root.isNotEmpty) unawaited(validateConnections());
   }
 
@@ -1494,12 +1508,14 @@ class _TransferHomeState extends State<TransferHome> {
     final attention =
         {
           'failed',
+          'partial_failed',
           'paused',
           'login_required',
           'waiting_wifi',
           'offline',
         }.contains(task['status']) ||
-        task['organization_error'] != null;
+        task['organization_error'] != null ||
+        task['status'] == 'partial_failed';
     return filter == 'all' ||
         filter == 'done' && done && !attention ||
         filter == 'attention' && attention ||
@@ -1538,12 +1554,40 @@ class _TransferHomeState extends State<TransferHome> {
     for (final root in filtered) {
       visibleRows.add(root);
       if (expandedTaskGroups.contains(root['id']))
-        visibleRows.addAll(
-          children(root).where((t) => matchesTask(t, taskFilter)),
-        );
+        visibleRows.addAll(children(root));
     }
     return Column(
       children: [
+        if ((totalProgress['count'] as num? ?? 0) > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '本轮传输 · ${totalProgress['completed'] ?? 0}/${totalProgress['count']} 个文件 · ${totalProgress['failed'] ?? 0} 个失败',
+                ),
+                const SizedBox(height: 8),
+                LinearProgressIndicator(
+                  value: totalProgress['indeterminate'] == true
+                      ? null
+                      : (totalProgress['percent'] as num? ?? 0) / 100,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  transferByteLabel(
+                    totalProgress['doneBytes'] as num? ?? 0,
+                    totalProgress['indeterminate'] == true
+                        ? null
+                        : totalProgress['totalBytes'] as num?,
+                  ),
+                ),
+                Text(
+                  transferSpeedLabel(totalProgress['bytesPerSecond'] as num?),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
@@ -1850,10 +1894,18 @@ class _TransferHomeState extends State<TransferHome> {
                           'allowed': task['cellular'] != true,
                       },
                     );
-                    if (action == 'resume' || action == 'cellular')
+                    if (action == 'resume' ||
+                        action == 'cellular' ||
+                        action == 'retryFailed')
                       await host.invokeMethod<void>('schedule');
                   }),
                   itemBuilder: (_) => [
+                    if ((task['failed_children'] as num? ?? 0) > 0)
+                      const PopupMenuItem(
+                        value: 'retryFailed',
+                        child: Text('重试失败项'),
+                      ),
+
                     if (task['kind'] == 'archive' &&
                         {'failed', 'paused'}.contains(status))
                       const PopupMenuItem(
@@ -2195,6 +2247,23 @@ class _TransferHomeState extends State<TransferHome> {
           const SizedBox(height: 20),
         ],
       ),
+      DropdownButtonFormField<int>(
+        initialValue: parallelFiles,
+        decoration: const InputDecoration(
+          labelText: '同时传输文件数',
+          helperText: '上传和下载共享；文件夹父任务不占名额',
+        ),
+        items: [
+          for (var n = 1; n <= 6; n++)
+            DropdownMenuItem(value: n, child: Text('$n 个文件')),
+        ],
+        onChanged: (value) async {
+          if (value == null) return;
+          await command('setParallelFiles', extra: {'value': value});
+          if (mounted) setState(() => parallelFiles = value);
+        },
+      ),
+      const SizedBox(height: 16),
       SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('新任务允许移动数据'),

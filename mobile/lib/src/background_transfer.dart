@@ -217,7 +217,7 @@ class BackgroundTransfers {
               .toList()) {
         await uploads.clearHistory(task.key);
       }
-      await database.clearLinkedUploadHistory(uploadId);
+      await database.clearLinkedUploadHistory(uploadId, server: api.serverRoot);
       return;
     }
     if (action == 'clearHistory') {

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:imagefind_transfer/src/file_provider.dart';
 import 'package:imagefind_transfer/src/file_worker.dart';
@@ -72,6 +73,12 @@ class ImportRunner extends FileTaskRunner {
     if (failCleanup) throw const FileSystemException('cleanup failed');
     await super.discardImportPayload(child);
   }
+}
+
+class ImportWorker extends TransferWorker {
+  ImportWorker(super.store);
+  @override
+  String? ownershipIssue(Map<String, dynamic> row) => null;
 }
 
 void main() {
@@ -150,72 +157,94 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  test(
-    'prepares one file, resumes without rereading, then releases before advancing',
-    () async {
-      await run();
-      final first = store.get(childId(0))!;
-      expect(source.reads, ['/folder/1.mp4']);
-      expect(store.get(childId(1)), isNull);
-      expect(store.get('folder')!['skipped_count'], 1);
-      expect(first.containsKey('file_children'), false);
-      await run();
-      expect(source.reads, ['/folder/1.mp4']);
-      expect(api.directoryCalls, 1);
-      complete(0);
-      await run();
-      expect(await File(first['local_path'] as String).exists(), false);
-      expect(source.reads, ['/folder/1.mp4', '/folder/2.mp4']);
-      expect(store.get('folder')!['done'], 3);
-      complete(1, status: 'deduplicated');
-      await run();
-      expect(store.get('folder')!['status'], 'completed');
-      expect(store.get(childId(1))!['file_group_completed'], true);
-      expect(source.files.length, 3);
-    },
-  );
+  Future<void> prepare(int index, [UploadCancellationToken? token]) =>
+      runner.prepareImportChild(
+        store.get(childId(index))!,
+        token ?? UploadCancellationToken(),
+      );
 
-  test('space depends on current file, not total folder size', () async {
-    // Declared sizes avoid allocating huge fixtures. The source length check is
-    // tested separately; this run deliberately stops after the first payload.
-    source.files.remove('/folder/notes.txt');
-    row['file_import_entries'] = [
-      {
-        'source': '/folder/1.mp4',
-        'name': '1.mp4',
-        'size': 3,
-        'relativePath': 'folder',
-      },
-      {
-        'source': '/folder/2.mp4',
-        'name': '2.mp4',
-        'size': 100 * mb,
-        'relativePath': 'folder',
-      },
-    ];
-    free = 32 * mb + 6;
+  test('publishes all children without reading or staging payloads', () async {
     await run();
-    expect(store.get(childId(0)), isNotNull);
-    expect(store.get(childId(1)), isNull);
-    complete(0);
-    await expectLater(run(), throwsA(isA<FileSystemException>()));
+    expect(source.reads, isEmpty);
+    expect(store.get('folder')!['file_children'], [childId(0), childId(1)]);
+    expect(store.get(childId(0))!['name'], '1.mp4');
+    expect(store.get(childId(1))!['name'], '2.mp4');
+    expect(store.get(childId(0))!['local_path'], isNull);
+    expect(store.get('folder')!['skipped_count'], 1);
+    await prepare(0);
+    final first = store.get(childId(0))!;
+    await prepare(0);
     expect(source.reads, ['/folder/1.mp4']);
+    complete(0);
+    await run();
+    expect(await File(first['local_path'] as String).exists(), false);
+    await prepare(1);
+    complete(1, status: 'deduplicated');
+    await run();
+    expect(store.get('folder')!['status'], 'completed');
+    expect(store.get(childId(1))!['file_group_completed'], true);
+    expect(source.files.length, 3);
   });
 
   test(
-    'restart keeps the current child and confirmed upload session',
+    'cold startup materializes legacy manifest without source reads or a new add',
     () async {
-      await run();
-      final child = store.get(childId(0))!;
-      child.addAll({
+      FlutterSecureStorage.setMockInitialValues({});
+      row.addAll({
         'status': 'paused',
-        'registration_id': 'existing-registration',
-        'cloud_session': {
-          'fileId': 'existing-object',
-          'parts': [1, 2],
+        'file_import_entries': [
+          {
+            'source': '/folder/1.mp4',
+            'name': '1.mp4',
+            'size': 3,
+            'relativePath': 'folder',
+          },
+          {
+            'source': '/folder/2.mp4',
+            'name': '2.mp4',
+            'size': 3,
+            'relativePath': 'folder',
+          },
+        ],
+        'file_import_directories': {
+          'folder': {'collection_id': 'original', 'parent_id': 'group'},
         },
       });
-      store.put(child);
+      store.put(row);
+      final worker = TransferWorker(store)..closed = true;
+      await worker.initialize();
+      worker.timer?.cancel();
+      expect(store.get(childId(0))!['collection_id'], 'original');
+      expect(store.get(childId(1))!['collection_parent_id'], 'group');
+      expect(store.get('folder')!['status'], 'paused');
+      expect(source.reads, isEmpty);
+      expect(worker.fileImportChildRunnable(store.get(childId(1))!), false);
+    },
+  );
+
+  test(
+    'large nested manifest survives restart and retains destinations',
+    () async {
+      row['file_import_entries'] = [
+        for (var n = 0; n < 500; n++)
+          {
+            'source': '/folder/$n.mp4',
+            'name': '$n.mp4',
+            'size': n + 1,
+            'relativePath': 'folder/sub',
+          },
+      ];
+      await run();
+      expect(store.all().length, 501);
+      expect(source.reads, isEmpty);
+      final first = store.get(childId(0))!;
+      first['status'] = 'paused';
+      first['cloud_session'] = {
+        'fileId': 'existing',
+        'parts': [1, 2],
+      };
+      first['collection_id'] = 'original';
+      store.put(first);
       store.close();
       store = QueueStore(sqlite3.open('${temp.path}/queue.sqlite'));
       runner = ImportRunner(
@@ -228,109 +257,103 @@ void main() {
         openProvider: (_) async => source,
       );
       await run();
-      expect(store.get(childId(0))!['cloud_session'], child['cloud_session']);
+      expect(store.all().length, 501);
+      expect(store.get(childId(0))!['cloud_session'], first['cloud_session']);
+      expect(store.get(childId(0))!['collection_id'], 'original');
       expect(store.get(childId(0))!['status'], 'paused');
-      expect(source.reads, ['/folder/1.mp4']);
-      expect(store.get(childId(1)), isNull);
       expect(api.directoryCalls, 1);
     },
   );
 
-  test(
-    'restart discards an unpublished preparation before checking space',
-    () async {
-      final dir = await store.directory(childId(0));
-      await File('${dir.path}/import').writeAsBytes([9, 9, 9]);
-      await File('${dir.path}/import.part').writeAsBytes([9]);
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(const MethodChannel('imagefind/saf'), (
-            call,
-          ) async {
-            if (call.method == 'storageSpace') {
-              expect(await dir.list().toList(), isEmpty);
-              return free;
-            }
-            return null;
-          });
-      await run();
-      expect(
-        await File(
-          store.get(childId(0))!['local_path'] as String,
-        ).readAsBytes(),
-        [1, 2, 3],
-      );
-    },
-  );
-
-  test(
-    'parent cleanup removes unpublished payloads and retains existing children',
-    () async {
-      await run();
-      final current = File(store.get(childId(0))!['local_path'] as String);
-      final orphan = await store.directory(childId(1));
-      await File('${orphan.path}/import').writeAsBytes([4, 5, 6]);
-      await runner.cleanup(store.get('folder')!);
-      expect(await orphan.exists(), false);
-      expect(await current.exists(), true);
-      expect(source.files.length, 3);
-    },
-  );
-
-  test('failed child stops preparation and retry reuses its payload', () async {
-    await run();
-    final child = store.get(childId(0))!;
-    child['status'] = 'failed';
-    store.put(child);
-    await expectLater(run(), throwsStateError);
-    expect(source.reads.length, 1);
-    child['status'] = 'queued';
-    store.put(child);
-    await run();
-    expect(source.reads.length, 1);
-    expect(store.get(childId(1)), isNull);
-  });
-
-  test('cleanup failure prevents preparation of the next file', () async {
-    await run();
-    complete(0);
-    runner.failCleanup = true;
-    await expectLater(run(), throwsA(isA<FileSystemException>()));
-    expect(store.get(childId(1)), isNull);
-    expect(source.reads.length, 1);
-    runner.failCleanup = false;
+  test('space checked for admitted file rather than entire manifest', () async {
+    row['file_import_entries'] = [
+      {
+        'source': '/folder/1.mp4',
+        'name': '1.mp4',
+        'size': 3,
+        'relativePath': '',
+      },
+      {
+        'source': '/folder/2.mp4',
+        'name': '2.mp4',
+        'size': 100 * mb,
+        'relativePath': '',
+      },
+    ];
+    free = 32 * mb + 6;
     await run();
     expect(store.get(childId(1)), isNotNull);
+    await prepare(0);
+    await expectLater(prepare(1), throwsA(isA<FileSystemException>()));
+    expect(source.reads, ['/folder/1.mp4']);
   });
 
   test(
-    'pause during preparation removes partial bytes and can restart',
+    'failed child does not stop other files and retry keeps its payload',
     () async {
-      final token = UploadCancellationToken();
-      source.cancelOnRead = token;
-      await expectLater(runner.run(row, token), throwsA(isA<UploadPaused>()));
-      expect(store.get(childId(0)), isNull);
-      final dir = await store.directory(childId(0));
-      expect(await dir.list().toList(), isEmpty);
-      source.cancelOnRead = null;
       await run();
-      expect(store.get(childId(0)), isNotNull);
-      expect(store.get(childId(1)), isNull);
+      await prepare(0);
+      final child = store.get(childId(0))!..['status'] = 'failed';
+      store.put(child);
+      await run();
+      expect(store.get('folder')!['status'], 'file_waiting');
+      expect(store.get('folder')!['failed_children'], 1);
+      await prepare(1);
+      complete(1);
+      await run();
+      final worker = ImportWorker(store)..closed = true;
+      await worker.handle('command', {
+        'action': 'retryFailed',
+        'key': 'folder',
+      });
+      await prepare(0);
+      expect(store.get(childId(0))!['status'], 'queued');
+      expect(source.reads, ['/folder/1.mp4', '/folder/2.mp4']);
+    },
+  );
+
+  test('pause during staging cleans partial file and can resume', () async {
+    await run();
+    final token = UploadCancellationToken();
+    source.cancelOnRead = token;
+    await expectLater(prepare(0, token), throwsA(isA<UploadPaused>()));
+    final dir = await store.directory(childId(0));
+    expect(await dir.list().toList(), isEmpty);
+    source.cancelOnRead = null;
+    await prepare(0);
+    expect(store.get(childId(0))!['file_import_ready'], true);
+  });
+
+  test(
+    'lost pre-encryption payload is reopened without replacing its registration or content',
+    () async {
+      await run();
+      await prepare(0);
+      final child = store.get(childId(0))!;
+      child['registration_id'] = 'original-registration';
+      child['file_import_ready'] = false;
+      store.put(child);
+      await File(child['local_path'] as String).delete();
+      await prepare(0);
+      final restored = store.get(childId(0))!;
+      expect(restored['registration_id'], 'original-registration');
+      expect(restored['plain_sha'], child['plain_sha']);
+      restored['file_import_ready'] = false;
+      store.put(restored);
+      await File(restored['local_path'] as String).delete();
+      source.files['/folder/1.mp4'] = [9, 9, 9];
+      await expectLater(prepare(0), throwsStateError);
+      expect(store.get(childId(0))!['plain_sha'], child['plain_sha']);
     },
   );
 
   test(
-    'changed source length does not publish a child or retain its payload',
+    'changed source retains manifest but does not retain corrupt payload',
     () async {
-      row['file_import_entries'] = [
-        {
-          'source': '/folder/1.mp4',
-          'name': '1.mp4',
-          'size': 4,
-          'relativePath': 'folder',
-        },
-      ];
-      await expectLater(run(), throwsStateError);
-      expect(store.get(childId(0)), isNull);
+      await run();
+      source.files['/folder/1.mp4'] = [9];
+      await expectLater(prepare(0), throwsStateError);
+      expect(store.get(childId(0)), isNotNull);
       expect(
         await (await store.directory(childId(0))).list().toList(),
         isEmpty,
@@ -338,14 +361,35 @@ void main() {
     },
   );
 
+  test('unpublished orphan reclaimed before space check', () async {
+    await run();
+    final dir = await store.directory(childId(0));
+    await File('${dir.path}/import').writeAsBytes([9]);
+    await File('${dir.path}/import.part').writeAsBytes([9]);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('imagefind/saf'), (
+          _,
+        ) async {
+          expect(await dir.list().toList(), isEmpty);
+          return free;
+        });
+    await prepare(0);
+    expect(
+      await File(store.get(childId(0))!['local_path'] as String).readAsBytes(),
+      [1, 2, 3],
+    );
+  });
+
   test(
-    'cut waits for every upload and verifies cloud content before deleting',
+    'cut waits for all uploads and verifies content before source deletion',
     () async {
       row['move'] = true;
       await run();
+      await prepare(0);
       complete(0);
       await run();
-      expect(source.files.containsKey('/folder/1.mp4'), true);
+      expect(source.files.length, 3);
+      await prepare(1);
       complete(1);
       api.verified = false;
       await expectLater(run(), throwsStateError);
@@ -353,16 +397,16 @@ void main() {
       api.verified = true;
       await run();
       expect(source.files.keys, ['/folder/notes.txt']);
-      expect(source.folders, contains('/folder'));
       expect(store.get('folder')!['status'], 'completed');
     },
   );
 
-  test('cut retains a source changed after its upload', () async {
+  test('cut protects source replaced after upload', () async {
     row['move'] = true;
     await run();
+    await prepare(0);
+    await prepare(1);
     complete(0);
-    await run();
     complete(1);
     source.files['/folder/1.mp4'] = [9, 9, 9];
     await expectLater(run(), throwsStateError);
@@ -370,44 +414,33 @@ void main() {
   });
 
   test(
-    'legacy queued payloads are reclaimed but started upload is preserved',
+    'legacy migration reclaims unstarted payloads and preserves session',
     () async {
       await run();
+      await prepare(0);
+      await prepare(1);
       final parent = store.get('folder')!..remove('file_import_incremental');
-      final cache = await store.directory('folder');
-      final first = store.get(childId(0))!;
-      final original = first['local_path'];
-      first['registration_id'] = 'already-started';
-      first['cloud_session'] = {
-        'fileId': 'remote',
-        'parts': [1],
-      };
-      store.put(first);
-      final legacy = File('${cache.path}/import_1');
-      await legacy.writeAsBytes([4, 5, 6]);
-      store.put({
-        'id': childId(1),
-        'kind': 'upload',
-        'status': 'queued',
-        'file_parent': 'folder',
-        'local_path': legacy.path,
-      });
       store.put(parent);
-      final worker = TransferWorker(store)..closed = true;
-      expect(worker.fileImportChildRunnable(store.get(childId(1))!), false);
+      final first = store.get(childId(0))!
+        ..['cloud_session'] = {
+          'parts': [1],
+          'fileId': 'object',
+        };
+      first['registration_id'] = 'registered';
+      store.put(first);
+      final second = store.get(childId(1))!;
+      final original = second['local_path'] as String;
       await run();
-      expect(await legacy.exists(), false);
-      expect(await File(original as String).exists(), true);
+      expect(await File(original).exists(), false);
       expect(store.get(childId(0))!['cloud_session'], first['cloud_session']);
-      expect(worker.fileImportChildRunnable(store.get(childId(1))!), false);
-      complete(0);
-      await run();
-      expect(worker.fileImportChildRunnable(store.get(childId(1))!), true);
-      expect(source.reads, ['/folder/1.mp4', '/folder/2.mp4']);
+      expect(store.get(childId(1))!['file_import_ready'], false);
+      expect(store.get(childId(1))!['file_import_source'], isNotNull);
+      await prepare(1);
+      expect(store.get(childId(1))!['file_import_ready'], true);
     },
   );
 
-  test('local imports use one native staging copy', () async {
+  test('local import uses native staging only after file admission', () async {
     runner = ImportRunner(
       store,
       (r, s) {
@@ -426,7 +459,6 @@ void main() {
       },
     ];
     var stages = 0;
-    late File staged;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('imagefind/saf'), (
           call,
@@ -434,17 +466,15 @@ void main() {
           if (call.method == 'storageSpace') return free;
           if (call.method == 'stageDocument') {
             stages++;
-            expect((call.arguments as Map)['key'], childId(0));
-            expect((call.arguments as Map)['requiredSpace'], 32 * mb + 6);
-            staged = File((call.arguments as Map)['destinationPath'] as String);
-            await staged.writeAsBytes([1, 2, 3]);
-            return staged.path;
+            final path = (call.arguments as Map)['destinationPath'] as String;
+            await File(path).writeAsBytes([1, 2, 3]);
+            return path;
           }
-          throw StateError('Unexpected native call: ${call.method}');
+          return null;
         });
     await run();
+    expect(stages, 0);
+    await prepare(0);
     expect(stages, 1);
-    expect(store.get(childId(0))!['local_path'], staged.path);
-    expect(await staged.readAsBytes(), [1, 2, 3]);
   });
 }

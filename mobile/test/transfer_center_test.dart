@@ -164,71 +164,42 @@ void main() {
     },
   );
 
-  for (final scope in ['所有', '已完成', '失败'])
-    testWidgets(
-      'cleanup $scope requires confirmation and uses the correct task set',
-      (tester) async {
-        final api = CleanupApi();
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              apiProvider.overrideWithValue(api),
-              transferFeedProvider.overrideWith((ref) => EmptyFeed()),
-              offlineDownloadsProvider.overrideWith((ref) => Stream.value([])),
-              hiddenDownloadHistoryProvider.overrideWith(
-                (ref) => Stream.value(<String>{}),
-              ),
-            ],
-            child: MaterialApp(
-              home: Scaffold(
-                body: TransferCenter(
-                  serverDownloads: [
-                    {'id': 'active', 'name': '活动下载', 'status': 'downloading'},
-                    {'id': 'complete', 'name': '已完成下载', 'status': 'completed'},
-                    {'id': 'failed', 'name': '失败下载', 'status': 'failed'},
-                  ],
-                  downloadError: null,
-                  onReload: _noop,
-                ),
-              ),
+  testWidgets('global NAS downloads never enter the client transfer list', (
+    tester,
+  ) async {
+    final api = CleanupApi();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          apiProvider.overrideWithValue(api),
+          transferFeedProvider.overrideWith((ref) => EmptyFeed()),
+          offlineDownloadsProvider.overrideWith((ref) => Stream.value([])),
+          hiddenDownloadHistoryProvider.overrideWith(
+            (ref) => Stream.value(<String>{}),
+          ),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: TransferCenter(
+              serverDownloads: [
+                {
+                  'id': 'foreign',
+                  'name': '其他设备的 NAS 下载',
+                  'status': 'downloading',
+                },
+              ],
+              downloadError: null,
+              onReload: _noop,
             ),
           ),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('清理任务'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('清理$scope任务'));
-        await tester.pumpAndSettle();
-        expect(api.calls, isEmpty);
-        expect(
-          find.textContaining(scope == '所有' ? '其中 1 项未结束' : '将清理 1 项'),
-          findsOneWidget,
-        );
-        await tester.tap(find.text('取消').last);
-        await tester.pumpAndSettle();
-        expect(api.calls, isEmpty);
-        await tester.tap(find.byTooltip('清理任务'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('清理$scope任务'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('确认清理'));
-        await tester.pumpAndSettle();
-        expect(
-          api.calls,
-          scope == '所有'
-              ? [
-                  'DELETE downloads/active',
-                  'POST downloads/complete/clear-history',
-                  'POST downloads/failed/clear-history',
-                ]
-              : scope == '已完成'
-              ? ['POST downloads/complete/clear-history']
-              : ['POST downloads/failed/clear-history'],
-        );
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-      },
+        ),
+      ),
     );
+    await tester.pumpAndSettle();
+    expect(find.text('其他设备的 NAS 下载'), findsNothing);
+    expect(api.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'history is compact, lazy, selectable; diagnostics only appear in the sheet',

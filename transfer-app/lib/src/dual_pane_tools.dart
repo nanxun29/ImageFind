@@ -198,8 +198,9 @@ extension PaneTools on DualPaneBrowserState {
   Future<bool> confirmPaste(
     PaneLocation target,
     List<Map<String, dynamic>> entries,
-    bool move,
-  ) async {
+    bool move, {
+    Map<String, dynamic>? sourceLocation,
+  }) async {
     String detail =
         '${entries.length} 项 → ${target.connectionId != null
             ? target.remotePath
@@ -207,9 +208,16 @@ extension PaneTools on DualPaneBrowserState {
             ? target.label
             : target.pathLabel}';
     if (!target.local && target.connectionId == null) {
-      final source = PaneLocation(local: clipboardSource?['local'] == true)
-        ..restore(clipboardSource ?? panes[active].location);
-      final expandedRows = await expand(source, entries);
+      final snapshot =
+          sourceLocation ?? clipboardSource ?? panes[active].location;
+      final source = PaneLocation(local: snapshot['local'] == true)
+        ..restore(snapshot);
+      late List<Map<String, dynamic>> expandedRows;
+      try {
+        expandedRows = await expand(source, entries);
+      } finally {
+        source.scroll.dispose();
+      }
       final media = expandedRows.where(isMediaRow).length;
       detail += '\n可导入 $media 项图片／视频，跳过 ${expandedRows.length - media} 项其他文件。';
       if (media == 0) throw StateError('没有可导入的图片或视频');
@@ -562,6 +570,66 @@ extension PaneTools on DualPaneBrowserState {
       }
       if (action == 'delete') {
         final library = !pane.local && pane.connectionId == null;
+        if (library) {
+          if (pane.collection != null &&
+              rows.every((r) => !isDirectoryRow(r))) {
+            final mode = await showDialog<String>(
+              context: context,
+              builder: (d) => SimpleDialog(
+                title: const Text('选择删除方式'),
+                children: [
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(d, 'membership'),
+                    child: const Text('仅移出当前合集'),
+                  ),
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(d, 'media'),
+                    child: const Text('从整个媒体库删除视频…'),
+                  ),
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(d),
+                    child: const Text('取消'),
+                  ),
+                ],
+              ),
+            );
+            if (mode == null) return;
+            if (mode == 'membership') {
+              for (final row in rows) {
+                await widget.api.map(
+                  'collections/${pane.collection}/videos/${row['video_id'] ?? row['id']}',
+                  method: 'DELETE',
+                );
+              }
+              pane.selected.clear();
+              await load(pane);
+              return;
+            }
+          }
+          if (!mounted) return;
+          await showMediaDeletion(
+            context,
+            (method, path, data) =>
+                widget.api.map(path, method: method, data: data),
+            [
+              for (final row in rows)
+                {
+                  'kind': row['kind'] == 'collection'
+                      ? 'collection'
+                      : row['kind'] == 'group'
+                      ? 'group'
+                      : 'video',
+                  'id': row['kind'] == 'group'
+                      ? row['item_id'] ?? row['id']
+                      : row['video_id'] ?? row['id'],
+                  if (row['kind'] == 'group') 'collection_id': pane.collection,
+                },
+            ],
+          );
+          pane.selected.clear();
+          await Future.wait(panes.map(load));
+          return;
+        }
         final confirm = await showDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(

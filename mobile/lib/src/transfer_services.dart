@@ -515,13 +515,24 @@ final offlineDownloadControllerProvider =
 
 final offlineDownloadsProvider = StreamProvider<List<OfflineEntry>>((ref) {
   final database = ref.watch(offlineDatabaseProvider);
-  if (!AndroidTransferHost.supported) return database.watchDownloads();
+  final server = ref.watch(apiProvider).serverRoot;
+  Future<List<OfflineEntry>> owned(List<OfflineEntry> rows) async {
+    final result = <OfflineEntry>[];
+    for (final row in rows) {
+      final context = await database.transferContext('download', row.videoId);
+      if (context?['server'] == server && server != null) result.add(row);
+    }
+    return result;
+  }
+
+  if (!AndroidTransferHost.supported)
+    return database.watchDownloads().asyncMap(owned);
   // Drift watchers are isolate-local; the headless engine owns all writes.
   Stream<List<OfflineEntry>> pollLocalDownloads() async* {
-    yield await database.watchDownloads().first;
+    yield await owned(await database.watchDownloads().first);
     yield* Stream.periodic(
       const Duration(seconds: 1),
-    ).asyncMap((_) => database.watchDownloads().first);
+    ).asyncMap((_) async => owned(await database.watchDownloads().first));
   }
 
   return pollLocalDownloads();

@@ -159,10 +159,14 @@ List<UploadRow> mergeTransferRows({
   required List<DeviceUploadTask> deviceRows,
   required List<UploadTaskRecord> serverItems,
   required List<UploadTaskRecord> serverStatusItems,
+  Set<String>? localUploadIds,
 }) {
+  final knownIds =
+      localUploadIds ??
+      deviceRows.map((t) => t.uploadId).whereType<String>().toSet();
   final serverById = <String, UploadTaskRecord>{};
   for (final record in [...serverStatusItems, ...serverItems]) {
-    if (record.id.isEmpty) continue;
+    if (record.id.isEmpty || !knownIds.contains(record.id)) continue;
     serverById.putIfAbsent(record.id, () => record);
   }
 
@@ -308,6 +312,11 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     required List<DeviceUploadTask> Function() deviceTasks,
     required void Function(String uploadId) onHandedOff,
     String? Function()? engineError,
+    this.localIds,
+    this.localKeys,
+    this.scopeKey,
+    this.cachedItems,
+    this.cacheItem,
     bool observeLifecycle = true,
     this.activeInterval = const Duration(seconds: 1),
     this.idleInterval = const Duration(seconds: 8),
@@ -321,6 +330,36 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     }
   }
 
+  final Future<Set<String>> Function()? localKeys;
+  final String Function()? scopeKey;
+  Set<String>? _localKeys;
+  String _scope = '';
+  String checkScope() {
+    final current = scopeKey?.call() ?? 'default';
+    if (current != _scope) {
+      _scope = current;
+      _items = [];
+      _statusItems = [];
+      _knownIds = {};
+      _localKeys = localKeys == null ? null : <String>{};
+      _acknowledged.clear();
+      _deviceStructure = null;
+      state = state.copyWith(
+        uploads: const [],
+        activeCount: 0,
+        failedCount: 0,
+        total: 0,
+        clearError: true,
+      );
+    }
+    return current;
+  }
+
+  final Future<List<String>> Function()? localIds;
+  final Future<List<Map<String, dynamic>>> Function()? cachedItems;
+  final Future<void> Function(Map<String, dynamic>)? cacheItem;
+  Set<String> _knownIds = {};
+  final _acknowledged = <String>{};
   final UploadApi Function() _api;
   final List<DeviceUploadTask> Function() _deviceTasks;
   final void Function(String uploadId) _onHandedOff;
@@ -353,6 +392,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   /// Called when the device engine reports new local progress.
   Object? _deviceStructure;
   void onDeviceChanged(List<DeviceUploadTask> tasks) {
+    checkScope();
     final structure = [
       for (final t in tasks)
         [
@@ -385,6 +425,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
       return;
     }
     _deviceStructure = structure;
+    if (localKeys != null) unawaited(refresh());
     _publish(tasks);
     _reschedule();
   }
@@ -397,15 +438,81 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
       return;
     }
     _refreshing = true;
+    final scope = checkScope();
     try {
-      final page = await _api().uploadPage(pageSize: 20);
-      _items = page.items;
-      _statusItems = page.statusItems;
-      _activeCount = page.activeCount;
-      _failedCount = page.failedCount;
-      _total = page.total;
+      _localKeys = await localKeys?.call();
+      if (checkScope() != scope) {
+        _queued = true;
+        return;
+      }
+      _knownIds = {
+        ...?await localIds?.call(),
+        ..._deviceTasks()
+            .where((t) => _localKeys == null || _localKeys!.contains(t.key))
+            .map((t) => t.uploadId)
+            .whereType<String>(),
+      };
+      final cached = await cachedItems?.call() ?? [];
+      final byId = <String, UploadTaskRecord>{
+        for (final value in cached)
+          if (_knownIds.contains(value['id']))
+            '${value['id']}': UploadTaskRecord.fromJson(value),
+        for (final item in _items)
+          if (_knownIds.contains(item.id)) item.id: item,
+      };
+      // Fetch only sessions proven to originate on this installation. Never list
+      // the server's global transfers, including when local history is empty.
+      final ids = _knownIds
+          .where(
+            (id) =>
+                byId[id] == null ||
+                !{'completed', 'cancelled'}.contains(byId[id]!.status),
+          )
+          .toList();
+      for (var offset = 0; offset < ids.length; offset += 4) {
+        await Future.wait(
+          ids.skip(offset).take(4).map((id) async {
+            try {
+              if (checkScope() != scope) return;
+              final item = await _api().uploadTask(id);
+              if (checkScope() != scope) return;
+              byId[id] = item;
+              await cacheItem?.call({
+                'id': item.id,
+                'filename': item.filename,
+                'status': item.status,
+                'progress': item.progress,
+                'size_bytes': item.sizeBytes,
+                'bytes_received': item.bytesReceived,
+                'video_id': item.videoId,
+                'thumbnail_url': item.thumbnailUrl,
+                'title': item.title,
+                'error': item.error,
+                'message': item.message,
+                'transfer_total_bytes': item.transferTotalBytes,
+                'transfer_done_bytes': item.transferDoneBytes,
+                'transfer_speed': item.transferSpeed,
+                'stage_label': item.stageLabel,
+                'stages': item.stages,
+              });
+            } catch (_) {
+              /* Keep the last local snapshot while offline. */
+            }
+          }),
+        );
+      }
+      if (checkScope() != scope) {
+        _queued = true;
+        return;
+      }
+      _items = byId.values.toList();
+      _statusItems = _items;
+      final rows = _merged();
+      _activeCount = rows.where((r) => r.active || r.received).length;
+      _failedCount = rows.where((r) => r.failed).length;
+      _total = rows.length;
       state = state.copyWith(
-        uploads: _merged(),
+        uploads: rows,
         activeCount: _activeCount,
         failedCount: _failedCount,
         total: _total,
@@ -429,8 +536,12 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   }
 
   void _publish(List<DeviceUploadTask> tasks) {
+    final rows = _merged();
+    _activeCount = rows.where((r) => r.active || r.received).length;
+    _failedCount = rows.where((r) => r.failed).length;
+    _total = rows.length;
     state = state.copyWith(
-      uploads: _merged(),
+      uploads: rows,
       activeCount: _activeCount,
       failedCount: _failedCount,
       total: _total,
@@ -439,11 +550,17 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   }
 
   List<UploadRow> _merged() {
-    final devices = _deviceTasks();
+    final devices = _deviceTasks()
+        .where((t) => _localKeys == null || _localKeys!.contains(t.key))
+        .toList();
     final rows = mergeTransferRows(
       deviceRows: devices,
       serverItems: _items,
       serverStatusItems: _statusItems,
+      localUploadIds: {
+        ..._knownIds,
+        ...devices.map((t) => t.uploadId).whereType<String>(),
+      },
     );
     // Hand-off markers are merged away above, so detect them from the source
     // device rows: the engine can then drop its in-memory copy.
@@ -453,7 +570,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
       final mirrored =
           _statusItems.any((record) => record.id == uploadId) ||
           _items.any((record) => record.id == uploadId);
-      if (mirrored) _onHandedOff(uploadId);
+      if (mirrored && _acknowledged.add(uploadId)) _onHandedOff(uploadId);
     }
     final previous = {for (final row in state.uploads) row.key: row};
     return [
@@ -523,6 +640,22 @@ final transferFeedProvider =
     StateNotifierProvider<TransferFeedController, TransferFeedState>((ref) {
       final controller = TransferFeedController(
         api: () => ref.read(apiProvider),
+        scopeKey: () => '${ref.read(apiProvider).serverRoot}|admin',
+        localKeys: () => ref
+            .read(offlineDatabaseProvider)
+            .localTransferKeys(
+              ref.read(apiProvider).serverRoot ?? '',
+              'upload',
+            ),
+        localIds: () => ref
+            .read(offlineDatabaseProvider)
+            .localUploadIds(ref.read(apiProvider).serverRoot ?? ''),
+        cachedItems: () => ref
+            .read(offlineDatabaseProvider)
+            .cachedClientUploads(ref.read(apiProvider).serverRoot ?? ''),
+        cacheItem: (value) => ref
+            .read(offlineDatabaseProvider)
+            .cacheClientUpload(ref.read(apiProvider).serverRoot ?? '', value),
         deviceTasks: () => ref.read(deviceUploadProvider),
         onHandedOff: (uploadId) => ref
             .read(deviceUploadProvider.notifier)

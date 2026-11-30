@@ -24,10 +24,13 @@ export async function fixtures(page:Page,autoplay=false,mockMedia=true){
     if(p==='/status')data={configured:true,access_mode:'direct'};
     else if(p==='/auth/me')data={csrf:'test'};
     else if(p==='/home')data={video_count:80,recent:{id:'recent',title:'最近添加',total:80,items:videos.slice(0,10)},collections:{total:1,items:[collection]},categories:[],people:[],unorganized:null};
-    else if(p==='/videos'){const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||24);data=videos.slice(offset,offset+limit)}
+    else if(/^\/(?:videos|media)\/v\d+$/.test(p))data=videos.find(v=>p.endsWith(`/${v.id}`));
+    else if(p==='/videos'||p==='/media'){const offset=Number(url.searchParams.get('offset')||0),limit=Number(url.searchParams.get('limit')||24);data=videos.slice(offset,offset+limit)}
     else if(p==='/people/page'||p==='/actors/page')data={items:[],next_cursor:null};
     else if(p==='/profile')data={nickname:'验收',avatar:{text:'N',color:'#2463eb'}};
     else if(p==='/preferences')data={theme:'system',autoplay,mask_covers:false,home_video_columns:2,upload_paths:{}};
+    else if(p==='/jobs')data={items:[],page:1,page_size:10,total:0,pages:1,retryable_failed_count:0};
+    else if(p==='/jobs/queue/summary')data={queues:{ai:{running:0,queued:0,failed:0},scan:{running:0,queued:0,failed:0}},pending_videos:0,unavailable_components:[]};
     else if(p==='/activity')data={items:[],unread:0};
     else if(p==='/collections')data=[collection];
     else if(p==='/collections/c')data={...collection,videos:videos.slice(0,3)};

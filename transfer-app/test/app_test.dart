@@ -38,6 +38,17 @@ void main() {
           if (call.method == 'settings') return {'cellular': false};
           if (call.method == 'snapshot')
             return {
+              'parallelFiles': 2,
+              'totalProgress': {
+                'count': 2,
+                'completed': 1,
+                'failed': 0,
+                'percent': 50,
+                'totalBytes': 1073742848,
+                'doneBytes': 536871936,
+                'bytesPerSecond': 1048576,
+                'indeterminate': false,
+              },
               'tasks': [
                 {
                   'id': 'demo-upload',
@@ -230,6 +241,77 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('child.mp4'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'expanded group shows all files under attention filter and keeps round total',
+    (tester) async {
+      tester.view.physicalSize = const Size(600, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async {
+              if (call.method == 'snapshot')
+                return {
+                  'totalProgress': {
+                    'count': 2,
+                    'completed': 0,
+                    'failed': 1,
+                    'totalBytes': 100,
+                    'doneBytes': 20,
+                    'percent': 20,
+                    'bytesPerSecond': 0,
+                    'indeterminate': false,
+                  },
+                  'tasks': [
+                    {
+                      'id': 'parent',
+                      'kind': 'file',
+                      'name': '目录',
+                      'status': 'partial_failed',
+                      'size': 100,
+                      'done': 20,
+                      'failed_children': 1,
+                    },
+                    {
+                      'id': 'a',
+                      'kind': 'upload',
+                      'file_parent': 'parent',
+                      'name': 'failed.mp4',
+                      'status': 'failed',
+                      'size': 20,
+                      'done': 20,
+                    },
+                    {
+                      'id': 'b',
+                      'kind': 'upload',
+                      'file_parent': 'parent',
+                      'name': 'waiting.mp4',
+                      'status': 'queued',
+                      'size': 80,
+                      'done': 0,
+                    },
+                  ],
+                };
+              return null;
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('待处理 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2 个子任务'));
+      await tester.pumpAndSettle();
+      expect(find.text('failed.mp4'), findsOneWidget);
+      expect(find.text('waiting.mp4'), findsOneWidget);
+      expect(find.textContaining('本轮传输 · 0/2'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

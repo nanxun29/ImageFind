@@ -1,3 +1,4 @@
+import 'media_deletion_dialog.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'file_provider.dart';
@@ -751,20 +752,33 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     List<Map<String, dynamic>>? savedRows,
   }) async {
     if (working) return;
-    final source = savedSource == null
-        ? panes[active]
-        : (PaneLocation(local: savedSource['local'] == true)
-            ..restore(savedSource));
-    final target = savedSource == null ? panes[1 - active] : panes[active];
+    final liveSource = panes[active];
+    final liveTarget = savedSource == null ? panes[1 - active] : panes[active];
     final selected =
-        savedRows ??
-        source.rows.where((r) => source.selected.contains(key(r))).toList();
+        (jsonDecode(
+                  jsonEncode(
+                    savedRows ??
+                        liveSource.rows
+                            .where((r) => liveSource.selected.contains(key(r)))
+                            .toList(),
+                  ),
+                )
+                as List)
+            .map((r) => Map<String, dynamic>.from(r as Map))
+            .toList();
     if (selected.isEmpty) return;
+    final source = PaneLocation(
+      local: (savedSource ?? liveSource.location)['local'] == true,
+    )..restore(Map<String, dynamic>.from(savedSource ?? liveSource.location));
+    final target = PaneLocation(local: liveTarget.local)
+      ..restore(Map<String, dynamic>.from(liveTarget.location));
     setState(() => working = true);
     try {
       if (target.local && target.uri == null) {
         await chooseLocal(target);
         if (target.uri == null) return;
+        liveTarget.restore(target.location);
+        await persist();
       }
       if (!target.local &&
           target.connectionId == null &&
@@ -791,7 +805,12 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                   )
                   .toList()
             : selected;
-        final confirmed = await confirmPaste(target, entries, move);
+        final confirmed = await confirmPaste(
+          target,
+          entries,
+          move,
+          sourceLocation: source.location,
+        );
         if (!confirmed) return;
         clipboardTaskId = await widget.onFileOperation!({
           'file_source': {
@@ -861,6 +880,12 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
         }, move && source.local && target.local);
       }
       source.selected.clear();
+      clipboardSource = null;
+      clipboardRows = [];
+      clipboardTaskId = null;
+      for (final pane in panes) {
+        pane.selected.clear();
+      }
       await Future.wait(panes.map(load));
     } catch (e) {
       if (mounted)
@@ -868,6 +893,8 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
           context,
         ).showSnackBar(SnackBar(content: Text('$e')));
     } finally {
+      source.scroll.dispose();
+      target.scroll.dispose();
       if (mounted) setState(() => working = false);
     }
   }

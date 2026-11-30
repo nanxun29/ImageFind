@@ -1,3 +1,4 @@
+import '../media_deletion_dialog.dart';
 import '../back_navigation.dart';
 import '../catalog_view.dart';
 import 'shell.dart' show uploadIntoPage;
@@ -342,6 +343,12 @@ class _CollectionBrowserScreenState
               title: const Text('移动到…'),
               onTap: () => Navigator.pop(sheet, 'move'),
             ),
+            if (!group)
+              ListTile(
+                leading: const Icon(Icons.delete_forever_outlined),
+                title: const Text('从媒体库删除视频…'),
+                onTap: () => Navigator.pop(sheet, 'mediaDelete'),
+              ),
             ListTile(
               leading: const Icon(Icons.delete_outline),
               title: Text(group ? '删除分组，子项提升至上层' : '从本合集移除'),
@@ -383,6 +390,18 @@ class _CollectionBrowserScreenState
           },
         );
       });
+      return;
+    }
+    if (group || action == 'mediaDelete') {
+      await showSystemMediaDeletion(context, _api, [
+        {
+          'kind': group ? 'group' : 'video',
+          'id': group ? item['id'] : item['video_id'],
+          if (group) 'collection_id': widget.id,
+        },
+      ]);
+      _api.catalogMemory.clear();
+      if (mounted) await _reload();
       return;
     }
     final confirmed = await showDialog<bool>(

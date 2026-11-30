@@ -11,6 +11,7 @@ void main() {
     for (final status in ['completed', 'failed', 'cancelled', 'transferring']) {
       final row = mergeTransferRows(
         deviceRows: const [],
+        localUploadIds: {'cloud'},
         serverStatusItems: const [],
         serverItems: [
           UploadTaskRecord.fromJson({
@@ -185,6 +186,7 @@ void main() {
     test('active rows rank above failures and history', () {
       final rows = mergeTransferRows(
         deviceRows: const [],
+        localUploadIds: {'done', 'live', 'bad'},
         serverItems: [
           serverTask(id: 'done', status: 'completed', progress: 1),
           serverTask(id: 'live', status: 'transferring'),
@@ -217,7 +219,7 @@ void main() {
         serverStatusItems: const [],
       );
 
-      expect(rows.map((row) => row.key), ['device:k1', 'server:done']);
+      expect(rows.map((row) => row.key), ['device:k1']);
       expect(rows.first.received, isTrue);
       expect(rows.first.stageLabel, contains('等待服务器转存'));
     });
@@ -225,6 +227,7 @@ void main() {
     test('a failed server task exposes retry and re-upload affordances', () {
       final rows = mergeTransferRows(
         deviceRows: const [],
+        localUploadIds: {'failed', 'lost'},
         serverItems: [
           serverTask(
             id: 'failed',
@@ -263,6 +266,7 @@ void main() {
       var tasks = <DeviceUploadTask>[];
       final controller = TransferFeedController(
         api: () => api,
+        localIds: () async => api.tasks.keys.toList(),
         deviceTasks: () => tasks,
         onHandedOff: (_) {},
         observeLifecycle: false,
@@ -311,6 +315,7 @@ void main() {
       };
       final controller = TransferFeedController(
         api: () => api,
+        localIds: () async => api.tasks.keys.toList(),
         deviceTasks: () => const [],
         onHandedOff: (_) {},
         observeLifecycle: false,
@@ -340,24 +345,55 @@ void main() {
       expect(controller.state.activeCount, 0);
     });
 
-    test('a server error is surfaced without dropping the last page', () async {
-      final api = _FailingPageApi();
-      final controller = TransferFeedController(
-        api: () => api,
-        deviceTasks: () => const [],
-        onHandedOff: (_) {},
-        observeLifecycle: false,
-      );
-      addTearDown(controller.dispose);
+    test(
+      'empty local history never lists or imports global server transfers',
+      () async {
+        final api = _FailingPageApi();
+        final controller = TransferFeedController(
+          api: () => api,
+          deviceTasks: () => const [],
+          onHandedOff: (_) {},
+          observeLifecycle: false,
+        );
+        addTearDown(controller.dispose);
+        await controller.refresh();
+        expect(controller.state.uploads, isEmpty);
+        expect(controller.state.error, isNull);
+        expect(controller.state.loading, false);
+      },
+    );
 
-      controller.start();
-      await waitFor(
-        () => controller.state.error != null,
-        description: 'error surfaced',
-      );
-      expect(controller.state.error, '服务器不可用');
-      expect(controller.state.loading, isFalse);
-    });
+    test(
+      'cached local metadata survives offline refresh without importing other clients',
+      () async {
+        final api = _OfflineStatusApi();
+        final controller = TransferFeedController(
+          api: () => api,
+          deviceTasks: () => [],
+          onHandedOff: (_) {},
+          observeLifecycle: false,
+          localIds: () async => ['mine'],
+          cachedItems: () async => [
+            {
+              'id': 'mine',
+              'filename': 'mine.mp4',
+              'status': 'transferring',
+              'size_bytes': 12,
+            },
+            {
+              'id': 'other',
+              'filename': 'other.mp4',
+              'status': 'completed',
+              'size_bytes': 20,
+            },
+          ],
+        );
+        addTearDown(controller.dispose);
+        await controller.refresh();
+        expect(controller.state.uploads.map((r) => r.uploadId), ['mine']);
+        expect(api.requested, ['mine']);
+      },
+    );
 
     test(
       'a hand-off marker is acknowledged once the server reports it',
@@ -407,6 +443,7 @@ void main() {
       final api = FakeUploadApi();
       final controller = TransferFeedController(
         api: () => api,
+        localIds: () async => api.tasks.keys.toList(),
         deviceTasks: () => const [],
         onHandedOff: (_) {},
         engineError: () => '队列损坏',
@@ -429,5 +466,14 @@ class _FailingPageApi extends FakeUploadApi {
   @override
   Future<UploadPage> uploadPage({int page = 1, int pageSize = 20}) async {
     throw const ApiException('服务器不可用');
+  }
+}
+
+class _OfflineStatusApi extends FakeUploadApi {
+  final requested = <String>[];
+  @override
+  Future<UploadTaskRecord> uploadTask(String id) async {
+    requested.add(id);
+    throw const ApiException('离线');
   }
 }

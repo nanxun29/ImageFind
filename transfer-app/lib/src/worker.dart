@@ -20,6 +20,7 @@ import 'saf_documents.dart';
 import 'system_api.dart';
 import 'upload_api.dart';
 import 'transfer_progress.dart';
+import 'transfer_summary.dart';
 
 part 'archive_worker.dart';
 
@@ -59,7 +60,7 @@ void clearSuccessfulTransferError(Map<String, dynamic> row) {
 
 bool pendingTask(Map<String, dynamic> task) =>
     !terminalStates.contains(task['status']) &&
-    !{'paused', 'failed'}.contains(task['status']);
+    !{'paused', 'failed', 'partial_failed'}.contains(task['status']);
 
 Future<void> startTransferWorker() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -113,6 +114,25 @@ class TransferWorker {
   Map<String, dynamic> config = {};
   String cloudAccount = '';
   final running = <String, UploadCancellationToken>{};
+  int parallelFiles = 2;
+  final reservedSpace = <String, int>{};
+  bool coordinator(Map<String, dynamic> row) =>
+      row['kind'] == 'file' &&
+      (row['file_target'] as Map?)?['local'] != true &&
+      (row['file_target'] as Map?)?['connection_id'] == null &&
+      row['file_action'] != 'delete';
+  String roundForNewTasks() {
+    final scope = '${canonicalTaskServer(api.root)}|$cloudAccount';
+    final current = store.setting('round:$scope');
+    final rows = store.all().where((r) => r['round_id'] == current).toList();
+    if (current != null &&
+        rows.any((r) => !terminalStates.contains(r['status'])))
+      return current;
+    final id = taskId();
+    store.setSetting('round:$scope', id);
+    return id;
+  }
+
   final cloudClients = <String, Cloud139>{};
   final stager = PlatformDocumentStager();
   bool switching = false;
@@ -125,9 +145,39 @@ class TransferWorker {
   Timer? timer;
   DateTime lastMediaPoll = DateTime(2000);
   Future<void> initialize() async {
+    parallelFiles = (int.tryParse(store.setting('parallel_files') ?? '') ?? 2)
+        .clamp(1, 6);
     await reload();
     recoverPausedResumes();
     for (final row in store.all()) {
+      if (row['kind'] == 'file' &&
+          row['file_import_entries'] is List &&
+          row['file_import_directories'] is Map &&
+          !{'cancelled', 'deleting'}.contains(row['status'])) {
+        try {
+          await FileTaskRunner(
+            store,
+            (r, status) => save(r, status: status),
+            api,
+          ).reconcileImportManifest(row);
+        } catch (error) {
+          row['error'] = errorMessage(error);
+          if (row['status'] != 'paused') row['status'] = 'failed';
+          store.put(row);
+          continue;
+        }
+        if (row['status'] == 'failed' && '${row['error']}'.contains('部分导入失败')) {
+          row['status'] = 'file_waiting';
+          row.remove('error');
+          store.put(row);
+        }
+      }
+    }
+    for (final row in store.all()) {
+      if (row['round_id'] == null && !terminalStates.contains(row['status'])) {
+        row['round_id'] = roundForNewTasks();
+        store.put(row);
+      }
       if (successfulTransferStates.contains(row['status'])) {
         clearSuccessfulTransferError(row);
         store.put(row);
@@ -337,7 +387,26 @@ class TransferWorker {
       await reload();
     if (method == 'command') {
       final action = args['action'];
-      if (action == 'add') {
+      if (action == 'retryFailed') {
+        final id = args['key'];
+        for (final row in store.all().where(
+          (r) =>
+              r['id'] == id ||
+              r['file_parent'] == id ||
+              r['archive_parent'] == id,
+        )) {
+          if (row['status'] == 'failed')
+            await resumeTask('${row['id']}', retryFailed: true);
+          if (row['status'] == 'partial_failed') {
+            row['status'] = 'queued';
+            store.put(row);
+          }
+        }
+      } else if (action == 'setParallelFiles') {
+        parallelFiles = ((args['value'] as num?)?.toInt() ?? 2).clamp(1, 6);
+        store.setSetting('parallel_files', '$parallelFiles');
+      } else if (action == 'add') {
+        final round = roundForNewTasks();
         final rows = args['tasks'] as List;
         for (final raw in rows) {
           final row = Map<String, dynamic>.from(raw as Map);
@@ -349,6 +418,8 @@ class TransferWorker {
             'cloud_root_id': config['cloud_root_id'],
             'status': 'queued',
             'done': 0,
+            'round_id': round,
+            'client_account': cloudAccount,
           });
           if (!independentFile(row) &&
               row['kind'] != 'local' &&
@@ -517,6 +588,7 @@ class TransferWorker {
   Future<void> finishRun(String id, UploadCancellationToken token) async {
     if (!identical(running[id], token)) return;
     running.remove(id);
+    reservedSpace.remove(id);
     final latest = store.get(id);
     if (latest != null &&
         latest['status'] == 'paused' &&
@@ -719,7 +791,40 @@ class TransferWorker {
         if ((row['retry_at'] as int? ?? 0) >
             DateTime.now().millisecondsSinceEpoch)
           continue;
-        if (running.length >= 2) break;
+        final coordinating = coordinator(row);
+        if (coordinating &&
+            running.keys.any((id) => coordinator(store.get(id) ?? {})))
+          continue;
+        if (!coordinating &&
+            running.keys
+                    .where((id) => !coordinator(store.get(id) ?? {}))
+                    .length >=
+                parallelFiles)
+          continue;
+        if (!coordinating &&
+            row['file_import_source'] is Map &&
+            !importUploadStarted(row) &&
+            row['file_import_ready'] != true) {
+          final required =
+              (row['size'] as num? ?? 0).toInt() * 2 + 32 * 1024 * 1024;
+          final cache = await store.directory('${row['id']}');
+          for (final name in ['import', 'import.part']) {
+            final orphan = File('${cache.path}/$name');
+            if (await orphan.exists()) await orphan.delete();
+          }
+          final free = await FileTaskRunner.channel.invokeMethod<num>(
+            'storageSpace',
+          );
+          if (free != null &&
+              free <
+                  required +
+                      reservedSpace.values.fold<int>(0, (n, v) => n + v)) {
+            row['status'] = 'waiting_space';
+            store.put(row);
+            continue;
+          }
+          reservedSpace['${row['id']}'] = required;
+        }
         final token = UploadCancellationToken();
         running[row['id'] as String] = token;
         unawaited(run(row, token));
@@ -774,7 +879,9 @@ class TransferWorker {
     if (parent == null || parent['file_import_entries'] == null) return true;
     if (importUploadStarted(row)) return true;
     return parent['file_import_incremental'] == true &&
-        row['file_import_ready'] == true;
+        (row['file_import_ready'] == true ||
+            row['file_import_source'] is Map) &&
+        !{'paused', 'cancelled', 'deleting'}.contains(parent['status']);
   }
 
   Future<void> publish() async {
@@ -783,37 +890,20 @@ class TransferWorker {
     final pending = rows
         .where((r) => owned(r) && (pendingTask(r) || r['status'] == 'deleting'))
         .toList();
-    Map<String, dynamic> summary(String kind) {
-      final items = rows
-          .where(
-            (r) => owned(r) && r['kind'] == kind && r['status'] != 'cancelled',
-          )
-          .toList();
-      final size = items.fold<int>(
-        0,
-        (n, r) => n + ((r['size'] as num?)?.toInt() ?? 0),
-      );
-      final done = items.fold<int>(
-        0,
-        (n, r) => n + ((r['done'] as num?)?.toInt() ?? 0),
-      );
-      return {
-        'count': items.length,
-        'pending': items.where(pendingTask).length,
-        'failed': items.where((r) => r['status'] == 'failed').length,
-        'totalBytes': size,
-        'doneBytes': done,
-        'bytesPerSecond': items.fold<double>(
-          0,
-          (n, r) => n + ((r['speed'] as num?)?.toDouble() ?? 0),
-        ),
-        'percent': size == 0 ? 0 : (100 * done / size).clamp(0, 100).round(),
-        'indeterminate': size == 0,
-      };
-    }
-
+    final round = store.setting(
+      'round:${canonicalTaskServer(api.root)}|$cloudAccount',
+    );
+    final current = rows
+        .where((r) => owned(r) && r['round_id'] == round)
+        .toList();
+    Map<String, dynamic> summary(String kind) =>
+        summarizeTransfers(current, kind: kind);
     await workerChannel.invokeMethod<void>('progress', {
-      'tasks': rows.where((row) => row['history_hidden'] != true).toList(),
+      'tasks': rows
+          .where((row) => owned(row) && row['history_hidden'] != true)
+          .toList(),
+      'totalProgress': summarizeTransfers(current),
+      'parallelFiles': parallelFiles,
       'networkEpoch': epoch,
       'active': running.length,
       'runnable': pending.where((r) => blocked(r) == null).length,
@@ -912,6 +1002,11 @@ class TransferWorker {
         await download(row, provider, token);
         return;
       }
+      await FileTaskRunner(
+        store,
+        (r, status) => save(r, status: status),
+        api,
+      ).prepareImportChild(row, token);
       final dir = await store.directory(row['id'] as String);
       File? source;
       if (row['cipher_sha'] == null && row['promoted'] != true) {

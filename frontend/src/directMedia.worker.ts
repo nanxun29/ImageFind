@@ -66,7 +66,11 @@ worker.addEventListener('fetch',event=>{
       let finished=false;
       const finish=()=>{if(finished)return;finished=true;session!.active=Math.max(0,session!.active-1);event.request.signal.removeEventListener('abort',cancel)};
       const cancel=()=>abort.abort();event.request.signal.addEventListener('abort',cancel,{once:true});
-      const checkpoint=()=>{void worker.clients.get(current.owner).then(client=>client?.postMessage({type:'direct-checkpoint',id,manifest:current.reader.manifest,checkpoint:current.reader.checkpoint()}))};
+      let lastProgress=0;
+      const checkpoint=()=>{void worker.clients.get(current.owner).then(client=>{
+        client?.postMessage({type:'direct-checkpoint',id,manifest:current.reader.manifest,checkpoint:current.reader.checkpoint()});
+        if(current.manifest.purpose==='download'&&Date.now()-lastProgress>=1000){lastProgress=Date.now();client?.postMessage({type:'direct-progress',id,done:position-start,total:size})}
+      })};
       // Authenticate the first block before returning successful response headers.
       const chunkEnd=(at:number)=>Math.min(end,(Math.floor(at/65536)+8)*65536-1);
       let first:Uint8Array;

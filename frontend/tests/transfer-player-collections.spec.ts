@@ -29,6 +29,7 @@ test('mobile background download has visible entry and per-task proxy choices',a
  await page.addInitScript(()=>history.replaceState({imagefindNavigation:{kind:'page',page:'uploads',scrollY:0}},''));
  await page.goto('/');
  await page.getByRole('button',{name:'新建后台下载',exact:true}).click();
+ await expect(page.locator('.server-transfers')).toHaveAttribute('open','');
  const dialog=page.locator('.download-dialog'); await expect(dialog).toBeVisible();
  await dialog.getByRole('combobox',{name:'连接方式',exact:true}).click();
  await page.getByRole('option',{name:'自定义 HTTP 代理',exact:true}).click();

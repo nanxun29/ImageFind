@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import hashlib
+import json
 import logging
 import os
 import sqlite3
@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 JobHandler = Callable[[str, dict], Awaitable[None]]
 
 JOB_LANES = {
+    "media_delete": "scan",
     "search_request": "search",
     "hash_media": "scan",
     "index_video": "ai",

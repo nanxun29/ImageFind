@@ -162,7 +162,12 @@ object TransferHost {
 
     fun resumeVisible() {
         visible = true
-        if (initialized) sendNetwork()
+        if (initialized) {
+            // Cold process starts have no in-memory snapshot. Reconcile the durable
+            // queue before deciding it is idle; reopening must not require an add.
+            invoke("command", mapOf("action" to "refresh"), after = { schedule() })
+            sendNetwork()
+        }
         // Staging can outlive the visible Activity. Submit a missed UIDT when
         // the user returns, without creating an engine for an empty queue.
         if (initialized && (preferences().getBoolean("schedule_pending", false) ||
@@ -524,11 +529,13 @@ object TransferHost {
             Intent(context, TransferNotificationReceiver::class.java).setAction(name),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val count = number("wifiPending") + number("cellularPending")
-        val lines = listOfNotNull(progressLine("uploadProgress", "上传"), progressLine("downloadProgress", "下载"))
+        val lines = listOfNotNull(progressLine("totalProgress", "本轮总进度"), progressLine("uploadProgress", "上传"), progressLine("downloadProgress", "下载"))
+        val total = snapshot["totalProgress"] as? Map<*, *> ?: emptyMap<Any, Any>()
         return NotificationCompat.Builder(context, NOTICE_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("ImageFind 传输 · $count 项待处理")
             .setContentText(lines.joinToString(" · ").ifEmpty { "准备上传与下载" })
             .setStyle(NotificationCompat.InboxStyle().also { style -> lines.forEach { style.addLine(it) } })
+            .setProgress(100, (total["percent"] as? Number)?.toInt() ?: 0, total["indeterminate"] == true)
             .setGroup("imagefind.transfers").setGroupSummary(true)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(0, "暂停", action("imagefind.pauseTransfers"))
@@ -579,7 +586,7 @@ object TransferHost {
         }
         context.getSystemService(NotificationManager::class.java).cancel(WAITING_NOTICE)
         val now = System.currentTimeMillis()
-        val state = listOf("uploadProgress", "downloadProgress").joinToString("|") { key ->
+        val state = listOf("totalProgress", "uploadProgress", "downloadProgress").joinToString("|") { key ->
             val progress = snapshot[key] as? Map<*, *>
             "${progress?.get("count")}:${progress?.get("pending")}:${progress?.get("failed")}"
         }
@@ -597,10 +604,14 @@ object TransferHost {
         if (pending == 0L) { manager.cancel(WAITING_NOTICE); return }
         val detail = records.values.map { it.detail }.firstOrNull { it.isNotBlank() }
             ?: "等待网络或系统调度，已保存传输进度"
+        val total = snapshot["totalProgress"] as? Map<*, *> ?: emptyMap<Any, Any>()
         manager.notify(WAITING_NOTICE, NotificationCompat.Builder(context, NOTICE_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("ImageFind · $pending 项等待继续")
-            .setContentText(detail).setOnlyAlertOnce(true).setAutoCancel(true)
+            .setContentText(progressLine("totalProgress", "本轮总进度") ?: detail)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOfNotNull(progressLine("totalProgress", "本轮总进度"), detail).joinToString("\n")))
+            .setProgress(100, (total["percent"] as? Number)?.toInt() ?: 0, total["indeterminate"] == true)
+            .setOnlyAlertOnce(true).setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, 0,
                 Intent(context, MainActivity::class.java).putExtra("transfers", true),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)).build())

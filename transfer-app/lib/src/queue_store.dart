@@ -11,8 +11,20 @@ class QueueStore {
     db.execute(
       'CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
     );
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS queue_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    );
   }
   final Database db;
+  String? setting(String key) =>
+      db.select('SELECT value FROM queue_settings WHERE key=?', [
+            key,
+          ]).firstOrNull?['value']
+          as String?;
+  void setSetting(String key, String value) => db.execute(
+    'INSERT INTO queue_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+    [key, value],
+  );
   static Future<QueueStore> open() async {
     final folder = await getApplicationSupportDirectory();
     await folder.create(recursive: true);

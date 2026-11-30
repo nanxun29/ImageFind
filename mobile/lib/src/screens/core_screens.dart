@@ -1,3 +1,4 @@
+import '../media_deletion_dialog.dart';
 import '../catalog_view.dart';
 import 'shell.dart' show uploadIntoPage;
 import '../collection_sort.dart';
@@ -1724,6 +1725,20 @@ class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
 
   Future<void> _organize(String action) async {
     if (_busy || _selected.isEmpty) return;
+    if (action == 'deleteMedia') {
+      await showSystemMediaDeletion(context, widget.api, [
+        for (final id in _selected) {'kind': 'video', 'id': id},
+      ]);
+      if (mounted)
+        setState(() {
+          _selected.clear();
+          _selecting = false;
+        });
+      widget.api.catalogMemory.invalidate(
+        (key) => key.startsWith('video-page:'),
+      );
+      return;
+    }
     setState(() => _busy = true);
     try {
       if (action == 'cover') {
@@ -1909,6 +1924,10 @@ class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
                         PopupMenuItem(value: 'remove', child: Text('移除分类标签')),
                         PopupMenuItem(value: 'replace', child: Text('替换分类标签')),
                         PopupMenuItem(value: 'cover', child: Text('设置封面')),
+                        PopupMenuItem(
+                          value: 'deleteMedia',
+                          child: Text('删除所选媒体…'),
+                        ),
                       ],
                       child: const Padding(
                         padding: EdgeInsets.all(12),

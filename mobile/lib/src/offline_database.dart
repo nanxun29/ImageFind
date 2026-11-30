@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 
@@ -70,7 +71,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       );
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -91,6 +92,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       if (from < 5) await _createHiddenHistory();
       if (from < 6) await _createCatalog();
       if (from < 7) await _createCatalogViews();
+      if (from < 8) await _createHiddenHistory();
     },
   );
 
@@ -109,34 +111,101 @@ final class OfflineDatabase extends _$OfflineDatabase {
 
   Future<void> _createHiddenHistory() async {
     await customStatement(
+      'CREATE TABLE IF NOT EXISTS client_upload_history (server TEXT NOT NULL, upload_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(server,upload_id))',
+    );
+    await customStatement(
       'CREATE TABLE IF NOT EXISTS hidden_download_history (task_key TEXT PRIMARY KEY)',
     );
     await customStatement(
       'CREATE TABLE IF NOT EXISTS upload_history_links (upload_id TEXT PRIMARY KEY, task_key TEXT NOT NULL)',
     );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS client_upload_owners (server TEXT NOT NULL, upload_id TEXT NOT NULL, task_key TEXT NOT NULL, PRIMARY KEY(server,upload_id))',
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO client_upload_owners(server,upload_id,task_key) SELECT c.server,h.upload_id,h.task_key FROM upload_history_links h JOIN transfer_contexts c ON c.kind='upload' AND c.task_key=h.task_key",
+    );
   }
 
-  Future<void> linkUploadHistory(
-    String uploadId,
-    String key,
-  ) => customStatement(
-    'INSERT OR REPLACE INTO upload_history_links(upload_id,task_key) VALUES(?,?)',
-    [uploadId, key],
-  );
-
-  Future<void> clearLinkedUploadHistory(String uploadId) async {
+  Future<List<String>> localUploadIds(String server) async {
     final rows = await customSelect(
-      'SELECT task_key FROM upload_history_links WHERE upload_id=?',
-      variables: [Variable(uploadId)],
+      "SELECT h.upload_id AS id FROM client_upload_owners h WHERE h.server=? UNION SELECT u.upload_id AS id FROM upload_entries u JOIN transfer_contexts c ON c.task_key=u.key AND c.kind='upload' WHERE c.server=? AND u.upload_id IS NOT NULL",
+      variables: [Variable(server), Variable(server)],
+    ).get();
+    return rows.map((r) => r.read<String>('id')).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> cachedClientUploads(String server) async =>
+      (await customSelect(
+            'SELECT payload FROM client_upload_history WHERE server=?',
+            variables: [Variable(server)],
+          ).get())
+          .map(
+            (r) => Map<String, dynamic>.from(
+              jsonDecode(r.read<String>('payload')) as Map,
+            ),
+          )
+          .toList();
+
+  Future<void> cacheClientUpload(
+    String server,
+    Map<String, dynamic> value,
+  ) async {
+    if (!(await localUploadIds(server)).contains(value['id'])) return;
+    await customStatement(
+      'INSERT INTO client_upload_history(server,upload_id,payload) VALUES(?,?,?) ON CONFLICT(server,upload_id) DO UPDATE SET payload=excluded.payload',
+      [server, value['id'], jsonEncode(value)],
+    );
+  }
+
+  Future<Set<String>> localTransferKeys(
+    String server,
+    String kind,
+  ) async => (await customSelect(
+    'SELECT task_key FROM transfer_contexts WHERE server=? AND kind=? AND account=?',
+    variables: [Variable(server), Variable(kind), Variable('admin')],
+  ).get()).map((r) => r.read<String>('task_key')).toSet();
+
+  Future<void> linkUploadHistory(String uploadId, String key) async {
+    final context = await transferContext('upload', key);
+    if (context?['server'] is String) {
+      await customStatement(
+        'INSERT OR REPLACE INTO client_upload_owners(server,upload_id,task_key) VALUES(?,?,?)',
+        [context!['server'], uploadId, key],
+      );
+    }
+    await customStatement(
+      'INSERT OR REPLACE INTO upload_history_links(upload_id,task_key) VALUES(?,?)',
+      [uploadId, key],
+    );
+  }
+
+  Future<void> clearLinkedUploadHistory(
+    String uploadId, {
+    String? server,
+  }) async {
+    final scope = server == null ? '' : ' AND server=?';
+    final args = [uploadId, ?server];
+    final rows = await customSelect(
+      'SELECT task_key FROM client_upload_owners WHERE upload_id=?$scope',
+      variables: [Variable(uploadId), if (server != null) Variable(server)],
     ).get();
     for (final row in rows) {
       final key = row.read<String>('task_key');
       await removeProgress('upload', key);
       await removeTransfer('upload', key);
+      await customStatement(
+        'DELETE FROM upload_history_links WHERE upload_id=? AND task_key=?',
+        [uploadId, key],
+      );
     }
     await customStatement(
-      'DELETE FROM upload_history_links WHERE upload_id=?',
-      [uploadId],
+      'DELETE FROM client_upload_history WHERE upload_id=?$scope',
+      args,
+    );
+    await customStatement(
+      'DELETE FROM client_upload_owners WHERE upload_id=?$scope',
+      args,
     );
   }
 

@@ -322,6 +322,7 @@ def assign_videos(
     preserve_tags: bool = False,
     move_existing: bool = False,
 ) -> int:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
     selected = list(dict.fromkeys(str(value) for value in video_ids))
     if collection_id is None:
         append = False
@@ -432,6 +433,7 @@ def create_group(
     parent_id: str | None = None,
     position: int | None = None,
 ) -> str:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
     if not conn.execute("SELECT 1 FROM collections WHERE id=?", (collection_id,)).fetchone():
         raise LookupError(collection_id)
     _validate_parent(conn, collection_id, parent_id)
@@ -504,6 +506,7 @@ def _available_group_name(
 
 
 def delete_group(conn: sqlite3.Connection, collection_id: str, group_id: str) -> int:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
     group = conn.execute(
         "SELECT * FROM collection_items WHERE id=? AND collection_id=? AND kind='group'",
         (group_id, collection_id),
@@ -554,6 +557,7 @@ def move_item(
     parent_id: str | None,
     position: int,
 ) -> None:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
     item = conn.execute(
         "SELECT * FROM collection_items WHERE id=? AND collection_id=?", (item_id, collection_id)
     ).fetchone()
@@ -610,6 +614,7 @@ def reorder_videos(conn: sqlite3.Connection, collection_id: str, video_ids: Iter
 
 
 def merge_collections(conn: sqlite3.Connection, source_id: str, target_id: str) -> int:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
     if source_id == target_id:
         return 0
     source = conn.execute("SELECT id FROM collections WHERE id=?", (source_id,)).fetchone()
@@ -681,6 +686,7 @@ def merge_collections(conn: sqlite3.Connection, source_id: str, target_id: str) 
 
 
 def dissolve_collection(conn: sqlite3.Connection, collection_id: str) -> int:
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(?))", ("collection-operations",))
     video_ids = _ordered_video_ids(conn, collection_id)
     result = conn.execute("DELETE FROM collections WHERE id=?", (collection_id,))
     if not result.rowcount:

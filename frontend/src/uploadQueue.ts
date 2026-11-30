@@ -44,6 +44,7 @@ export type QueueEntry = {
   /** 服务地址 + 登录用户；队列按它分区保存。 */
   account: string;
   serverId: string | null;
+  serverRecord?: Record<string, unknown>;
   name: string;
   size: number;
   lastModified: number;
@@ -219,6 +220,7 @@ export class UploadQueue {
   private files = new Map<string, File>();
   private listeners = new Set<Listener>();
   private account = "";
+  get currentAccount(){return this.account;}
   private pumping = false;
   private abort: AbortController | null = null;
   private activeId: string | null = null;
@@ -229,8 +231,12 @@ export class UploadQueue {
   private started = false;
 
   /** 由 App 在登录后调用；切换用户时重新载入该用户自己的队列。 */
-  async setAccount(account: string): Promise<void> {
-    if (account === this.account && this.started) return;
+  async setAccount(account: string, legacyAccount?:string): Promise<void> {
+    if(legacyAccount && legacyAccount!==account){
+      for(const entry of await readAccount(legacyAccount))await writeEntry({...entry,account});
+      this.entries=this.entries.map(entry=>entry.account===legacyAccount?{...entry,account}:entry);
+    }
+    if (account === this.account && this.started) {if(legacyAccount)await this.reload();return;}
     this.account = account;
     this.started = true;
     await this.reload();
@@ -263,6 +269,38 @@ export class UploadQueue {
 
   snapshot(): QueueEntry[] {
     return this.entries;
+  }
+
+  async clientRecords<T>(): Promise<T[]> {
+    const account = this.account;
+    const results: T[] = [];
+    const entries = this.entries.filter(entry => entry.serverId &&
+      !LOCAL_QUEUE_STATUSES.includes(entry.status));
+    for (let offset = 0; offset < entries.length; offset += 4) {
+      const batch = await Promise.all(entries.slice(offset, offset + 4).map(async entry => {
+        let record = entry.serverRecord;
+        if (!record || !["completed", "cancelled"].includes(String(record.status))) {
+          try {
+            record = await api<Record<string, unknown>>(`/uploads/${encodeURIComponent(entry.serverId!)}`);
+            const current = this.entries.find(row => row.id === entry.id);
+            if (account !== this.account || !current) return null;
+            // A cached server response is metadata for this local queue row,
+            // never a source of new rows from another client.
+            await this.persist({...current, serverRecord: record});
+          } catch { /* Cached local history remains readable while offline. */ }
+        }
+        return record as T | undefined;
+      }));
+      for (const record of batch) if (record) results.push(record);
+    }
+    return account === this.account ? results : [];
+  }
+
+  async forgetServerRecords(ids: string[]): Promise<void> {
+    const entries = this.entries.filter(entry => entry.serverId && ids.includes(entry.serverId));
+    for (const entry of entries) await removeEntry(entry.id);
+    this.entries = this.entries.filter(entry => !entries.includes(entry));
+    this.notify();
   }
 
   private notify(broadcast = true): void {

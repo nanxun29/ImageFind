@@ -1,10 +1,11 @@
+import {recordClientDownload,updateClientDownload} from '../clientDownloads';
 import {useEffect,useRef,useState} from 'react';
 import {appMediaUrl} from '../api';
 import {openDirect,startDirectDownload,type DirectSession} from '../directMedia';
 import {Sheet} from './ui/Sheet';
 import {Download} from './ui/Icons';
 
-type DownloadVideo={id:string;download_url:string;display_name?:string};
+type DownloadVideo={id:string;download_url:string;display_name?:string;size_bytes?:number};
 export function VideoDownload({video,className='action',compact=false}:{video:DownloadVideo;className?:string;compact?:boolean}){
   const [open,setOpen]=useState(false);
   return <><button type="button" aria-label="下载视频" className={className} onClick={()=>setOpen(true)}><Download/>{!compact&&<span>下载</span>}</button>{open&&<DownloadOptions video={video} onClose={()=>setOpen(false)}/>}</>;
@@ -12,24 +13,28 @@ export function VideoDownload({video,className='action',compact=false}:{video:Do
 function DownloadOptions({video,onClose}:{video:DownloadVideo;onClose:()=>void}){
   const [route,setRoute]=useState<'direct'|'proxy'>(()=>localStorage.getItem('imagefind:download-route')==='proxy'?'proxy':'direct');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[started,setStarted]=useState(false),[complete,setComplete]=useState(false);
+  const record=useRef<string|null>(null),directRunning=useRef(false);
   const session=useRef<DirectSession|null>(null),abort=useRef<AbortController|null>(null);
   useEffect(()=>{
-    const done=(event:Event)=>{if((event as CustomEvent).detail.id===session.current?.id){setComplete(true);session.current?.close();session.current=null}};
+    const done=(event:Event)=>{if((event as CustomEvent).detail.id===session.current?.id){setComplete(true);directRunning.current=false;if(record.current)void updateClientDownload(record.current,{status:'completed',completed_bytes:video.size_bytes||0});session.current?.close();session.current=null}};
+    const progress=(event:Event)=>{const value=(event as CustomEvent).detail;if(value.id===session.current?.id&&record.current)void updateClientDownload(record.current,{completed_bytes:value.done,total_bytes:value.total})};
+    window.addEventListener('imagefind-direct-progress',progress);
     window.addEventListener('imagefind-direct-complete',done);
-    return()=>{window.removeEventListener('imagefind-direct-complete',done);abort.current?.abort();session.current?.close()};
+    return()=>{window.removeEventListener('imagefind-direct-progress',progress);window.removeEventListener('imagefind-direct-complete',done);abort.current?.abort();session.current?.close();if(record.current&&directRunning.current)void updateClientDownload(record.current,{status:'interrupted'})};
   },[]);
-  function choose(value:'direct'|'proxy'){abort.current?.abort();session.current?.close();session.current=null;setRoute(value);setStarted(false);setComplete(false);setError('');setBusy(false);localStorage.setItem('imagefind:download-route',value)}
+  function choose(value:'direct'|'proxy'){if(record.current&&directRunning.current)void updateClientDownload(record.current,{status:'cancelled'});directRunning.current=false;abort.current?.abort();session.current?.close();session.current=null;setRoute(value);setStarted(false);setComplete(false);setError('');setBusy(false);localStorage.setItem('imagefind:download-route',value)}
   async function start(){
     abort.current?.abort();session.current?.close();const controller=new AbortController();abort.current=controller;
     setBusy(true);setError('');setComplete(false);
     try{
+      record.current=await recordClientDownload(video,route==='direct'?'preparing':'handed_to_browser');
       let url:string;
       if(route==='direct'){
-        const direct=await openDirect(video.id,'download',message=>{if(!controller.signal.aborted){setError(message);setStarted(false)}},controller.signal);
-        if(controller.signal.aborted){direct.close();return}session.current=startDirectDownload(direct);setStarted(true);return;
+        const direct=await openDirect(video.id,'download',message=>{if(!controller.signal.aborted){setError(message);setStarted(false);if(record.current)void updateClientDownload(record.current,{status:'failed',error:message})}},controller.signal);
+        if(controller.signal.aborted){direct.close();return}session.current=startDirectDownload(direct);directRunning.current=true;if(record.current)void updateClientDownload(record.current,{status:'downloading'});setStarted(true);return;
       }else{const target=new URL(appMediaUrl(video.download_url),location.href);target.searchParams.set('mode','proxy');url=target.href}
       const link=document.createElement('a');link.href=url;link.download=video.display_name||'video';document.body.append(link);link.click();link.remove();setStarted(true);
-    }catch(reason){if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:'下载失败')}
+    }catch(reason){if(!controller.signal.aborted){setError(reason instanceof Error?reason.message:'下载失败');if(record.current)void updateClientDownload(record.current,{status:'failed',error:reason instanceof Error?reason.message:'下载失败'})}}
     finally{if(!controller.signal.aborted)setBusy(false)}
   }
   return <Sheet title="下载视频" onClose={onClose} className="video-download-sheet">

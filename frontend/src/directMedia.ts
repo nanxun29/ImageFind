@@ -40,6 +40,7 @@ if('serviceWorker'in navigator)navigator.serviceWorker.addEventListener('message
   if(event.source!==navigator.serviceWorker.controller)return;
   const {type,id}=event.data||{};const session=owned.get(id);const port=event.ports[0];
   if(type==='direct-checkpoint'){if(session){session.manifest=event.data.manifest;session.checkpoint=event.data.checkpoint}return}
+  if(type==='direct-progress'){if(session?.manifest.purpose==='download')window.dispatchEvent(new CustomEvent('imagefind-direct-progress',{detail:{id,done:event.data.done,total:event.data.total}}));return}
   if(type==='direct-complete'){window.dispatchEvent(new CustomEvent('imagefind-direct-complete',{detail:{id}}));return}
   if(type==='direct-error'){session?.onError?.(event.data.error);return}
   if(!port)return;

@@ -471,8 +471,21 @@ class UploadStore {
   Future<void> release(String key, {bool completed = false}) async {
     forgetHashSessions(key);
     final row = await _database.uploadFor(key);
-    if (completed && row?.uploadId != null)
+    if (completed && row?.uploadId != null) {
       await _database.linkUploadHistory(row!.uploadId!, key);
+      final context = await _database.transferContext('upload', key);
+      final server = context?['server'];
+      if (server is String)
+        await _database.cacheClientUpload(server, {
+          'id': row.uploadId,
+          'filename': row.filename,
+          'status': 'transferring',
+          'size_bytes': row.sizeBytes,
+          'bytes_received': row.sizeBytes,
+          'progress': 1,
+          'stage_label': '已上传到 NAS，等待服务器处理',
+        });
+    }
     await _database.finishUploadProgress(
       key,
       row?.sizeBytes ?? 0,

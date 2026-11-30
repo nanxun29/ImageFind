@@ -1,0 +1,8 @@
+.media-deletion-sheet .ui-sheet-body { font-size:14px; line-height:1.6; }
+.media-deletion-sheet .check-line { display:flex; flex-direction:row; align-items:flex-start; gap:10px; margin:16px 0; cursor:pointer; }
+.media-deletion-sheet .check-line input { flex:0 0 18px; width:18px; height:18px; min-height:18px; margin:3px 0 0; padding:0; }
+.media-deletion-sheet .primary,.media-deletion-sheet .secondary { min-height:44px; font-size:14px; margin-top:12px; }
+.media-deletion-sheet .media-delete-confirm { background:var(--danger,var(--red)); color:white; box-shadow:none; }
+.server-transfers { margin-bottom:20px; }
+.server-transfers > summary { min-height:48px; padding:12px 4px; border-bottom:1px solid var(--line); font-weight:650; cursor:pointer; }
+.server-transfers > .page { padding:16px 0; }
