@@ -133,88 +133,101 @@ class _ImageMediaScreenState extends ConsumerState<ImageMediaScreen> {
     final api = ref.watch(apiProvider);
     final images = widget.queue.where((item) => item.isImage).toList();
     final index = images.indexWhere((item) => item.id == _image.id);
-    return Scaffold(
-      appBar: AppBar(
-        leading: BackButton(onPressed: () => Navigator.of(context).maybePop()),
-        title: Text(_image.title),
-        actions: [
-          IconButton(
-            tooltip: '图片信息',
-            icon: const Icon(Icons.info_outline),
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => AlertDialog(
-                title: const Text('图片信息'),
-                content: Text(
-                  '${_image.title}\n${_image.width} × ${_image.height}\n${_image.imageFormat.isEmpty ? _image.mimeType : _image.imageFormat}\n${_image.sizeBytes} 字节\n${_image.sourceName}',
+    return Theme(
+      data: ThemeData.dark().copyWith(scaffoldBackgroundColor: Colors.black),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(
+          backgroundColor: Colors.black,
+          foregroundColor: Colors.white,
+          leading: BackButton(
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          title: Text(_image.title),
+          actions: [
+            IconButton(
+              tooltip: '图片信息',
+              icon: const Icon(Icons.info_outline),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => AlertDialog(
+                  title: const Text('图片信息'),
+                  content: Text(
+                    '${_image.title}\n${_image.width} × ${_image.height}\n${_image.imageFormat.isEmpty ? _image.mimeType : _image.imageFormat}\n${_image.sizeBytes} 字节\n${_image.sourceName}',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('关闭'),
+                    ),
+                  ],
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('关闭'),
+              ),
+            ),
+            IconButton(
+              tooltip: _image.favorited ? '取消收藏' : '收藏',
+              onPressed: _busy ? null : _favorite,
+              icon: Icon(
+                _image.favorited ? Icons.favorite : Icons.favorite_border,
+              ),
+            ),
+            IconButton(
+              tooltip: '下载图片',
+              icon: const Icon(Icons.download_outlined),
+              onPressed: () =>
+                  downloadOfflineWithFallback(context, ref, _image),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Expanded(
+                child: InteractiveViewer(
+                  transformationController: _transform,
+                  minScale: 0.5,
+                  maxScale: 8,
+                  child: Center(
+                    child: Image.network(
+                      api
+                          .absoluteUri(
+                            _image.previewUrl ??
+                                '/api/v1/media/${_image.id}/preview',
+                          )
+                          .toString(),
+                      headers: api.mediaHeaders,
+                      fit: BoxFit.contain,
+                      loadingBuilder: (_, child, progress) => progress == null
+                          ? child
+                          : const CircularProgressIndicator(),
+                      errorBuilder: (_, _, _) =>
+                          const Text('图片加载失败，请检查网络后重新打开'),
+                    ),
+                  ),
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton(
+                    tooltip: '上一张',
+                    onPressed: index > 0 ? () => _step(-1) : null,
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Text(index >= 0 ? '${index + 1} / ${images.length}' : '图片'),
+                  IconButton(
+                    tooltip: '下一张',
+                    onPressed: index >= 0 && index + 1 < images.length
+                        ? () => _step(1)
+                        : null,
+                    icon: const Icon(Icons.chevron_right),
                   ),
                 ],
               ),
-            ),
-          ),
-          IconButton(
-            tooltip: _image.favorited ? '取消收藏' : '收藏',
-            onPressed: _busy ? null : _favorite,
-            icon: Icon(
-              _image.favorited ? Icons.favorite : Icons.favorite_border,
-            ),
-          ),
-          IconButton(
-            tooltip: '下载图片',
-            icon: const Icon(Icons.download_outlined),
-            onPressed: () => downloadOfflineWithFallback(context, ref, _image),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: InteractiveViewer(
-              transformationController: _transform,
-              minScale: 0.5,
-              maxScale: 8,
-              child: Center(
-                child: Image.network(
-                  api
-                      .absoluteUri(
-                        _image.previewUrl ??
-                            '/api/v1/media/${_image.id}/preview',
-                      )
-                      .toString(),
-                  headers: api.mediaHeaders,
-                  fit: BoxFit.contain,
-                  loadingBuilder: (_, child, progress) => progress == null
-                      ? child
-                      : const CircularProgressIndicator(),
-                  errorBuilder: (_, _, _) => const Text('图片加载失败，请检查网络后重新打开'),
-                ),
-              ),
-            ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                tooltip: '上一张',
-                onPressed: index > 0 ? () => _step(-1) : null,
-                icon: const Icon(Icons.chevron_left),
-              ),
-              Text(index >= 0 ? '${index + 1} / ${images.length}' : '图片'),
-              IconButton(
-                tooltip: '下一张',
-                onPressed: index >= 0 && index + 1 < images.length
-                    ? () => _step(1)
-                    : null,
-                icon: const Icon(Icons.chevron_right),
-              ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

@@ -1068,6 +1068,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
           SnackBar(
             content: const Text('原画解码负载较高，可切换 720p'),
+            persist: false,
+            duration: const Duration(seconds: 5),
+            showCloseIcon: true,
             action: SnackBarAction(
               label: '切换 720p',
               onPressed: () => unawaited(_switchQuality('720p')),
@@ -1646,7 +1649,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           children: [
             for (final item in <(String, String, IconData)>[
               ('collection', '加入合集', Icons.collections_bookmark_outlined),
-              ('download', '下载视频', Icons.download_outlined),
               (
                 'mask',
                 masked ? '关闭封面遮罩' : '开启封面遮罩',
@@ -1676,9 +1678,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           );
           if (changed == true && mounted) await _refreshVideo();
           break;
-        case 'download':
-          await _downloadOffline();
-          break;
         case 'mask':
           final currentMask = await ref.read(maskCoversProvider.future);
           await ref.read(apiProvider).updatePreferences({
@@ -1692,7 +1691,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           await _edit(null);
           break;
         case 'cover':
-          if (_engineReady) await _player.pause();
+          if (_engineReady) {
+            try {
+              await _player.pause().timeout(const Duration(seconds: 1));
+            } catch (_) {
+              // Decoder failures must not prevent cover editing.
+            }
+          }
           if (!mounted) return;
           final coverSaved = await Navigator.of(context).push<bool>(
             MaterialPageRoute(

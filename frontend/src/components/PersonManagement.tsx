@@ -13,7 +13,7 @@ export function PersonManagement({person,onClose,onSaved}:{person:Person;onClose
   const [q,setQ]=useState(''),[candidates,setCandidates]=useState<Person[]>([]),[cursor,setCursor]=useState<string|null>(null),[next,setNext]=useState<string|null>(null),[loading,setLoading]=useState(false);
   const [selected,setSelected]=useState<Map<string,Person>>(new Map()),[target,setTarget]=useState(person.id);
   const [faces,setFaces]=useState<Face[]>([]),[faceIds,setFaceIds]=useState<Set<string>>(new Set()),[faceMore,setFaceMore]=useState(true),[faceBusy,setFaceBusy]=useState(false),[splitName,setSplitName]=useState('');
-  useEffect(()=>{let live=true;setReady(false);api<Person>(`/people/${person.id}`).then(()=>{if(live)setReady(true)}).catch(e=>{if(live)setError(`无法加载人物管理，请确认已安装配套服务端：${(e as Error).message}`)});return()=>{live=false}},[person.id,revision]);
+  useEffect(()=>{let live=true;setReady(false);api<Person>(`/people/${person.id}`).then(()=>{if(live)setReady(true)}).catch(e=>{if(live)setError(`无法加载人物资料：${(e as Error).message}`)});return()=>{live=false}},[person.id,revision]);
   useEffect(()=>{
     const controller=new AbortController();let live=true;setLoading(true);
     const timer=setTimeout(()=>{const params=new URLSearchParams({limit:'30',q});if(cursor)params.set('cursor',cursor);
@@ -40,19 +40,19 @@ export function PersonManagement({person,onClose,onSaved}:{person:Person;onClose
     <label>人物名称<input value={name} onChange={e=>setName(e.target.value)} disabled={busy}/></label>
     <label><input type="checkbox" checked={hidden} onChange={e=>setHidden(e.target.checked)} disabled={busy}/>隐藏该人物</label>
     <button type="button" className="primary" disabled={!ready||busy||!name.trim()} onClick={()=>void run(async()=>{await api(`/people/${person.id}`,{method:'PATCH',body:JSON.stringify({name,hidden})});onSaved(person.id)})}>保存人物资料</button>
-    <fieldset disabled={busy||!ready}><legend>合并重复人物</legend><p>选择要合并的人物</p>
+    <details className="person-management-operation"><summary>合并重复人物</summary><fieldset disabled={busy||!ready}><legend className="sr-only">合并重复人物</legend><p>选择要合并的人物</p>
       <label>搜索人物<input value={q} onChange={e=>{setQ(e.target.value);setCursor(null)}}/></label>
       <div className="person-candidate-list">{candidates.filter(p=>p.id!==person.id).map(p=><label key={p.id}><input type="checkbox" checked={selected.has(p.id)} onChange={e=>setSelected(old=>{const value=new Map(old);if(e.target.checked)value.set(p.id,p);else{value.delete(p.id);if(target===p.id)setTarget(person.id)}return value})}/>{p.thumbnail_url&&<img loading="lazy" src={appMediaUrl(p.thumbnail_url)} alt=""/>}<span>{p.name} · {p.face_count||0} 张人脸</span></label>)}</div>
       {loading?<p role="status">正在读取人物…</p>:next?<button type="button" onClick={()=>setCursor(next)}>继续读取人物</button>:!candidates.filter(p=>p.id!==person.id).length?<p>没有其他符合条件的人物</p>:null}
       <label>保留人物<Select value={target} onChange={e=>setTarget(e.target.value)}>{[person,...selected.values()].map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</Select></label>
       <p>已选择 {selected.size} 个重复人物</p><button type="button" className="primary" disabled={!selected.size||loading} onClick={()=>void merge()}>合并人物</button>
-    </fieldset>
-    <fieldset disabled={busy||!ready}><legend>纠正人脸归属</legend><p>选择要拆分的人脸</p>
+    </fieldset></details>
+    <details className="person-management-operation"><summary>纠正人脸归属</summary><fieldset disabled={busy||!ready}><legend className="sr-only">纠正人脸归属</legend><p>选择要拆分的人脸</p>
       <div className="face-grid">{faces.map(f=><label key={f.id}><input type="checkbox" checked={faceIds.has(f.id)} onChange={e=>setFaceIds(old=>{const n=new Set(old);if(e.target.checked)n.add(f.id);else n.delete(f.id);return n})}/><img loading="lazy" src={appMediaUrl(f.thumbnail_url)} alt={f.video_title}/><span>{f.video_title} · {Math.round(f.timestamp_ms/1000)} 秒</span></label>)}</div>
       {faceMore&&<button type="button" disabled={faceBusy} onClick={()=>void loadFaces()}>{faceBusy?'正在读取…':'继续读取人脸'}</button>}
       <label>拆分后人物名称<input value={splitName} onChange={e=>setSplitName(e.target.value)} placeholder="可选"/></label>
       <button type="button" disabled={!faceIds.size} onClick={()=>void run(async()=>{await api(`/people/${person.id}/split`,{method:'POST',body:JSON.stringify({face_ids:[...faceIds],name:splitName})});onSaved(person.id)})}>拆分所选人脸</button>
-    </fieldset>
+    </fieldset></details>
     {confirmation&&<Sheet title={confirmation.title} onClose={()=>confirmation.finish(false)}><p>{confirmation.message}</p><button type="button" className="secondary" onClick={()=>confirmation.finish(false)}>取消</button><button type="button" className="primary" onClick={()=>confirmation.finish(true)}>确认</button></Sheet>}
     <button type="button" className="danger-text" disabled={busy||!ready} onClick={()=>void (async()=>{if(await confirm('清除人物纠正样本','清除这个人物长期记住的人脸参考样本，现有识别结果保持原样。',true))await run(async()=>{await api(`/people/${person.id}/reference-samples`,{method:'DELETE'});onSaved(person.id)})})()}>清除纠正样本</button>
   </Sheet>;

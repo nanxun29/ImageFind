@@ -299,7 +299,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
       expect(find.text('缓冲 99%'), findsOneWidget);
-      await tester.tap(find.byTooltip('更多'));
+      await tester.tap(find.byTooltip('播放信息'));
       await tester.pump();
       expect(find.text('视频与播放信息'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
@@ -404,7 +404,7 @@ void main() {
       tester.widget<Slider>(find.byType(Slider).first).onChangeEnd!(110000);
       await tester.pump();
       expect(seek, const Duration(seconds: 110));
-      await tester.tap(find.byTooltip('更多'));
+      await tester.tap(find.byTooltip('播放信息'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('画面设置'));
       await tester.tap(find.text('画面设置'));

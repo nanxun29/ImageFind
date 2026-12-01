@@ -1,6 +1,6 @@
 import '../media_deletion_dialog.dart';
 import '../catalog_view.dart';
-import 'shell.dart' show uploadIntoPage;
+import 'shell.dart' show uploadIntoPage, showLibraryUploadSheet;
 import '../collection_sort.dart';
 import 'collection_browser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -65,7 +65,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final api = ref.watch(apiProvider);
-    final active = selected == 4 ? 2 : selected;
+    final active = selected;
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 62,
@@ -140,14 +140,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           child: _HomeChannels(
             selected: selected,
             onSelected: (value) {
-              if (value == 2) {
-                context.go('/library?tab=collections');
-                return;
-              }
-              if (value == 3) {
-                context.go('/library?tab=people');
-                return;
-              }
               setState(() => selected = value);
             },
           ),
@@ -201,7 +193,7 @@ class _HomeChannels extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
     height: 46,
     child: Row(
-      children: ['推荐', '最新', '合集', '人物', '待整理'].asMap().entries.map((entry) {
+      children: ['推荐', '最新', '待整理'].asMap().entries.map((entry) {
         final active = selected == entry.key;
         return Expanded(
           child: InkWell(
@@ -958,6 +950,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       child: Text('资料库', style: context.text.headlineMedium),
                     ),
                     IconButton(
+                      tooltip: '上传',
+                      icon: const Icon(Icons.upload_outlined),
+                      onPressed: () => showLibraryUploadSheet(context, ref),
+                    ),
+                    IconButton(
                       onPressed: () async {
                         if (tab == 'videos') {
                           await _videoCatalog.currentState?.showActions();
@@ -1252,18 +1249,6 @@ class ProfileScreen extends ConsumerWidget {
               GroupSurface(
                 children: [
                   AppListTile(
-                    icon: Icons.play_circle_outline_rounded,
-                    title: '自动连播',
-                    subtitle: '播完后继续相关内容',
-                    trailing: Switch.adaptive(
-                      value: true,
-                      onChanged: (value) => ref
-                          .read(apiProvider)
-                          .updatePreferences({'autoplay': value})
-                          .catchError((_) {}),
-                    ),
-                  ),
-                  AppListTile(
                     icon: Icons.visibility_off_outlined,
                     title: '隐私遮罩',
                     subtitle: '浏览时模糊所有封面',
@@ -1308,12 +1293,6 @@ class ProfileScreen extends ConsumerWidget {
                             'http'
                         ? 'HTTP 连接：加密直连密钥会在局域网明文传输'
                         : 'ImageFind 直连模式',
-                    onTap: () => showMessage(context, '服务器连接正常'),
-                  ),
-                  AppListTile(
-                    icon: Icons.password_rounded,
-                    title: '安全与密码',
-                    onTap: () => context.push('/manage/security'),
                   ),
                   AppListTile(
                     icon: Icons.key_outlined,
@@ -1854,33 +1833,54 @@ class _VideoCatalogState extends ConsumerState<_VideoCatalog> {
       header: Column(
         children: [
           if (widget.header != null) widget.header!,
-          Align(
-            alignment: Alignment.centerRight,
-            child: IconButton(
-              tooltip: _listMode ? '网格展示' : '列表展示',
-              icon: Icon(
-                _listMode ? Icons.grid_view : Icons.view_list_outlined,
-              ),
-              onPressed: () async {
-                final value = !_listMode;
-                await saveListView(widget.api, _viewKey, value);
-                if (mounted) setState(() => _listMode = value);
-              },
-            ),
-          ),
           Padding(
-            padding: const EdgeInsets.all(8),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'all', label: Text('全部')),
-                ButtonSegment(value: 'video', label: Text('视频')),
-                ButtonSegment(value: 'image', label: Text('图片')),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                PopupMenuButton<String>(
+                  tooltip: '媒体类型',
+                  initialValue: _mediaType,
+                  onSelected: (value) => setState(() {
+                    _mediaType = value;
+                    _selected.clear();
+                  }),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'all', child: Text('全部媒体')),
+                    PopupMenuItem(value: 'video', child: Text('视频')),
+                    PopupMenuItem(value: 'image', child: Text('图片')),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 14,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(switch (_mediaType) {
+                          'video' => '视频',
+                          'image' => '图片',
+                          _ => '全部媒体',
+                        }),
+                        const Icon(Icons.expand_more, size: 18),
+                      ],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: _listMode ? '网格展示' : '列表展示',
+                  icon: Icon(
+                    _listMode ? Icons.grid_view : Icons.view_list_outlined,
+                  ),
+                  onPressed: () async {
+                    final value = !_listMode;
+                    await saveListView(widget.api, _viewKey, value);
+                    if (mounted) setState(() => _listMode = value);
+                  },
+                ),
               ],
-              selected: {_mediaType},
-              onSelectionChanged: (value) => setState(() {
-                _mediaType = value.first;
-                _selected.clear();
-              }),
             ),
           ),
         ],

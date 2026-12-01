@@ -95,6 +95,7 @@ class DualPaneBrowser extends StatefulWidget {
     required this.onDestinationChanged,
     required this.onCollectionOperation,
     this.onBackStateChanged,
+    this.setupMessage = '尚未绑定媒体库，请先设置连接',
   });
   final TransferApi api;
   final String sourceId;
@@ -102,6 +103,7 @@ class DualPaneBrowser extends StatefulWidget {
   final Future<String> Function(Map<String, dynamic>)? onFileOperation;
   final Future<void> Function(Map<String, dynamic>) onCollectionOperation;
   final VoidCallback onSetup;
+  final String setupMessage;
   final VoidCallback? onBackStateChanged;
   final ValueChanged<Map<String, dynamic>> onDestinationChanged;
   @override
@@ -172,7 +174,10 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     }
   }
 
-  bool expanded = false, working = false;
+  bool? singlePane;
+  bool working = false;
+  bool get expanded => singlePane ?? MediaQuery.sizeOf(context).width < 720;
+  set expanded(bool value) => singlePane = value;
   String get storageKey => 'dual_panes:v2';
   @override
   void initState() {
@@ -1000,42 +1005,52 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                   tooltip: '本栏工具',
                   onSelected: (action) => paneAction(p, action),
                   itemBuilder: (_) => [
-                    const PopupMenuItem(value: 'search', child: Text('搜索')),
-                    const PopupMenuItem(value: 'sort', child: Text('排序')),
+                    if (p.rows.isNotEmpty)
+                      const PopupMenuItem(value: 'search', child: Text('搜索')),
+                    if (p.rows.isNotEmpty)
+                      const PopupMenuItem(value: 'sort', child: Text('排序')),
                     const PopupMenuItem(
                       value: 'address',
                       child: Text('粘贴路径打开'),
                     ),
-                    const PopupMenuItem(
-                      value: 'mkdir',
-                      child: Text('新建目录 / 分组'),
-                    ),
-                    const PopupMenuItem(value: 'select_all', child: Text('全选')),
+                    if (p.uri != null ||
+                        p.connectionId != null ||
+                        !p.local && widget.sourceId.isNotEmpty)
+                      const PopupMenuItem(
+                        value: 'mkdir',
+                        child: Text('新建目录 / 分组'),
+                      ),
+                    if (p.rows.isNotEmpty)
+                      const PopupMenuItem(
+                        value: 'select_all',
+                        child: Text('全选'),
+                      ),
                     const PopupMenuItem(value: 'refresh', child: Text('刷新')),
-                    const PopupMenuItem(
+                    PopupMenuItem(
                       value: 'expand',
-                      child: Text('展开 / 恢复双栏'),
+                      child: Text(expanded ? '切换双栏' : '切换单栏'),
                     ),
                   ],
                 ),
-                IconButton(
-                  tooltip: '上一级',
-                  onPressed: !canGoUp(p)
-                      ? null
-                      : () async {
-                          active = index;
-                          try {
-                            await back(p);
-                          } catch (e) {
-                            if (mounted)
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(errorMessage(e))),
-                              );
-                          }
-                          notifyBackState();
-                        },
-                  icon: const Icon(Icons.arrow_upward, size: 19),
-                ),
+                if (canGoUp(p))
+                  IconButton(
+                    tooltip: '上一级',
+                    onPressed: !canGoUp(p)
+                        ? null
+                        : () async {
+                            active = index;
+                            try {
+                              await back(p);
+                            } catch (e) {
+                              if (mounted)
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(errorMessage(e))),
+                                );
+                            }
+                            notifyBackState();
+                          },
+                    icon: const Icon(Icons.arrow_upward, size: 19),
+                  ),
               ],
             ),
           ),
@@ -1051,7 +1066,7 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
               ),
             ),
             subtitle: Text(
-              '${p.rows.length} 项 · 已选 ${p.selected.length}',
+              '${p.rows.length} 项${p.selected.isEmpty ? '' : ' · 已选 ${p.selected.length}'}',
               style: const TextStyle(fontSize: 11),
             ),
             onTap: () => setState(() => active = index),
@@ -1083,9 +1098,22 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                   )
                 : !p.local && p.connectionId == null && widget.sourceId.isEmpty
                 ? Center(
-                    child: TextButton(
-                      onPressed: widget.onSetup,
-                      child: const Text('设置连接'),
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.setupMessage,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: widget.onSetup,
+                            child: const Text('设置连接'),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : visibleRows.isEmpty
@@ -1194,6 +1222,28 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     final source = panes[active];
     return Column(
       children: [
+        if (expanded)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: SegmentedButton<int>(
+              segments: [
+                for (var index = 0; index < panes.length; index++)
+                  ButtonSegment(
+                    value: index,
+                    label: Text(
+                      panes[index].connectionId != null
+                          ? panes[index].connectionName
+                          : panes[index].local
+                          ? '本机'
+                          : '媒体库',
+                    ),
+                  ),
+              ],
+              selected: {active},
+              onSelectionChanged: (value) =>
+                  repaint(() => active = value.first),
+            ),
+          ),
         Expanded(
           child: expanded
               ? pane(active)

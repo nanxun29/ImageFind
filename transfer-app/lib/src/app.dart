@@ -114,6 +114,18 @@ class _TransferHomeState extends State<TransferHome> {
   String systemConnection = '尚未登录', cloudConnection = '尚未登录';
   bool validating = false;
   bool pendingBinding = false;
+  String get librarySetupMessage => api.session.isEmpty
+      ? '请先登录 ImageFind 系统'
+      : libraries.isEmpty
+      ? '没有兼容的直传媒体库，请在系统中配置可写的 OpenList/AList 来源'
+      : '尚未绑定媒体库，请在设置中验证目标目录';
+  bool get canChooseCloudDirectory =>
+      api.session.isNotEmpty &&
+      libraries.isNotEmpty &&
+      cloudAccount.isNotEmpty &&
+      libraries.any((item) => item['source_id'] == selectedSource);
+  bool get canBindLibrary =>
+      canChooseCloudDirectory && cloudRootName != '尚未选择目录';
   Timer? polling;
   @override
   void initState() {
@@ -1070,6 +1082,7 @@ class _TransferHomeState extends State<TransferHome> {
                         key: paneKey,
                         api: api,
                         sourceId: '${binding['source_id'] ?? ''}',
+                        setupMessage: librarySetupMessage,
                         onSetup: () => setState(() => tab = 2),
                         onBackStateChanged: () {
                           if (mounted) setState(() {});
@@ -2073,13 +2086,15 @@ class _TransferHomeState extends State<TransferHome> {
         subtitle: Text(systemConnection),
         tilePadding: EdgeInsets.zero,
         children: [
-          TextButton(
-            onPressed: validating ? null : validateConnections,
-            child: const Text('重试连接'),
-          ),
+          if (api.session.isNotEmpty)
+            TextButton(
+              onPressed: validating ? null : validateConnections,
+              child: const Text('重试连接'),
+            ),
           const SizedBox(height: 8),
           const SizedBox(height: 16),
           TextField(
+            key: const PageStorageKey('system-server-input'),
             controller: server,
             keyboardType: TextInputType.url,
             autocorrect: false,
@@ -2091,6 +2106,7 @@ class _TransferHomeState extends State<TransferHome> {
           ),
           const SizedBox(height: 12),
           TextField(
+            key: const PageStorageKey('system-password-input'),
             controller: password,
             obscureText: true,
             enableSuggestions: false,
@@ -2117,28 +2133,30 @@ class _TransferHomeState extends State<TransferHome> {
                   }, success: '系统已登录'),
             child: const Text('登录系统'),
           ),
-          TextButton(
-            onPressed: busy
-                ? null
-                : () => perform(() async {
-                    await TransferApi.storage.delete(key: 'transfer_login');
-                    password.clear();
-                  }, success: '已忘记保存的密码，当前登录仍有效'),
-            child: const Text('忘记保存的密码'),
-          ),
-          TextButton(
-            onPressed: busy
-                ? null
-                : () => perform(() async {
-                    await clearBinding();
-                    await api.logout();
-                    password.clear();
-                    systemConnection = '尚未登录';
-                    libraries = [];
-                    selectedSource = '';
-                  }, success: '已退出系统，传输进度保留'),
-            child: const Text('退出系统'),
-          ),
+          if (password.text.isNotEmpty)
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () => perform(() async {
+                      await TransferApi.storage.delete(key: 'transfer_login');
+                      password.clear();
+                    }, success: '已忘记保存的密码，当前登录仍有效'),
+              child: const Text('忘记保存的密码'),
+            ),
+          if (api.session.isNotEmpty)
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () => perform(() async {
+                      await clearBinding();
+                      await api.logout();
+                      password.clear();
+                      systemConnection = '尚未登录';
+                      libraries = [];
+                      selectedSource = '';
+                    }, success: '已退出系统，传输进度保留'),
+              child: const Text('退出系统'),
+            ),
           const SizedBox(height: 28),
         ],
       ),
@@ -2166,10 +2184,12 @@ class _TransferHomeState extends State<TransferHome> {
             label: const Text('打开移动云盘登录'),
           ),
           ExpansionTile(
+            key: const PageStorageKey('cloud-existing-authorization'),
             title: const Text('使用已有授权'),
             tilePadding: EdgeInsets.zero,
             children: [
               TextField(
+                key: const PageStorageKey('cloud-authorization-input'),
                 controller: authorization,
                 obscureText: true,
                 enableSuggestions: false,
@@ -2198,13 +2218,18 @@ class _TransferHomeState extends State<TransferHome> {
         key: const PageStorageKey('library-connection'),
         initiallyExpanded: binding.isEmpty && api.session.isNotEmpty,
         title: const Text('绑定媒体库目录'),
-        subtitle: Text(binding.isEmpty ? '尚未绑定' : '${binding['name']}'),
+        subtitle: Text(
+          binding.isEmpty ? librarySetupMessage : '${binding['name']}',
+        ),
         tilePadding: EdgeInsets.zero,
         children: [
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             key: ValueKey(selectedSource),
-            initialValue: selectedSource.isEmpty ? null : selectedSource,
+            initialValue:
+                libraries.any((item) => item['source_id'] == selectedSource)
+                ? selectedSource
+                : null,
             decoration: const InputDecoration(
               labelText: '系统媒体库',
               border: OutlineInputBorder(),
@@ -2217,7 +2242,7 @@ class _TransferHomeState extends State<TransferHome> {
                   ),
                 )
                 .toList(),
-            onChanged: busy
+            onChanged: busy || api.session.isEmpty || libraries.isEmpty
                 ? null
                 : (v) async {
                     setState(() => selectedSource = v ?? '');
@@ -2226,7 +2251,9 @@ class _TransferHomeState extends State<TransferHome> {
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
-            onPressed: busy ? null : () => perform(pickCloudDirectory),
+            onPressed: busy || !canChooseCloudDirectory
+                ? null
+                : () => perform(pickCloudDirectory),
             icon: const Icon(Icons.folder_open),
             label: Text('网盘目录：$cloudRootName'),
           ),
@@ -2237,7 +2264,7 @@ class _TransferHomeState extends State<TransferHome> {
               '服务端目标：/${libraries.firstWhere((e) => e['source_id'] == selectedSource)['physical_root']}',
             ),
           FilledButton(
-            onPressed: busy
+            onPressed: busy || !canBindLibrary
                 ? null
                 : () => perform(bindLibrary, success: '目录绑定成功，可以开始传输'),
             child: Text(pendingBinding ? '继续验证目录' : '验证并绑定目录'),

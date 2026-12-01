@@ -84,6 +84,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(OutlinedButton, '管理人物'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('合并重复人物'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('重复人物'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
@@ -99,7 +101,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('确认'));
       await tester.pumpAndSettle();
-      expect(router.routerDelegate.currentConfiguration.last.matchedLocation, '/person/other');
+      expect(
+        router.routerDelegate.currentConfiguration.last.matchedLocation,
+        '/person/other',
+      );
       expect(find.text('重复人物'), findsWidgets);
       router.pop();
       await tester.pumpAndSettle();
@@ -134,6 +139,8 @@ void main() {
         ),
       );
       await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('合并重复人物'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('重复人物'));
       await tester.pumpAndSettle();
@@ -175,7 +182,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('配套服务端'), findsOneWidget);
+    expect(find.textContaining('检查连接'), findsOneWidget);
     final button = tester.widget<FilledButton>(
       find.widgetWithText(FilledButton, '保存人物资料'),
     );

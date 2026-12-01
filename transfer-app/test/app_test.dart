@@ -356,6 +356,56 @@ void main() {
     },
   );
 
+  testWidgets(
+    'logged-out setup disables binding and cloud authorization expands safely',
+    (tester) async {
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      expect(find.text('退出系统'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('绑定媒体库目录'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('绑定媒体库目录'));
+      await tester.pumpAndSettle();
+      final bindButton = find.widgetWithText(FilledButton, '验证并绑定目录');
+      expect(tester.widget<FilledButton>(bindButton).onPressed, isNull);
+      expect(find.text('请先登录 ImageFind 系统'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('中国移动云盘'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await Scrollable.ensureVisible(
+        tester.element(find.text('中国移动云盘')),
+        alignment: .5,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('中国移动云盘'));
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 3; i++) {
+        await tester.scrollUntilVisible(
+          find.text('使用已有授权'),
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await Scrollable.ensureVisible(
+          tester.element(find.text('使用已有授权')),
+          alignment: .5,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('使用已有授权'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final size in [
     const Size(390, 844),
     const Size(840, 1000),
@@ -413,7 +463,7 @@ void main() {
         await tester.tap(find.text('文件').last);
         await tester.pumpAndSettle();
         expect(find.text('授权本机目录'), findsOneWidget);
-        expect(find.text('媒体库'), findsOneWidget);
+        expect(find.text('媒体库'), findsWidgets);
         expect(tester.takeException(), isNull);
         await capture('files');
         await tester.pumpWidget(const SizedBox.shrink());

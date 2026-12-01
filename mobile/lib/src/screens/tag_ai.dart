@@ -406,45 +406,55 @@ class _TagAiScreenState extends State<TagAiScreen> {
                 value: _enabled,
                 onChanged: _busy ? null : (v) => setState(() => _enabled = v),
               ),
-              DropdownButtonFormField<String>(
-                initialValue: _method,
-                decoration: const InputDecoration(labelText: '识别方式'),
-                items: const [
-                  DropdownMenuItem(value: 'visual', child: Text('画面语义')),
-                  DropdownMenuItem(value: 'text', child: Text('关键词')),
-                  DropdownMenuItem(value: 'examples', child: Text('示例画面匹配')),
-                ],
-                onChanged: _busy ? null : (v) => setState(() => _method = v!),
-              ),
-              if (_method == 'visual')
+              if (_enabled)
+                DropdownButtonFormField<String>(
+                  initialValue: _method,
+                  decoration: const InputDecoration(labelText: '识别方式'),
+                  items: const [
+                    DropdownMenuItem(value: 'visual', child: Text('画面语义')),
+                    DropdownMenuItem(value: 'text', child: Text('关键词')),
+                    DropdownMenuItem(value: 'examples', child: Text('示例画面匹配')),
+                  ],
+                  onChanged: _busy ? null : (v) => setState(() => _method = v!),
+                ),
+              if (_enabled && _method == 'visual')
                 TextField(
                   controller: _description,
                   maxLines: 3,
-                  decoration: const InputDecoration(labelText: '画面描述（可用概括性描述）'),
+                  decoration: const InputDecoration(labelText: '画面描述'),
                 ),
-              if (_method == 'text')
+              if (_enabled && _method == 'text')
                 TextField(
                   controller: _terms,
                   decoration: const InputDecoration(labelText: '关键词（逗号分隔）'),
                 ),
-              Text(
-                '相似度阈值：${(_method == 'examples' ? _exampleThreshold : _threshold).toStringAsFixed(2)}',
-              ),
-              Slider(
-                min: -1,
-                max: 1,
-                value: _method == 'examples' ? _exampleThreshold : _threshold,
-                onChanged: _busy
-                    ? null
-                    : (v) => setState(() {
-                        if (_method == 'examples') {
-                          _exampleThreshold = v;
-                        } else {
-                          _threshold = v;
-                        }
-                      }),
-              ),
-              if (_method == 'examples') ...[
+              if (_enabled && _method != 'text')
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('高级设置'),
+                  children: [
+                    Text(
+                      '相似度阈值：${(_method == 'examples' ? _exampleThreshold : _threshold).toStringAsFixed(2)}',
+                    ),
+                    Slider(
+                      min: -1,
+                      max: 1,
+                      value: _method == 'examples'
+                          ? _exampleThreshold
+                          : _threshold,
+                      onChanged: _busy
+                          ? null
+                          : (v) => setState(() {
+                              if (_enabled && _method == 'examples') {
+                                _exampleThreshold = v;
+                              } else {
+                                _threshold = v;
+                              }
+                            }),
+                    ),
+                  ],
+                ),
+              if (_enabled && _method == 'examples') ...[
                 const Text('匹配结果需人工确认'),
                 for (final frame in _examples)
                   ListTile(
@@ -519,12 +529,13 @@ class _TagAiScreenState extends State<TagAiScreen> {
                       }),
                 child: Text(_busy ? '处理中…' : '保存配置'),
               ),
-              OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => _run(() => _analyze(preview: false)),
-                child: const Text('选择视频生成建议'),
-              ),
+              if (_enabled)
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() => _analyze(preview: false)),
+                  child: const Text('选择视频生成建议'),
+                ),
               Row(
                 children: [
                   const Expanded(child: Text('待确认建议')),
@@ -562,23 +573,24 @@ class _TagAiScreenState extends State<TagAiScreen> {
                           }
                         }),
                 ),
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilledButton(
-                    onPressed: _busy || _decisions.isEmpty
-                        ? null
-                        : () => _run(() => _decide('accept')),
-                    child: const Text('接受所选'),
-                  ),
-                  TextButton(
-                    onPressed: _busy || _decisions.isEmpty
-                        ? null
-                        : () => _run(() => _decide('reject')),
-                    child: const Text('拒绝所选'),
-                  ),
-                ],
-              ),
+              if (_suggestions.isNotEmpty)
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilledButton(
+                      onPressed: _busy || _decisions.isEmpty
+                          ? null
+                          : () => _run(() => _decide('accept')),
+                      child: const Text('接受所选'),
+                    ),
+                    TextButton(
+                      onPressed: _busy || _decisions.isEmpty
+                          ? null
+                          : () => _run(() => _decide('reject')),
+                      child: const Text('拒绝所选'),
+                    ),
+                  ],
+                ),
             ],
           ),
   );

@@ -43,6 +43,51 @@ def _seed_video(app, tmp_path: Path) -> str:
     return video_id
 
 
+def test_media_state_preserves_favorites_and_rejects_image_progress(tmp_path: Path):
+    app = create_app(Settings(data_dir=tmp_path, embedding_backend="hash", scan_interval_seconds=86400))
+    video_id = _seed_video(app, tmp_path)
+    service = app.state.services
+    _, token = service.auth.create_api_token("state-regression")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    service.jobs.enqueue("index_video", {"video_id": video_id})
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            endpoint = f"/api/v1/videos/{video_id}/state"
+            favorite = await client.patch(endpoint, headers=headers, json={"favorited": True})
+            assert favorite.status_code == 200
+            assert favorite.json()["favorited"] is True
+            progress = await client.patch(endpoint, headers=headers, json={"progress_ms": 25_000})
+            assert progress.status_code == 200
+            assert progress.json()["progress_ms"] == 25_000
+            assert progress.json()["favorited"] is True
+            activity = await client.get("/api/v1/activity", headers=headers)
+            assert activity.status_code == 200
+            assert any(row.get("video_title") == "ABC-123.mp4" for row in activity.json()["items"])
+            with service.db.transaction() as conn:
+                conn.execute("UPDATE videos SET media_type='image' WHERE id=?", (video_id,))
+            image_favorite = await client.patch(endpoint, headers=headers, json={"favorited": False})
+            assert image_favorite.status_code == 200
+            assert image_favorite.json()["favorited"] is False
+            for payload in ({"progress_ms": 1000}, {"completed": True}):
+                rejected = await client.patch(endpoint, headers=headers, json=payload)
+                assert rejected.status_code == 422
+            with service.db.read() as conn:
+                state = conn.execute("SELECT progress_ms,completed,favorited FROM video_state WHERE video_id=?", (video_id,)).fetchone()
+            assert state["progress_ms"] == 25_000
+            assert not state["completed"] and not state["favorited"]
+            home = await client.get("/api/v1/home", headers=headers)
+            assert home.status_code == 200
+            assert home.json()["video_count"] == 0
+            assert home.json()["recent"]["total"] == 0
+            assert home.json()["recent"]["items"] == []
+            feed = await client.get("/api/v1/home/feed", headers=headers)
+            assert feed.status_code == 200 and feed.json()["items"] == []
+
+    asyncio.run(scenario())
+
+
 def test_tag_groups_suggestions_state_and_preferences(tmp_path: Path):
     app = create_app(Settings(data_dir=tmp_path, embedding_backend="hash", scan_interval_seconds=86400))
     service = app.state.services

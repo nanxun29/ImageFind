@@ -339,6 +339,49 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets(
+    'phone defaults to one pane and can restore both panes without losing location',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final key = GlobalKey<DualPaneBrowserState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DualPaneBrowser(
+              key: key,
+              api: TestApi(),
+              sourceId: 'source',
+              onSetup: () {},
+              onDestinationChanged: (_) {},
+              onCollectionOperation: (_) async {},
+              onTransfer: (_, _, _) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('授权本机目录'), findsOneWidget);
+      expect(find.text('旅行合集'), findsNothing);
+      await tester.tap(find.text('媒体库'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旅行合集'));
+      await tester.pumpAndSettle();
+      expect(find.text('云端视频.mp4'), findsOneWidget);
+      await tester.tap(find.byTooltip('本栏工具'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('切换双栏'));
+      await tester.pumpAndSettle();
+      expect(find.text('授权本机目录'), findsOneWidget);
+      expect(find.text('云端视频.mp4'), findsOneWidget);
+      expect(key.currentState!.panes[1].collection, 'a');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final spec in [
     (320.0, true, 1.4),
     (390.0, false, 1.0),
@@ -383,6 +426,12 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('授权本机目录'));
         await tester.pumpAndSettle();
+        if (spec.$1 < 720) {
+          expect(find.text('本机视频.mp4'), findsOneWidget);
+          expect(find.text('旅行合集'), findsNothing);
+          await tester.tap(find.text('媒体库'));
+          await tester.pumpAndSettle();
+        }
         await tester.tap(find.text('旅行合集'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

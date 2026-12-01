@@ -25,6 +25,7 @@ class _PersonManagementScreenState extends State<PersonManagementScreen> {
   List<Map<String, dynamic>> _people = [], _faces = [];
   late String _target = widget.personId;
   String? _next, _error;
+  bool _mergeOpen = false, _splitOpen = false;
   bool _busy = false,
       _loading = true,
       _ready = false,
@@ -61,7 +62,7 @@ class _PersonManagementScreenState extends State<PersonManagementScreen> {
     } catch (error) {
       if (mounted)
         setState(() {
-          _error = '无法加载人物管理，请确认已安装配套服务端：$error';
+          _error = '无法加载人物管理，请检查连接后重试：$error';
           _loading = false;
         });
     }
@@ -243,145 +244,159 @@ class _PersonManagementScreenState extends State<PersonManagementScreen> {
           child: const Text('保存人物资料'),
         ),
         const SizedBox(height: 24),
-        Text('合并重复人物', style: Theme.of(context).textTheme.titleLarge),
-        const Text('选择要合并的人物'),
-        TextField(
-          controller: _search,
-          enabled: !_busy && _ready,
-          decoration: const InputDecoration(labelText: '搜索人物'),
-          onChanged: (_) {
-            _debounce?.cancel();
-            _generation++;
-            _debounce = Timer(const Duration(milliseconds: 300), () {
-              if (mounted) _loadPeople();
-            });
-          },
+        TextButton.icon(
+          onPressed: () => setState(() => _mergeOpen = !_mergeOpen),
+          icon: Icon(_mergeOpen ? Icons.expand_less : Icons.expand_more),
+          label: const Text('合并重复人物'),
         ),
-        if (_loading) const LinearProgressIndicator(),
-        for (final person in _people)
-          CheckboxListTile(
-            title: Text('${person['name']}'),
-            subtitle: Text('${person['face_count'] ?? 0} 张人脸'),
-            secondary: _thumbnail(person['thumbnail_url'] as String?),
-            value: _selected.containsKey('${person['id']}'),
-            onChanged: _busy || !_ready
-                ? null
-                : (checked) => setState(() {
-                    final id = '${person['id']}';
-                    if (checked == true) {
-                      _selected[id] = person;
-                    } else {
-                      _selected.remove(id);
-                      if (_target == id) _target = widget.personId;
-                    }
-                  }),
+        if (_mergeOpen) ...[
+          const Text('选择要合并的人物'),
+          TextField(
+            controller: _search,
+            enabled: !_busy && _ready,
+            decoration: const InputDecoration(labelText: '搜索人物'),
+            onChanged: (_) {
+              _debounce?.cancel();
+              _generation++;
+              _debounce = Timer(const Duration(milliseconds: 300), () {
+                if (mounted) _loadPeople();
+              });
+            },
           ),
-        if (_next != null)
-          TextButton(
-            onPressed: _loading || _busy
-                ? null
-                : () => _loadPeople(append: true),
-            child: const Text('继续读取人物'),
-          ),
-        if (!_loading && _people.isEmpty && _ready) const Text('没有其他符合条件的人物'),
-        DropdownButtonFormField<String>(
-          key: ValueKey(_target),
-          initialValue: _target,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: '保留人物'),
-          items: [
-            DropdownMenuItem(
-              value: widget.personId,
-              child: Text(widget.name, overflow: TextOverflow.ellipsis),
-            ),
-            ..._selected.entries.map(
-              (e) => DropdownMenuItem(
-                value: e.key,
-                child: Text(
-                  '${e.value['name']}',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ],
-          onChanged: _busy || !_ready
-              ? null
-              : (v) => setState(() => _target = v!),
-        ),
-        Text('已选择 ${_selected.length} 个重复人物'),
-        FilledButton(
-          onPressed: _busy || !_ready || _selected.isEmpty ? null : _merge,
-          child: Text(_busy ? '处理中…' : '合并人物'),
-        ),
-        const SizedBox(height: 24),
-        Text('纠正人脸归属', style: Theme.of(context).textTheme.titleLarge),
-        const Text('选择要拆分的人脸'),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 180,
-            childAspectRatio: .9,
-          ),
-          itemCount: _faces.length,
-          itemBuilder: (_, index) {
-            final face = _faces[index], id = '${_faces[index]['id']}';
-            return InkWell(
-              onTap: _busy
+          if (_loading) const LinearProgressIndicator(),
+          for (final person in _people)
+            CheckboxListTile(
+              title: Text('${person['name']}'),
+              subtitle: Text('${person['face_count'] ?? 0} 张人脸'),
+              secondary: _thumbnail(person['thumbnail_url'] as String?),
+              value: _selected.containsKey('${person['id']}'),
+              onChanged: _busy || !_ready
                   ? null
-                  : () => setState(() {
-                      if (!_facesSelected.remove(id)) _facesSelected.add(id);
+                  : (checked) => setState(() {
+                      final id = '${person['id']}';
+                      if (checked == true) {
+                        _selected[id] = person;
+                      } else {
+                        _selected.remove(id);
+                        if (_target == id) _target = widget.personId;
+                      }
                     }),
-              child: Column(
-                children: [
-                  Expanded(child: _thumbnail(face['thumbnail_url'] as String?)),
-                  Checkbox(
-                    value: _facesSelected.contains(id),
-                    onChanged: _busy
-                        ? null
-                        : (_) => setState(() {
-                            if (!_facesSelected.remove(id))
-                              _facesSelected.add(id);
-                          }),
-                  ),
-                  Text(
-                    '${face['video_title']} · ${((face['timestamp_ms'] as num? ?? 0) / 1000).round()} 秒',
-                    maxLines: 1,
+            ),
+          if (_next != null)
+            TextButton(
+              onPressed: _loading || _busy
+                  ? null
+                  : () => _loadPeople(append: true),
+              child: const Text('继续读取人物'),
+            ),
+          if (!_loading && _people.isEmpty && _ready) const Text('没有其他符合条件的人物'),
+          DropdownButtonFormField<String>(
+            key: ValueKey(_target),
+            initialValue: _target,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: '保留人物'),
+            items: [
+              DropdownMenuItem(
+                value: widget.personId,
+                child: Text(widget.name, overflow: TextOverflow.ellipsis),
+              ),
+              ..._selected.entries.map(
+                (e) => DropdownMenuItem(
+                  value: e.key,
+                  child: Text(
+                    '${e.value['name']}',
                     overflow: TextOverflow.ellipsis,
                   ),
-                ],
+                ),
               ),
-            );
-          },
-        ),
-        if (_faceMore)
-          TextButton(
-            onPressed: _faceBusy || _busy || !_ready
+            ],
+            onChanged: _busy || !_ready
                 ? null
-                : () => _loadFaces(),
-            child: Text(_faceBusy ? '正在读取人脸…' : '继续读取人脸'),
+                : (v) => setState(() => _target = v!),
           ),
-        TextField(
-          controller: _splitName,
-          enabled: !_busy && _ready,
-          decoration: const InputDecoration(labelText: '拆分后人物名称（可选）'),
+          Text('已选择 ${_selected.length} 个重复人物'),
+          FilledButton(
+            onPressed: _busy || !_ready || _selected.isEmpty ? null : _merge,
+            child: Text(_busy ? '处理中…' : '合并人物'),
+          ),
+          const SizedBox(height: 24),
+        ],
+        TextButton.icon(
+          onPressed: () => setState(() => _splitOpen = !_splitOpen),
+          icon: Icon(_splitOpen ? Icons.expand_less : Icons.expand_more),
+          label: const Text('纠正人脸归属'),
         ),
-        OutlinedButton(
-          onPressed: _busy || !_ready || _facesSelected.isEmpty
-              ? null
-              : () => _run(() async {
-                  await widget.api.postMap(
-                    'people/${widget.personId}/split',
-                    data: {
-                      'face_ids': _facesSelected.toList(),
-                      'name': _splitName.text.trim(),
-                    },
-                  );
-                  _finish(widget.personId);
-                }),
-          child: const Text('拆分所选人脸'),
-        ),
-        const SizedBox(height: 24),
+        if (_splitOpen) ...[
+          const Text('选择要拆分的人脸'),
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 180,
+              childAspectRatio: .9,
+            ),
+            itemCount: _faces.length,
+            itemBuilder: (_, index) {
+              final face = _faces[index], id = '${_faces[index]['id']}';
+              return InkWell(
+                onTap: _busy
+                    ? null
+                    : () => setState(() {
+                        if (!_facesSelected.remove(id)) _facesSelected.add(id);
+                      }),
+                child: Column(
+                  children: [
+                    Expanded(
+                      child: _thumbnail(face['thumbnail_url'] as String?),
+                    ),
+                    Checkbox(
+                      value: _facesSelected.contains(id),
+                      onChanged: _busy
+                          ? null
+                          : (_) => setState(() {
+                              if (!_facesSelected.remove(id))
+                                _facesSelected.add(id);
+                            }),
+                    ),
+                    Text(
+                      '${face['video_title']} · ${((face['timestamp_ms'] as num? ?? 0) / 1000).round()} 秒',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          if (_faceMore)
+            TextButton(
+              onPressed: _faceBusy || _busy || !_ready
+                  ? null
+                  : () => _loadFaces(),
+              child: Text(_faceBusy ? '正在读取人脸…' : '继续读取人脸'),
+            ),
+          TextField(
+            controller: _splitName,
+            enabled: !_busy && _ready,
+            decoration: const InputDecoration(labelText: '拆分后人物名称（可选）'),
+          ),
+          OutlinedButton(
+            onPressed: _busy || !_ready || _facesSelected.isEmpty
+                ? null
+                : () => _run(() async {
+                    await widget.api.postMap(
+                      'people/${widget.personId}/split',
+                      data: {
+                        'face_ids': _facesSelected.toList(),
+                        'name': _splitName.text.trim(),
+                      },
+                    );
+                    _finish(widget.personId);
+                  }),
+            child: const Text('拆分所选人脸'),
+          ),
+          const SizedBox(height: 24),
+        ],
         TextButton(
           onPressed: !_ready || _busy
               ? null

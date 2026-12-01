@@ -18,11 +18,11 @@ class VideoEditorScreen extends ConsumerStatefulWidget {
 class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
   static const labels = {
     'title': '标题',
+    'description': '简介',
     'catalog_code': '番号',
     'studio': '制作商',
     'series': '系列',
     'release_date': '发行日期',
-    'description': '简介',
   };
   final controllers = <String, TextEditingController>{};
   final actorController = TextEditingController();
@@ -32,7 +32,7 @@ class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
   final tags = <String>{};
   String query = '';
   String? error;
-  bool loading = true, saving = false;
+  bool loading = true, saving = false, advanced = false;
 
   @override
   void initState() {
@@ -173,7 +173,11 @@ class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
                       ),
                     ),
                   for (final key in labels.keys)
-                    if (widget.field == null || widget.field == key) ...[
+                    if (widget.field == key ||
+                        widget.field == null &&
+                            (key == 'title' ||
+                                key == 'description' ||
+                                advanced)) ...[
                       TextField(
                         controller: controllers[key],
                         maxLength: VideoMetadataRecord.limits[key],
@@ -181,6 +185,7 @@ class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
                         maxLines: key == 'description' ? 8 : 1,
                         decoration: InputDecoration(
                           labelText: labels[key],
+                          counterText: '',
                           helperText: key == 'title'
                               ? '清空后使用文件名'
                               : key == 'series'
@@ -190,6 +195,14 @@ class _VideoEditorScreenState extends ConsumerState<VideoEditorScreen> {
                               : null,
                         ),
                       ),
+                      if (key == 'description' && widget.field == null)
+                        TextButton.icon(
+                          onPressed: () => setState(() => advanced = !advanced),
+                          icon: Icon(
+                            advanced ? Icons.expand_less : Icons.expand_more,
+                          ),
+                          label: Text(advanced ? '收起编目信息' : '编目信息'),
+                        ),
                       if (key == 'series' && collections.isNotEmpty)
                         DropdownButtonFormField<String>(
                           initialValue: null,

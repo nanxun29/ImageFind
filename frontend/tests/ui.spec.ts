@@ -379,12 +379,16 @@ async function openMobileAccount(page: Page) {
 
 /** 从手机头像菜单进入某个页面，菜单项文案与顶部导航定义一致。 */
 async function navigateMobileAccount(page: Page, label: string) {
+  if(["资料库","合集"].includes(label)){await page.locator(".mobile-channels").getByRole("button",{name:label,exact:true}).click();return}
+  label=({上传中心:"本机传输",任务中心:"服务器任务"} as Record<string,string>)[label]||label;
   await openMobileAccount(page);
   await page.getByRole("dialog", { name: "我的空间" }).getByRole("button", { name: label, exact: true }).click();
 }
 
 /** 同上，但按前缀匹配：上传中心条目的可见文案会随状态变化。 */
 async function navigateMobileAccountByPattern(page: Page, pattern: string) {
+  if(["资料库","合集"].includes(pattern))return navigateMobileAccount(page,pattern);
+  if(pattern==="^上传")pattern="本机传输";if(pattern==="任务中心")pattern="服务器任务";
   await openMobileAccount(page);
   await page.getByRole("dialog", { name: "我的空间" }).getByRole("button", { name: new RegExp(pattern) }).first().click();
 }
@@ -1235,7 +1239,7 @@ test("mobile top navigation replaces the bottom bar with channels and an account
   expect(channelLabels[0]).toBe("首页");
   expect(channelLabels[channelLabels.length - 1]).toBe("合集");
   const middle = channelLabels.slice(1, -1);
-  expect(middle).toEqual(["卧室"]);
+  expect(middle).toEqual(["资料库"]);
   // 频道项命中区：高 44px、宽至少 44px。
   const channelBoxes = await page.locator(".mobile-channels button").evaluateAll(items => items.map(item => { const box = item.getBoundingClientRect(); return { width: Math.round(box.width), height: Math.round(box.height) } }));
   expect(channelBoxes.every(box => box.height >= 44 && box.width >= 44)).toBe(true);
@@ -1280,7 +1284,7 @@ test("mobile account menu covers content and management entries and closes every
   // 头像菜单覆盖内容与管理入口，并且不提供与内容页重复的个人中心条目。
   await openMobileAccount(page);
   const menu = page.getByRole("dialog", { name: "我的空间" });
-  for (const name of ["资料库", "合集", "观看记录", "我的收藏", "上传中心", "任务中心", "分类标签", "人物", "设置"]) {
+  for (const name of ["观看记录", "我的收藏", "本机传输", "服务器任务", "分类标签", "人物", "设置"]) {
     await expect(menu.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(menu.getByRole("button", { name: "个人中心" })).toHaveCount(0);

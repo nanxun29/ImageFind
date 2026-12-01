@@ -40,7 +40,6 @@ class WorkbenchScreen extends ConsumerWidget {
       'NAS 离线下载与后台转存',
       Icons.cloud_sync_outlined,
     ),
-    _Section('files', '文件', '浏览媒体来源中的文件', Icons.folder_outlined),
     _Section('sources', '数据源', '本地目录、WebDAV 与 AList', Icons.dns_outlined),
     _Section('jobs', '后台任务', '扫描、索引和维护任务', Icons.schedule_rounded),
     _Section('models', 'AI 模型', '画面、文字、人物模型', Icons.memory_rounded),
@@ -364,6 +363,8 @@ class _ManagementSectionScreenState
         data: data is List ? data : const [],
         onCreate: _newBackup,
       );
+    if (widget.section == 'models')
+      return _ModelStatusBody(data: asJsonMap(data));
     final rows = [..._flattenRows(data)];
     if (rows.isEmpty)
       return EmptyState(icon: spec.icon, title: _emptyTitle(widget.section));
@@ -418,7 +419,7 @@ class _ManagementSectionScreenState
     }.contains(status);
     final title = row['kind'] == 'media_delete'
         ? '删除媒体与合集'
-        : '${row['name'] ?? row['label'] ?? row['filename'] ?? row['display_name'] ?? row['message'] ?? row['kind'] ?? '项目'}';
+        : '${row['video_title'] ?? row['media_title'] ?? row['name'] ?? row['label'] ?? row['filename'] ?? row['display_name'] ?? _jobName(row['kind'])}';
     final subtitle = _subtitle(row);
     return AppListTile(
       icon: _iconFor(widget.section, row),
@@ -437,6 +438,12 @@ class _ManagementSectionScreenState
   }
 
   String _subtitle(Map<String, dynamic> row) {
+    if (widget.section == 'activity' || widget.section == 'jobs') {
+      final message = '${row['message'] ?? row['error'] ?? ''}'
+          .split('\n')
+          .first;
+      return message.length > 100 ? '${message.substring(0, 100)}…' : message;
+    }
     final parts =
         [
               row['path'],
@@ -474,6 +481,18 @@ class _ManagementSectionScreenState
                     '${row['name'] ?? row['label'] ?? row['filename'] ?? '项目详情'}',
                 subtitle: _subtitle(row),
               ),
+              if (widget.section == 'activity' || widget.section == 'jobs')
+                ExpansionTile(
+                  title: const Text('技术详情'),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: SelectableText(
+                        const JsonEncoder.withIndent('  ').convert(row),
+                      ),
+                    ),
+                  ],
+                ),
               if (widget.section == 'trash')
                 AppListTile(
                   icon: Icons.restore_rounded,
@@ -751,19 +770,20 @@ class _ResourceBody extends StatelessWidget {
                 Expanded(
                   child: _MiniMetric(
                     label: 'CPU',
-                    value: '${data['cpu_percent'] ?? data['cpu'] ?? 0}%',
+                    value: data['cpu_percent'] is num
+                        ? '${data['cpu_percent']}%'
+                        : '不可用',
                   ),
                 ),
                 Expanded(
-                  child: _MiniMetric(
-                    label: '内存',
-                    value: '${data['memory_percent'] ?? data['memory'] ?? 0}%',
-                  ),
+                  child: _MiniMetric(label: '内存', value: _memoryUsage(data)),
                 ),
                 Expanded(
                   child: _MiniMetric(
                     label: 'GPU',
-                    value: '${data['gpu_percent'] ?? data['gpu'] ?? 0}%',
+                    value: asJsonMap(data['gpu'])['utilization_percent'] is num
+                        ? '${asJsonMap(data['gpu'])['utilization_percent']}%'
+                        : '不可用',
                   ),
                 ),
               ],
@@ -806,15 +826,14 @@ class _ResourceBody extends StatelessWidget {
           ),
           AppListTile(
             icon: Icons.cleaning_services_outlined,
-            title: '清理远程缓存',
-            subtitle: '${data['remote_cache_bytes'] ?? '检查可释放空间'}',
-            onTap: () {},
+            title: '远程缓存',
+            subtitle: '${asJsonMap(data['remote_cache'])['bytes'] ?? '暂无用量数据'}',
           ),
           AppListTile(
             icon: Icons.dns_outlined,
             title: 'Rclone 后台进程',
-            subtitle: '${data['rclone'] ?? '由 ImageFind 管理'}',
-            onTap: () {},
+            subtitle:
+                '${asJsonMap(data['rclone'])['active_count'] ?? asJsonMap(data['rclone'])['running'] ?? '暂无状态数据'}',
           ),
         ],
       ),
@@ -905,8 +924,8 @@ class _DiagnosticsBody extends StatelessWidget {
               ? [
                   const AppListTile(
                     icon: Icons.check_circle_outline_rounded,
-                    title: '未发现严重问题',
-                    subtitle: '服务返回的诊断状态正常',
+                    title: '暂无诊断摘要',
+                    subtitle: '未返回可显示的状态',
                   ),
                 ]
               : rows
@@ -960,11 +979,17 @@ class _BackupsBody extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '备份状态${status['status'] == 'failed' ? '需检查' : '良好'}',
+                      backups.any((row) => row['status'] == 'completed')
+                          ? '已有可下载备份'
+                          : backups.any((row) => row['status'] == 'failed')
+                          ? '备份失败'
+                          : backups.isEmpty
+                          ? '尚无备份'
+                          : '备份处理中',
                       style: context.text.titleMedium,
                     ),
                     Text(
-                      '${status['last_completed_at'] ?? '尚未完成备份'}',
+                      status['can_restore'] == true ? '当前实例可恢复备份' : '恢复需使用空实例',
                       style: context.text.bodySmall?.copyWith(
                         color: context.colors.onPrimaryContainer,
                       ),
@@ -2632,4 +2657,67 @@ class _ServerTransfersPanelState extends ConsumerState<ServerTransfersPanel> {
         ),
     ],
   );
+}
+
+String _jobName(dynamic kind) => switch (kind) {
+  'upload' => '上传',
+  'aria2_download' => '服务器下载',
+  'scan' => '扫描媒体',
+  'index' => '建立索引',
+  'media_delete' => '删除媒体与合集',
+  'thumbnail' => '生成封面',
+  'backup_export' => '导出备份',
+  _ => '后台任务',
+};
+
+String _memoryUsage(Map<String, dynamic> data) {
+  final total = data['memory_total_bytes'];
+  final available = data['memory_available_bytes'];
+  if (total is! num || total <= 0 || available is! num) return '不可用';
+  return '${((total - available) / total * 100).clamp(0, 100).toStringAsFixed(0)}%';
+}
+
+class _ModelStatusBody extends StatelessWidget {
+  const _ModelStatusBody({required this.data});
+  final Map<String, dynamic> data;
+  @override
+  Widget build(BuildContext context) {
+    final operational = asJsonMap(data['operational_components']);
+    final components = asJsonMap(data['components']);
+    final health = asJsonMap(data['component_health']);
+    final versions = asJsonMap(data['component_versions']);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        for (final item in const [
+          ('visual', '画面语义'),
+          ('ocr', '文字识别'),
+          ('faces', '人物识别'),
+        ])
+          ListTile(
+            title: Text(item.$2),
+            subtitle: Text(
+              '${asJsonMap(health[item.$1])['message'] ?? versions[item.$1] ?? asJsonMap(components[item.$1])['version'] ?? '暂无版本信息'}',
+            ),
+            trailing: Text(
+              operational[item.$1] == true ||
+                      asJsonMap(components[item.$1])['ready'] == true
+                  ? '可用'
+                  : '未就绪',
+            ),
+          ),
+        ExpansionTile(
+          title: const Text('技术详情'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SelectableText(
+                const JsonEncoder.withIndent('  ').convert(data),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }

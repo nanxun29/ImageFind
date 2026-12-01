@@ -671,6 +671,8 @@ void showMessage(BuildContext context, String message, {bool error = false}) {
   messenger.showSnackBar(
     SnackBar(
       content: Text(message),
+      duration: Duration(seconds: error ? 5 : 3),
+      showCloseIcon: true,
       backgroundColor: error ? context.colors.error : null,
       behavior: SnackBarBehavior.floating,
     ),

@@ -124,20 +124,6 @@ class AppShell extends ConsumerWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      IconButton.filled(
-                        style: IconButton.styleFrom(
-                          backgroundColor: AppColors.coral,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(48, 48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(13),
-                          ),
-                        ),
-                        onPressed: () => _showAddSheet(context, ref),
-                        tooltip: '添加',
-                        icon: const Icon(Icons.add_rounded),
-                      ),
                     ],
                   ),
                 ),
@@ -171,20 +157,12 @@ class AppShell extends ConsumerWidget {
         ),
       );
     }
-    final selected = index >= 2 ? index + 1 : index;
     return Scaffold(
       body: content,
       bottomNavigationBar: NavigationBar(
         key: const ValueKey('primary-navigation-bar'),
-        selectedIndex: selected,
-        onDestinationSelected: (value) {
-          if (value == 2) {
-            _showAddSheet(context, ref);
-            return;
-          }
-          final branch = value > 2 ? value - 1 : value;
-          selectBranch(branch);
-        },
+        selectedIndex: index,
+        onDestinationSelected: selectBranch,
         destinations: [
           const NavigationDestination(
             icon: Icon(Icons.home_outlined),
@@ -194,19 +172,6 @@ class AppShell extends ConsumerWidget {
           const NavigationDestination(
             icon: Icon(Icons.search_rounded),
             label: '搜索',
-          ),
-          NavigationDestination(
-            icon: Container(
-              width: 50,
-              height: 38,
-              margin: const EdgeInsets.only(top: 2),
-              decoration: BoxDecoration(
-                color: AppColors.coral,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(Icons.add_rounded, color: Colors.white),
-            ),
-            label: '添加',
           ),
           const NavigationDestination(
             icon: Icon(Icons.video_library_outlined),
@@ -224,7 +189,7 @@ class AppShell extends ConsumerWidget {
   }
 }
 
-Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
+Future<void> showLibraryUploadSheet(BuildContext context, WidgetRef ref) async {
   // Resolved before the sheet opens: the sheet builder is not a Consumer, so a
   // provider watched inside it could neither report loading nor rebuild.
   var folderSupported = false;
@@ -244,7 +209,7 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('添加到 ImageFind', style: sheetContext.text.titleLarge),
+          Text('上传', style: sheetContext.text.titleLarge),
 
           const SizedBox(height: 18),
           GroupSurface(
@@ -292,15 +257,6 @@ Future<void> _showAddSheet(BuildContext context, WidgetRef ref) async {
                     unawaited(_startFolderUpload(context, ref));
                   },
                 ),
-              AppListTile(
-                icon: Icons.link_rounded,
-                title: '从链接下载',
-
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  context.push('/manage/transfers');
-                },
-              ),
               AppListTile(
                 icon: Icons.dns_outlined,
                 title: '管理数据源',
@@ -473,7 +429,7 @@ Future<List<PlatformFile>?> _pickVideos(BuildContext context) async {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
             const SizedBox(width: 14),
-            Expanded(child: Text('正在读取所选视频…', style: context.text.bodySmall)),
+            Expanded(child: Text('正在读取所选媒体…', style: context.text.bodySmall)),
           ],
         ),
       ),
@@ -516,7 +472,7 @@ Future<List<PlatformFile>?> _pickVideos(BuildContext context) async {
     return files.isEmpty ? null : files;
   } on Object catch (error) {
     settled = true;
-    if (context.mounted) showMessage(context, '无法读取所选视频：$error', error: true);
+    if (context.mounted) showMessage(context, '无法读取所选媒体：$error', error: true);
     return null;
   } finally {
     if (settled && context.mounted)
@@ -578,17 +534,24 @@ Future<_UploadTarget?> _chooseUploadTarget(
               padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
               child: Text('同名文件', style: sheetContext.text.titleMedium),
             ),
-            for (final value in const ['rename', 'replace', 'skip'])
-              AppListTile(
-                icon: conflict == value
-                    ? Icons.radio_button_checked_rounded
-                    : Icons.radio_button_unchecked_rounded,
-                iconColor: conflict == value
-                    ? sheetContext.colors.primary
-                    : sheetContext.colors.onSurfaceVariant,
-                title: _conflictLabel(value),
-                onTap: () => setSheetState(() => conflict = value),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: DropdownButtonFormField<String>(
+                initialValue: conflict,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: '处理方式'),
+                items: [
+                  for (final value in const ['rename', 'replace', 'skip'])
+                    DropdownMenuItem(
+                      value: value,
+                      child: Text(_conflictLabel(value)),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setSheetState(() => conflict = value);
+                },
               ),
+            ),
             const SizedBox(height: 12),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -600,7 +563,7 @@ Future<_UploadTarget?> _chooseUploadTarget(
                     _UploadTarget(sourceId, conflict),
                   ),
                   icon: const Icon(Icons.video_library_outlined),
-                  label: const Text('选择视频'),
+                  label: const Text('选择媒体'),
                 ),
               ),
             ),

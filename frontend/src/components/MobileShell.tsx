@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, Bookmark, Boxes, ChevronRight, Clock3, Image as ImageIcon, ImageDown, Library, LogOut, Menu, Moon, Search, Settings, SlidersHorizontal, Sun, Tags, Upload, Users } from "./ui/Icons";
+import { ArrowLeft, Bookmark, ChevronRight, Clock3, Image as ImageIcon, ImageDown, LogOut, Menu, Moon, Search, Settings, SlidersHorizontal, Sun, Tags, Upload, Users } from "./ui/Icons";
 import type { AccessMode, Page, Profile, TagGroup } from "../types/models";
 import { AvatarMark } from "./ui/AvatarMark";
 import { Sheet } from "./ui/Sheet";
@@ -10,8 +10,7 @@ import { BrandMark } from "./ui/BrandMark";
  *
  * 约定（见 prototype/web-redesign/DESIGN.md「移动端结构（最新修订）」）：
  *   - 52px 顶栏，无固定底栏；一级页直接在同一断点内切换。
- *   - 首页 / 合集 + 已有标签中视频数最多的三个非空标签组成频道，频道高 44px；
- *     标签不足时只渲染实际数量，空库不生成演示分类。
+ *   - 首页 / 资料库 / 合集组成固定频道，频道高 44px。
  *   - 二级页使用紧凑返回顶栏；搜索页把搜索框嵌入顶栏。
  *   - 头像菜单集中提供资料库、观看记录、收藏、上传、任务、标签、人物、设置和主题入口。
  *   - 断点变化时关闭浮层，但不重置当前页面。
@@ -32,16 +31,14 @@ const PAGE_TITLE: Partial<Record<Page, string>> = {
 };
 
 /** 头像菜单条目：集中提供内容与管理入口，文案与页面标题一致。 */
-const ACCOUNT_ITEMS: Array<{ key: string; page: Page; label: string; icon: ReactNode }> = [
-  { key: "library", page: "library", label: "资料库", icon: <Library /> },
-  { key: "series", page: "series", label: "合集", icon: <Boxes /> },
-  { key: "history", page: "profile", label: "观看记录", icon: <Clock3 /> },
-  { key: "favorites", page: "profile", label: "我的收藏", icon: <Bookmark /> },
-  { key: "uploads", page: "uploads", label: "上传中心", icon: <Upload /> },
-  { key: "tasks", page: "tasks", label: "任务中心", icon: <ImageDown /> },
-  { key: "tags", page: "tags", label: "分类标签", icon: <Tags /> },
-  { key: "actors", page: "actors", label: "人物", icon: <Users /> },
-  { key: "settings", page: "settings", label: "设置", icon: <Settings /> },
+const ACCOUNT_ITEMS: Array<{ key: string; page: Page; label: string; group: string; icon: ReactNode }> = [
+  { key: "history", page: "profile", label: "观看记录", group: "收藏与记录", icon: <Clock3 /> },
+  { key: "favorites", page: "profile", label: "我的收藏", group: "收藏与记录", icon: <Bookmark /> },
+  { key: "uploads", page: "uploads", label: "本机传输", group: "传输与任务", icon: <Upload /> },
+  { key: "tasks", page: "tasks", label: "服务器任务", group: "传输与任务", icon: <ImageDown /> },
+  { key: "tags", page: "tags", label: "分类标签", group: "管理", icon: <Tags /> },
+  { key: "actors", page: "actors", label: "人物", group: "管理", icon: <Users /> },
+  { key: "settings", page: "settings", label: "设置", group: "管理", icon: <Settings /> },
 ];
 
 export type MobileChannel = { key: string; label: string; page: Page; tagId?: string };
@@ -60,22 +57,12 @@ export function requestMobilePanel() {
 }
 
 /**
- * 频道构成：固定「首页」「合集」，中间取已有标签中视频数最多的三个非空标签。
- * 同数按名称、再按 ID 稳定排序；不足三个时返回实际数量；空库不生成演示分类。
+ * 频道构成固定为首页、资料库、合集；标签筛选由资料库承载。
  */
-export function mobileChannels(groups: TagGroup[], limit = 3): MobileChannel[] {
-  const tags = groups
-    .flatMap(group => group.tags)
-    .filter(tag => tag.video_count > 0)
-    .sort((left, right) =>
-      right.video_count - left.video_count
-      || left.name.localeCompare(right.name, "zh")
-      || left.id.localeCompare(right.id))
-    .slice(0, limit)
-    .map(tag => ({ key: `tag:${tag.id}`, label: tag.name, page: "library" as Page, tagId: tag.id }));
+export function mobileChannels(_groups: TagGroup[], _limit = 3): MobileChannel[] {
   return [
     { key: "home", label: "首页", page: "home" },
-    ...tags,
+    { key: "library", label: "资料库", page: "library" },
     { key: "collections", label: "合集", page: "series" },
   ];
 }
@@ -232,7 +219,7 @@ export function MobileShell({
             </div>}
       <div className="mobile-top-spacer" />
       {/* 普通页面保留上传状态入口；搜索页优先留出输入空间，上传可从头像菜单进入。 */}
-      {!isSearchPage && (uploadStatus
+      {page === "library" && (uploadStatus
         ? uploadStatus
         : <button type="button" className="mobile-top-action primary mobile-upload-action" aria-label="上传" onClick={() => onUpload?.()}>{uploadLabel}</button>)}
       {showChannels && <button type="button" className="mobile-top-icon" aria-label="搜索" onClick={() => onNavigate("search")}><Search /></button>}
@@ -259,15 +246,15 @@ export function MobileShell({
     {accountOpen && <Sheet title="我的空间" className="mobile-sheet mobile-account-sheet" onClose={()=>dismiss()}>
         <div className="mobile-account-identity"><AvatarMark profile={profile} loading={profileLoading}/><strong>{profile?.nickname||"我的影像空间"}</strong></div>
         <nav className="mobile-account-list" aria-label="我的空间导航">
-          {ACCOUNT_ITEMS.map(item => {
+          {ACCOUNT_ITEMS.map((item,index) => {
             const active = page === item.page && !["history", "favorites"].includes(item.key);
-            return <button
+            return <div key={item.key}>{(index===0||ACCOUNT_ITEMS[index-1].group!==item.group)&&<h3 className="mobile-account-group">{item.group}</h3>}<button
               key={item.key}
               type="button"
               aria-current={active ? "page" : undefined}
               className={active ? "active" : ""}
               onClick={() => dismiss(()=>{if(item.page==="profile"){const tab=item.key==="history"?"history":"favorites";sessionStorage.setItem("imagefind:profile-tab",tab);window.history.replaceState({...window.history.state,profileTab:tab},"")}onNavigate(item.page);window.dispatchEvent(new Event("imagefind-profile-tab"))})}
-            >{item.icon}<span>{item.label}</span><ChevronRight aria-hidden="true" /></button>;
+            >{item.icon}<span>{item.label}</span><ChevronRight aria-hidden="true" /></button></div>;
           })}
         </nav>
         <div className="mobile-account-extra"><button type="button" onClick={()=>dismiss(()=>{sessionStorage.setItem("imagefind:profile-tab","account");window.history.replaceState({...window.history.state,profileTab:"account"},"");onNavigate("profile");window.dispatchEvent(new Event("imagefind-profile-tab"))})}><Settings/><span>编辑资料</span></button>

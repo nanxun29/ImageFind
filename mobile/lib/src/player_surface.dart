@@ -903,7 +903,7 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                               ),
                             ),
                           ),
-                          _button(Icons.more_horiz, '更多', () {
+                          _button(Icons.info_outline, '播放信息', () {
                             _hide?.cancel();
                             setState(
                               () => _informationOpen = !_informationOpen,

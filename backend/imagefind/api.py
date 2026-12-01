@@ -1625,7 +1625,7 @@ def mobile_home_feed(
     mixed = channel == "recommended"
     order = "md5(v.id || ?)" if mixed else "v.created_at"
     args: list[object] = [seed] if mixed else []
-    filters = ["v.available=1", "v.created_at<=?"]
+    filters = ["v.available=1", "COALESCE(v.media_type,'video')='video'", "v.created_at<=?"]
     args.append(snapshot)
     if channel == "unorganized":
         filters.append(
@@ -1837,12 +1837,12 @@ def home_feed(
     tag_limit = min(max(tag_limit, 0), 6)
     with app.db.read() as conn:
         summary = conn.execute(
-            "SELECT count(*) AS video_count,max(updated_at) AS updated_at FROM videos WHERE available=1"
+            "SELECT count(*) AS video_count,max(updated_at) AS updated_at FROM videos WHERE available=1 AND COALESCE(media_type,'video')='video'"
         ).fetchone()
         unorganized_count = int(
             conn.execute(
                 "SELECT count(*) AS total FROM videos v LEFT JOIN video_metadata vm ON vm.video_id=v.id "
-                "WHERE v.available=1 AND NOT (vm.video_id IS NOT NULL "
+                "WHERE v.available=1 AND COALESCE(v.media_type,'video')='video' AND NOT (vm.video_id IS NOT NULL "
                 "OR EXISTS(SELECT 1 FROM video_tags vt WHERE vt.video_id=v.id) "
                 "OR EXISTS(SELECT 1 FROM video_actors va WHERE va.video_id=v.id))"
             ).fetchone()["total"]
@@ -1852,7 +1852,7 @@ def home_feed(
             "count(DISTINCT vt.video_id) AS video_count "
             "FROM tags t JOIN tag_groups g ON g.id=t.group_id "
             "JOIN video_tags vt ON vt.tag_id=t.id JOIN videos v ON v.id=vt.video_id "
-            "WHERE v.available=1 GROUP BY t.id,t.name,t.group_id,g.name,g.sort_order "
+            "WHERE v.available=1 AND COALESCE(v.media_type,'video')='video' GROUP BY t.id,t.name,t.group_id,g.name,g.sort_order "
             "HAVING count(DISTINCT vt.video_id)>=2 "
             "ORDER BY video_count DESC,g.sort_order,g.name,t.name LIMIT ?",
             (tag_limit,),
@@ -5073,7 +5073,7 @@ def update_video_state(
     if event_id and ("progress_ms" not in values or not compare_base or "favorited" in values or "liked" in values):
         raise HTTPException(422, "进度同步需要进度和基准时间，不得混合收藏操作")
     with app.db.transaction() as conn:
-        video = conn.execute("SELECT duration_ms FROM videos WHERE id=? FOR UPDATE", (video_id,)).fetchone()
+        video = conn.execute("SELECT duration_ms,media_type FROM videos WHERE id=? FOR UPDATE", (video_id,)).fetchone()
         if not video:
             raise HTTPException(404, "视频不存在")
         if video["media_type"] == "image" and any(
@@ -5223,8 +5223,10 @@ def activity(
     items: list[dict] = []
     with app.db.read() as conn:
         for row in conn.execute(
-            "SELECT id,kind,status,progress,message,error,created_at,finished_at FROM jobs "
-            "ORDER BY created_at DESC LIMIT ?",
+            "SELECT j.id,j.kind,j.status,j.progress,j.message,j.error,j.created_at,j.finished_at,"
+            "coalesce(nullif(vm.title,''),v.display_name) AS video_title FROM jobs j "
+            "LEFT JOIN videos v ON v.id=(j.payload_json::jsonb->>'video_id') "
+            "LEFT JOIN video_metadata vm ON vm.video_id=v.id ORDER BY j.created_at DESC LIMIT ?",
             (min(max(limit, 1), 100),),
         ).fetchall():
             value = dict(row)
