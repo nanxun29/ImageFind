@@ -31,8 +31,10 @@ FPK SHA-256：`6819ab6fd8742a618a8b80f6fc3396ffe63560a19ad8b7cd57c952917860aebc`
 
 Android 修复包使用 1.0.30 / build10702，签名沿用既有 Android 身份；已核对该身份与用户提供的 build10701 APK 的证书一致。证书 SHA-256：`dc625141f914c86e30001a2c6187eb4a73babcd62e739d4b053f1fc7e93d3e6c`。不生成替代密钥，不切换签名身份。
 
-APK：`dist/playback-fix-20261202/imagefind-mobile-1.0.30-build10702-arm64-x64.apk`，包含 ARM64 与 x64，非 debuggable。签名 V2、原生库 ELF 架构、SQLite 原生资源、ZIP 完整性与 16KB 对齐检查均通过。
+手机 APK：`dist/playback-fix-20261202/imagefind-mobile-1.0.30-build10702-arm64.apk`，仅包含 ARM64，17,355,072 字节，非 debuggable。签名 V2、原生库 ELF 架构、SQLite 原生资源、ZIP 完整性与 16KB 对齐检查均通过。本地发布脚本也默认只构建 ARM64；GitHub Android 工作流原本已默认 ARM64。
 
-APK SHA-256：`2d4646d9755c7a814b2c9702a8636d9aeb68a16451888372baafaabf7c643559`。
+APK SHA-256：`b7b05855bfd5ce9792f258a389f1f3d079adf15da5bf91b32d7895868211f309`。
+
+先前含 x64 的通用测试包保留用于模拟器，手机使用上述 ARM64 包。
 
 没有新增业务功能、公开 API 或数据库迁移。没有升级正式 NAS 或用户手机。先前 Linux 传输界面改动仍保留在工作区，没有加入本次安装包。原生在线直连/加密直连与服务器中转仍需区分受控测试与真实远端来源验证，不将离线回归视为所有外部来源均已通过。
