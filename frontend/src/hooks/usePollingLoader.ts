@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef } from 'react';
 
 /** One request at a time; a new page/filter invalidates the previous response. */
-export function usePollingLoader(load: (page: number, signal: AbortSignal) => Promise<void>, interval: number) {
+export function usePollingLoader(load: (page: number, signal: AbortSignal) => Promise<void>, interval: number, enabled = true) {
   const run = useRef<(page?: number) => Promise<void>>(async () => {});
   useLayoutEffect(() => {
+    if (!enabled) { run.current = async () => {}; return; }
     let disposed = false, page = 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: { controller: AbortController; page: number; promise: Promise<void> } | undefined;
@@ -41,6 +42,6 @@ export function usePollingLoader(load: (page: number, signal: AbortSignal) => Pr
       active?.controller.abort();
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [load, interval]);
+  }, [load, interval, enabled]);
   return useCallback((page?: number) => run.current(page), []);
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -130,13 +131,15 @@ class SessionController extends StateNotifier<SessionState> {
     }
   }
 
-  Future<bool> connect(String url) async {
+  Future<bool> connect(String url, {bool sameServer = false}) async {
+    final previous = state;
+    final previousRoot = api.serverRoot;
     final operation = ++_operation;
     state = state.copyWith(busy: true, clearError: true);
     try {
       if (AndroidTransferHost.supported)
         await AndroidTransferHost.instance.command('sessionLost');
-      final status = await api.connect(url);
+      final status = await api.connect(url, sameServer: sameServer);
       final verified = status.configured && await api.verifySession();
       if (!mounted || operation != _operation) return false;
       state = SessionState(
@@ -151,7 +154,11 @@ class SessionController extends StateNotifier<SessionState> {
     } on Object catch (error) {
       if (!mounted || operation != _operation) return false;
       state = SessionState(
-        stage: SessionStage.disconnected,
+        stage: api.serverRoot != previousRoot
+            ? SessionStage.login
+            : previous.stage == SessionStage.authenticated
+            ? SessionStage.authenticated
+            : SessionStage.disconnected,
         error: error is ApiException ? error.message : '连接未完成，请重试。',
       );
       return false;
@@ -207,7 +214,11 @@ class SessionController extends StateNotifier<SessionState> {
   Future<void> logout() async {
     final operation = ++_operation;
     if (AndroidTransferHost.supported)
-      await AndroidTransferHost.instance.command('sessionLost');
+      unawaited(
+        AndroidTransferHost.instance
+            .command('sessionLost')
+            .catchError((Object _) {}),
+      );
     await api.logout();
     if (mounted && operation == _operation)
       state = const SessionState(stage: SessionStage.login);
@@ -320,8 +331,30 @@ final eventSyncProvider = Provider<void>((ref) {
 });
 
 class ThemeModeController extends StateNotifier<ThemeMode> {
-  ThemeModeController() : super(ThemeMode.system);
-  void set(ThemeMode value) => state = value;
+  ThemeModeController() : super(ThemeMode.system) {
+    unawaited(_load());
+  }
+  bool _changed = false;
+  Future<void> _load() async {
+    final name = (await SharedPreferences.getInstance()).getString(
+      'theme-mode',
+    );
+    if (mounted && !_changed)
+      state = ThemeMode.values.firstWhere(
+        (v) => v.name == name,
+        orElse: () => ThemeMode.system,
+      );
+  }
+
+  void set(ThemeMode value) {
+    _changed = true;
+    state = value;
+    unawaited(
+      SharedPreferences.getInstance().then(
+        (p) => p.setString('theme-mode', value.name),
+      ),
+    );
+  }
 }
 
 final themeModeProvider = StateNotifierProvider<ThemeModeController, ThemeMode>(

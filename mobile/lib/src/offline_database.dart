@@ -71,7 +71,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       );
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -82,6 +82,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       await _createHiddenHistory();
       await _createCatalog();
       await _createCatalogViews();
+      await _createDownloadScopes();
     },
     onUpgrade: (migrator, from, to) async {
       // Version 1 shipped only the offline download table; existing installs
@@ -93,8 +94,119 @@ final class OfflineDatabase extends _$OfflineDatabase {
       if (from < 6) await _createCatalog();
       if (from < 7) await _createCatalogViews();
       if (from < 8) await _createHiddenHistory();
+      if (from < 9) await _createDownloadScopes();
     },
   );
+
+  Future<void> _createDownloadScopes() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS scoped_downloads (scope TEXT NOT NULL, video_id TEXT NOT NULL, payload TEXT NOT NULL, context TEXT, hidden INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope,video_id))',
+    );
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS active_download_scope (id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL)',
+    );
+  }
+
+  /// The original table remains the active server projection for existing
+  /// workers and watchers. Archived rows have a composite identity and are
+  /// restored atomically, preserving legacy files and generated Drift types.
+  Future<void> switchDownloadScope(
+    String previous,
+    String next, {
+    String? endpoint,
+    bool Function()? stillCurrent,
+  }) => transaction(() async {
+    void checkCurrent() {
+      if (stillCurrent != null && !stillCurrent())
+        throw StateError('Superseded server switch');
+    }
+
+    checkCurrent();
+    await _createDownloadScopes();
+    final saved = await customSelect(
+      'SELECT scope FROM active_download_scope WHERE id=1',
+    ).getSingleOrNull();
+    final current = saved?.read<String>('scope') ?? previous;
+    if (current != next) {
+      await customStatement('DELETE FROM scoped_downloads WHERE scope=?', [
+        current,
+      ]);
+      final rows = await customSelect('SELECT * FROM offline_entries').get();
+      for (final row in rows) {
+        final id = row.read<String>('video_id');
+        final context = await transferContext('download', id);
+        await customStatement(
+          'INSERT INTO scoped_downloads(scope,video_id,payload,context,hidden) VALUES(?,?,?,?,?) ON CONFLICT(scope,video_id) DO UPDATE SET payload=excluded.payload,context=excluded.context,hidden=excluded.hidden',
+          [
+            current,
+            id,
+            jsonEncode(row.data),
+            context == null ? null : jsonEncode(context),
+            (await customSelect(
+                  'SELECT 1 FROM hidden_download_history WHERE task_key=?',
+                  variables: [Variable(id)],
+                ).get()).isEmpty
+                ? 0
+                : 1,
+          ],
+        );
+      }
+      await customStatement('DELETE FROM offline_entries');
+      await customStatement('DELETE FROM hidden_download_history');
+      await customStatement(
+        "DELETE FROM transfer_contexts WHERE kind='download'",
+      );
+      final archived = await customSelect(
+        'SELECT video_id,payload,context,hidden FROM scoped_downloads WHERE scope=?',
+        variables: [Variable(next)],
+      ).get();
+      for (final row in archived) {
+        final value = Map<String, dynamic>.from(
+          jsonDecode(row.read<String>('payload')) as Map,
+        );
+        final fields = value.keys.map((key) => '"$key"').join(',');
+        await customStatement(
+          'INSERT INTO offline_entries($fields) VALUES(${List.filled(value.length, '?').join(',')})',
+          value.values.toList(),
+        );
+        if (row.read<int>('hidden') == 1)
+          await hideDownloadHistory(row.read<String>('video_id'));
+        final encoded = row.readNullable<String>('context');
+        if (encoded != null) {
+          final context = Map<String, dynamic>.from(jsonDecode(encoded) as Map);
+          if (endpoint != null) context['server'] = endpoint;
+          final columns = context.keys.map((key) => '"$key"').join(',');
+          await customStatement(
+            'INSERT OR REPLACE INTO transfer_contexts($columns) VALUES(${List.filled(context.length, '?').join(',')})',
+            context.values.toList(),
+          );
+        }
+      }
+    }
+    await customStatement(
+      'INSERT INTO active_download_scope(id,scope) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET scope=excluded.scope',
+      [next],
+    );
+    checkCurrent();
+  });
+
+  Future<void> moveServerEndpoint(String old, String endpoint) =>
+      transaction(() async {
+        await customStatement(
+          'UPDATE transfer_contexts SET server=? WHERE server=?',
+          [endpoint, old],
+        );
+        for (final table in [
+          'client_upload_history',
+          'client_upload_owners',
+          'transfer_progress',
+        ]) {
+          await customStatement(
+            'UPDATE OR REPLACE $table SET server=? WHERE server=?',
+            [endpoint, old],
+          );
+        }
+      });
 
   Future<void> _createCatalogViews() => customStatement(
     'CREATE TABLE IF NOT EXISTS offline_views (namespace TEXT NOT NULL, cache_key TEXT NOT NULL, payload TEXT NOT NULL, saved_at INTEGER NOT NULL, PRIMARY KEY(namespace,cache_key))',

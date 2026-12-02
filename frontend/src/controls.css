@@ -724,3 +724,15 @@ textarea:focus-visible{border-color:var(--muted)!important}
 .custom-player .player-center-status.error {width:auto;height:auto;max-width:calc(100% - 96px);max-height:calc(100% - 88px);overflow:auto;white-space:normal;overflow-wrap:anywhere;flex-direction:column}
 .custom-player .player-center-status.error > span {min-width:0;max-width:100%}
 .example-video-cover > .thumb-media {position:absolute;inset:0;width:100%;height:100%}
+
+/* Player controls keep their hit target when the glyph is visually compact. */
+.custom-player .player-more-toggle { min-width:44px; min-height:44px; display:inline-flex; align-items:center; justify-content:center; }
+.custom-player .player-lock-toggle, .custom-player .player-unlock { min-width:44px; min-height:44px; padding:10px; border:0; background:transparent; box-shadow:none; color:white; }
+.custom-player .player-lock-toggle:hover, .custom-player .player-unlock:hover { background:transparent; }
+
+.custom-player .player-controls > .player-lock-toggle,
+.custom-player .player-lock-shield > .player-unlock,
+.custom-player .player-controls > .player-lock-toggle:hover { border:0; background:transparent; box-shadow:none; }
+.custom-player .player-more-toggle svg { width:24px; height:24px; }
+.custom-player .player-information-trigger { min-width:44px; min-height:44px; }
+.custom-player .player-information-trigger svg { width:24px; height:24px; }

@@ -1,4 +1,7 @@
 import '../seek_coordinator.dart';
+import '../playback_preferences.dart';
+import '../playback_preparation.dart';
+import '../playback_cache.dart';
 import '../back_navigation.dart';
 import '../overlay_sheet.dart';
 import 'dart:async';
@@ -6,7 +9,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -61,6 +63,16 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen>
     with WidgetsBindingObserver {
+  final _preparation = PlaybackPreparation();
+  CachedPlaybackStream? _cachedStream;
+  Timer? _prepareTimer;
+  bool _foreground = true;
+  StreamSubscription<Map<String, dynamic>>? _preparationTransfers;
+  late String _videoId;
+  bool _changingEpisode = false;
+  bool _offlineCompatibilityTried = false;
+  Duration? _requestedStart;
+  bool? _orientationLandscape;
   SharedPreferences? _progressPreferences;
   String? _progressKey;
   late Player _player;
@@ -116,7 +128,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     await SystemChrome.setPreferredOrientations(
       !_fullscreen
           ? DeviceOrientation.values
-          : _displayAspect >= 1
+          : (_orientationLandscape ?? (_displayAspect >= 1))
           ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
           : [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
     );
@@ -134,7 +146,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _cachedSeek = false;
   Duration? _stablePosition;
   StreamSubscription<Duration>? _positionUpdates;
-  Timer? _seekDeadline, _readDeadline;
+  Timer? _seekDeadline, _readDeadline, _pausedSeekProbe;
+  bool _probingPausedSeek = false;
   StreamSubscription<bool>? _bufferingUpdates;
   int _seekRequest = 0;
   DateTime? _mediaOpenedAt;
@@ -152,8 +165,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ref.listenManual(playbackPreferencesProvider, (_, next) {
+      _preparation.cancel();
+      _schedulePreparation();
+    });
+    _preparationTransfers = AndroidTransferHost.instance.changes.stream.listen((
+      snapshot,
+    ) {
+      if ((snapshot['active'] as num? ?? 0) > 0)
+        _preparation.cancel();
+      else
+        _schedulePreparation();
+    });
+    _videoId = widget.videoId;
     _video = widget.initialVideo;
-    _episodes = List.of(widget.queue);
+    _episodes = widget.queue.where((v) => !v.isImage).toList();
     _offlinePlayback = widget.offlineOnly;
     if (widget.offlineOnly) _tab = 1;
     _favorited = _video?.favorited ?? false;
@@ -165,14 +191,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       final api = ref.read(apiProvider);
       _progressApi = api;
       _progressPreferences = await SharedPreferences.getInstance();
-      _progressKey = 'playback:${api.serverRoot}:${widget.videoId}';
+      _progressKey = 'playback:${api.serverRoot}:$_videoId';
       if (!mounted) return;
       OfflineEntry? offline;
       Object? offlineError;
       try {
-        offline = await ref
-            .read(offlineDatabaseProvider)
-            .downloadFor(widget.videoId);
+        offline = await ref.read(offlineDatabaseProvider).downloadFor(_videoId);
       } catch (error) {
         offlineError = error;
         if (mounted && !widget.offlineOnly) {
@@ -184,7 +208,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       final useOffline =
           offline?.status == 'completed' &&
           offline != null &&
-          await File(offline.localPath).exists();
+          await File(
+            Uri.tryParse(offline.localPath)?.scheme == 'file'
+                ? Uri.parse(offline.localPath).toFilePath()
+                : offline.localPath,
+          ).exists();
       if (!mounted) return;
       if (widget.offlineOnly && !useOffline) {
         throw StateError('本机缓存不可用，请联网后重新下载');
@@ -198,7 +226,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             await ref.read(secureStorageProvider).read(key: _routeKey) ??
             'direct';
         try {
-          _video = await api.video(widget.videoId, force: true);
+          _video = await api.video(_videoId, force: true);
           if (api.networkUnavailable.value) {
             throw StateError('当前离线，此视频尚未下载到本机。请联网后播放或下载。');
           }
@@ -214,17 +242,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       if (api.offlineNamespace != null) {
         cachedProgress = await api.offlineCatalog?.record(
           api.offlineNamespace!,
-          widget.videoId,
+          _videoId,
         );
         pendingProgress = await api.offlineCatalog?.progress(
           api.offlineNamespace!,
-          widget.videoId,
+          _videoId,
         );
         if (useOffline && _video == null && cachedProgress != null)
           _video = VideoRecord.fromJson(cachedProgress);
       }
       _video ??= VideoRecord(
-        id: widget.videoId,
+        id: _videoId,
         title: offline?.title ?? '视频详情',
         durationMs: 0,
       );
@@ -236,7 +264,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _qualityClient ??= PlaybackQualityClient(api);
         unawaited(
           api
-              .getMap('videos/${widget.videoId}/qualities')
+              .getMap('videos/$_videoId/qualities')
               .then((value) {
                 if (mounted)
                   setState(
@@ -262,7 +290,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       }
       if (!mounted) return;
       final resumeMs = playbackResumeMs(
-        requestedMs: widget.startMs,
+        requestedMs: _requestedStart?.inMilliseconds ?? widget.startMs,
         savedMs: pendingMatches
             ? (pendingProgress['position_ms'] as num?)?.toInt() ?? 0
             : useOffline
@@ -280,7 +308,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       );
       final start = Duration(milliseconds: resumeMs);
       if (useOffline) {
-        await _openMedia(Media(offline.localPath, start: start));
+        final path = Uri.tryParse(offline.localPath)?.scheme == 'file'
+            ? Uri.parse(offline.localPath).toFilePath()
+            : offline.localPath;
+        // Legacy downloads may have no cached duration. Probe before restoring.
+        await _openMedia(
+          Media(path, start: _video!.durationMs > 0 ? start : Duration.zero),
+        );
+        if (_video!.durationMs <= 0 &&
+            start > Duration.zero &&
+            _player.state.duration > start) {
+          await _seekSource(start);
+        }
       } else if (_preferredRoute == 'proxy' ||
           !{'direct', 'encrypted'}.contains(_video!.sourceMode)) {
         await _openServerPlayback(position: start);
@@ -367,33 +406,162 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           _episodes = episodes;
           _episodeError = null;
         });
+      _schedulePreparation();
     } catch (error) {
       if (mounted) setState(() => _episodeError = '$error');
     }
   }
 
   void _episode(int delta) {
-    final index = _episodes.indexWhere((v) => v.id == widget.videoId);
+    final index = _episodes.indexWhere((v) => v.id == _videoId);
     final next = index + delta;
     if (index < 0 || next < 0 || next >= _episodes.length) return;
-    unawaited(_saveProgress());
-    final video = _episodes[next];
-    final parameters = <String, String>{
-      if (widget.collectionId != null) 'collection': widget.collectionId!,
-      if (widget.collectionLevel) ...{
-        'scope': 'level',
-        'parent': widget.collectionParentId ?? '',
-        'sort': widget.collectionSort,
-        'desc': '${widget.collectionDescending}',
-      },
-    };
-    final query = parameters.isEmpty
-        ? ''
-        : '?${Uri(queryParameters: parameters).query}';
-    context.pushReplacement(
-      '/player/${video.id}$query',
-      extra: PlaybackListEntry(video, _episodes),
+    unawaited(_changeEpisode(_episodes[next]));
+  }
+
+  Future<void> _changeEpisode(VideoRecord video) async {
+    if (_changingEpisode || video.id == _videoId) return;
+    _changingEpisode = true;
+    _preparation.cancel();
+    _prepareTimer?.cancel();
+    try {
+      if (_offlinePlayback) {
+        final local = await ref
+            .read(offlineDatabaseProvider)
+            .downloadFor(video.id);
+        if (local?.status != 'completed' ||
+            !await File(local!.localPath).exists()) {
+          if (mounted) showMessage(context, '下一项尚未下载到本机');
+          return;
+        }
+      }
+      await _saveProgress();
+      await _cachedStream?.close();
+      _cachedStream = null;
+      _progressTimer?.cancel();
+      _readDeadline?.cancel();
+      _seekDeadline?.cancel();
+      _readiness?.dispose();
+      _mediaGeneration++;
+      _seekCoordinator?.close();
+      await _directSession?.close();
+      _directSession = null;
+      await _qualityClient?.close();
+      await _previewClient?.close();
+      _qualityClient = _previewClient = null;
+      if (!mounted) return;
+      setState(() {
+        _videoId = video.id;
+        _video = video;
+        _requestedStart = Duration.zero;
+        _loading = true;
+        _seekTarget = null;
+        _stablePosition = null;
+        _playbackError = _qualityError = null;
+        _quality = 'original';
+        _qualityOffsetMs = 0;
+        _qualities = ['original'];
+        _directRetryAttempted = false;
+        _offlineCompatibilityTried = false;
+        _decodedAspect = null;
+      });
+      await _initialize();
+    } finally {
+      _changingEpisode = false;
+    }
+  }
+
+  void _schedulePreparation() {
+    _prepareTimer?.cancel();
+    if (!mounted || !_engineReady || _offlinePlayback || _quality != 'original')
+      return;
+    _prepareTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted || _changingEpisode) return;
+      if (_player.state.buffering || _seekTarget != null || _loading) {
+        _schedulePreparation();
+        return;
+      }
+      final index = _episodes.indexWhere((v) => v.id == _videoId);
+      if (index < 0 || index + 1 >= _episodes.length) return;
+      final settings = ref.read(playbackPreferencesProvider);
+      unawaited(
+        _preparation.prepare(
+          ref.read(apiProvider),
+          _episodes[index + 1],
+          _preferredRoute == 'proxy' ||
+              !{
+                'direct',
+                'encrypted',
+              }.contains(_episodes[index + 1].sourceMode),
+          settings,
+          () =>
+              mounted &&
+              !_loading &&
+              _seekTarget == null &&
+              !_player.state.buffering &&
+              (_foreground || settings['background'] == true) &&
+              (AndroidTransferHost.instance.snapshot['active'] as num? ?? 0) ==
+                  0,
+        ),
+      );
+    });
+  }
+
+  Future<void> _showQueue() {
+    final items = _episodes.isEmpty ? [_video!] : _episodes;
+    final index = items.indexWhere((v) => v.id == _videoId);
+    final scroll = ScrollController(
+      initialScrollOffset: (index * 72.0 - 72).clamp(0, double.infinity),
     );
+    return showAppBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetContext) => SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * .65,
+        child: Column(
+          children: [
+            const ListTile(title: Text('播放队列')),
+            Expanded(
+              child: ListView.builder(
+                controller: scroll,
+                itemCount: items.length,
+                itemExtent: 72,
+                itemBuilder: (_, i) {
+                  final item = items[i];
+                  return ListTile(
+                    leading: Icon(
+                      item.id == _videoId
+                          ? Icons.equalizer
+                          : Icons.play_arrow_outlined,
+                    ),
+                    selected: item.id == _videoId,
+                    title: Text(
+                      item.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: item.durationMs > 0
+                        ? Text(formatDuration(item.durationMs))
+                        : null,
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      unawaited(_changeEpisode(item));
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    ).whenComplete(scroll.dispose);
+  }
+
+  Future<void> _toggleOrientation() async {
+    _orientationLandscape =
+        !(MediaQuery.orientationOf(context) == Orientation.landscape);
+    if (!_fullscreen) await _toggleFullscreen();
+    await _orientFullscreen();
   }
 
   Stopwatch? _seekRecoveryWatch;
@@ -410,6 +578,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         duration > 0 ? duration - 1 : 1 << 40,
       ),
     );
+    _preparation.cancel();
+    _prepareTimer?.cancel();
     _seekRequest++;
     final request = _seekRequest, generation = _mediaGeneration;
     if (const bool.fromEnvironment('IMAGEFIND_PLAYBACK_DIAGNOSTICS'))
@@ -417,21 +587,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (mounted)
       setState(() {
         _seekTarget = position;
+        _playbackError = null;
         _cachedSeek = false;
       });
     _seekDeadline?.cancel();
-    _seekDeadline = Timer(const Duration(seconds: 15), () {
-      if (!mounted ||
-          request != _seekRequest ||
-          generation != _mediaGeneration ||
-          _seekTarget == null)
-        return;
-      setState(() {
-        _seekTarget = null;
-        _cachedSeek = false;
-        _playbackError = '跳转未完成，请重试';
-      });
-    });
+    _pausedSeekProbe?.cancel();
     return _seekCoordinator!.submit(position).catchError((Object error) {
       if (mounted &&
           request == _seekRequest &&
@@ -446,7 +606,29 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     });
   }
 
-  void _finishSeek() {
+  void _armSeekDeadline(int request, int generation) {
+    _seekDeadline?.cancel();
+    _seekDeadline = Timer(const Duration(seconds: 15), () {
+      if (!mounted ||
+          request != _seekRequest ||
+          generation != _mediaGeneration ||
+          _seekTarget == null)
+        return;
+      _finishSeek();
+      if (_seekTarget == null) return;
+      if (const bool.fromEnvironment('IMAGEFIND_PLAYBACK_DIAGNOSTICS'))
+        debugPrint(
+          'playback_seek_timeout request=$request target=$_seekTarget position=${_player.state.position} buffering=${_player.state.buffering}',
+        );
+      setState(() {
+        _seekTarget = null;
+        _cachedSeek = false;
+        _playbackError = '跳转未完成，请重试';
+      });
+    });
+  }
+
+  void _finishSeek({bool decoderReady = false}) {
     final target = _seekTarget;
     if (target == null ||
         !playbackSeekSettled(
@@ -454,11 +636,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           position: _sourcePosition,
           duration:
               _player.state.duration + Duration(milliseconds: _qualityOffsetMs),
-          buffering: _player.state.buffering,
+          buffering: _player.state.buffering && !decoderReady,
           completed: _player.state.completed,
         ))
       return;
     _seekDeadline?.cancel();
+    _pausedSeekProbe?.cancel();
     if (_seekRecoveryWatch != null) {
       debugPrint(
         'playback_seek_recovered elapsed_ms=${_seekRecoveryWatch!.elapsedMilliseconds}',
@@ -471,10 +654,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _cachedSeek = false;
     });
     unawaited(_saveProgress());
+    _schedulePreparation();
   }
 
   Future<void> _applySeekSource(Duration position) async {
     final generation = _mediaGeneration;
+    _armSeekDeadline(_seekRequest, generation);
     final preview = _previewClient?.active;
     if (preview != null && position.inMilliseconds < preview.startMs) {
       await _openHlsFallback(position: position);
@@ -500,12 +685,66 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _cachedSeek = cached;
       });
       try {
-        if (!cached) await _directSession?.beginSeek();
+        // Let the demuxer retire its old connection after issuing seek. Closing
+        // its current HTTP response first makes valid seeks look like I/O errors.
         if (!mounted ||
             request != _seekRequest ||
             generation != _mediaGeneration)
           return;
-        await _player.seek(local).timeout(const Duration(seconds: 15));
+        if (native is NativePlayer) {
+          await native
+              .command([
+                'seek',
+                (local.inMilliseconds / 1000).toStringAsFixed(4),
+                'absolute+exact',
+              ])
+              .timeout(const Duration(seconds: 15));
+        } else {
+          await _player.seek(local).timeout(const Duration(seconds: 15));
+        }
+        if (const bool.fromEnvironment('IMAGEFIND_PLAYBACK_DIAGNOSTICS'))
+          debugPrint(
+            'playback_seek_dispatched request=$request current=$_seekRequest target=$position position=${_player.state.position} buffering=${_player.state.buffering}',
+          );
+        if (mounted &&
+            request == _seekRequest &&
+            generation == _mediaGeneration &&
+            native is NativePlayer) {
+          _pausedSeekProbe?.cancel();
+          _pausedSeekProbe = Timer.periodic(const Duration(milliseconds: 120), (
+            _,
+          ) async {
+            if (!mounted ||
+                request != _seekRequest ||
+                generation != _mediaGeneration ||
+                _seekTarget == null) {
+              _pausedSeekProbe?.cancel();
+              return;
+            }
+            if (_player.state.playing || _probingPausedSeek) return;
+            _probingPausedSeek = true;
+            try {
+              // core-idle is true while paused and media_kit can expose that as
+              // buffering. mpv's seeking/cache flags describe actual readiness.
+              final seeking = await native
+                  .getProperty('seeking')
+                  .timeout(const Duration(seconds: 2));
+              final caching = await native
+                  .getProperty('paused-for-cache')
+                  .timeout(const Duration(seconds: 2));
+              if (mounted &&
+                  request == _seekRequest &&
+                  generation == _mediaGeneration &&
+                  seeking == 'no' &&
+                  caching == 'no')
+                _finishSeek(decoderReady: true);
+            } catch (_) {
+              /* Position and buffering events remain the fallback. */
+            } finally {
+              _probingPausedSeek = false;
+            }
+          });
+        }
         if (mounted &&
             generation == _mediaGeneration &&
             request == _seekRequest &&
@@ -550,7 +789,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         while (client.current(ticket)) {
           if (++attempts > 3) throw const ApiException('转码速度暂时跟不上播放，请暂停后重试');
           prepared = await client.prepare(
-            widget.videoId,
+            _videoId,
             quality,
             requested.inMilliseconds,
             ticket,
@@ -752,7 +991,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _listenPlayer() {
     unawaited(_bufferingUpdates?.cancel());
     _bufferingUpdates = _player.stream.buffering.distinct().listen((_) {
-      if (mounted && _engineReady) _finishSeek();
+      if (mounted && _engineReady) {
+        _finishSeek();
+        if (_player.state.buffering)
+          _preparation.cancel();
+        else
+          _schedulePreparation();
+      }
       _watchDirectRead();
     });
     unawaited(_positionUpdates?.cancel());
@@ -815,9 +1060,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ),
         );
       } else if (completed) {
-        unawaited(_saveProgress(completed: true));
+        unawaited(
+          _saveProgress(completed: true).then((_) {
+            if (mounted &&
+                !_changingEpisode &&
+                ref.read(playbackPreferencesProvider)['autoplay'] == true)
+              _episode(1);
+          }),
+        );
       }
     });
+    unawaited(_errorSubscription?.cancel());
+    unawaited(_outputErrors?.cancel());
     _errorSubscription = _player.stream.error.listen((message) {
       if (message.isNotEmpty) unawaited(_handlePlaybackError(message));
     });
@@ -953,10 +1207,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     )) {
       throw const ApiException('已取消不安全的加密直连。');
     }
-    final manifest = await api.createDirectAccess(
-      widget.videoId,
-      purpose: 'playback',
-    );
+    final mediaId = _videoId;
+    final prepared = _preparation.take(mediaId, api.serverRoot!, false);
+    final manifest =
+        prepared?.manifest ??
+        await api.createDirectAccess(mediaId, purpose: 'playback');
+    await _cachedStream?.close();
+    _cachedStream = null;
     _directUrl = manifest.url;
     await _directSession?.close();
     _directSession = null;
@@ -966,9 +1223,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       try {
         session = await DirectPlaybackSession.start(
           manifest: manifest,
+          cacheDirectory: prepared?.directory.path,
+          cacheLimit: prepared?.limit ?? 32 * 1024 * 1024,
           refresh: () async {
             final next = await api.createDirectAccess(
-              widget.videoId,
+              mediaId,
               purpose: 'playback',
             );
             _directUrl = next.url;
@@ -981,7 +1240,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       _directSession = session;
       media = Media(session.uri.toString());
     } else {
-      media = Media(manifest.url, httpHeaders: manifest.headers);
+      if (prepared == null) {
+        media = Media(manifest.url, httpHeaders: manifest.headers);
+      } else {
+        final reader = DirectCloudReader(
+          manifest,
+          () => api.createDirectAccess(mediaId, purpose: 'playback'),
+          playback: true,
+          cache: prepared.cache,
+        );
+        _cachedStream = await CachedPlaybackStream.start(
+          size: manifest.ciphertextSize,
+          contentType: manifest.contentType,
+          read: (a, b) => reader.read(a, b),
+          closeReader: reader.close,
+        );
+        media = Media(_cachedStream!.uri.toString());
+      }
     }
     if (!mounted) {
       await _directSession?.close();
@@ -1001,6 +1276,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (previewClient != null) await previewClient.close();
     _qualityOffsetMs = 0;
     final api = ref.read(apiProvider);
+    final prepared = _preparation.take(_videoId, api.serverRoot!, true);
+    await _cachedStream?.close();
+    _cachedStream = null;
+    if (prepared != null) {
+      final video = _video!;
+      final reader = DirectCloudReader(
+        prepared.manifest,
+        () => PlaybackPreparation.manifest(api, video, true),
+        playback: true,
+        cache: prepared.cache,
+      );
+      _cachedStream = await CachedPlaybackStream.start(
+        size: prepared.manifest.ciphertextSize,
+        contentType: prepared.manifest.contentType,
+        read: (a, b) => reader.read(a, b),
+        closeReader: reader.close,
+      );
+    }
     await _directSession?.close();
     _directSession = null;
     if (!mounted) return;
@@ -1008,7 +1301,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _serverPlayback = true;
     await _openMedia(
       Media(
-        api.streamUri(_video!, proxy: true).toString(),
+        _cachedStream?.uri.toString() ??
+            api.streamUri(_video!, proxy: true).toString(),
         httpHeaders: api.mediaHeaders,
         start: position,
       ),
@@ -1021,6 +1315,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _seekRequest++;
     _seekCoordinator?.close();
     _seekDeadline?.cancel();
+    _pausedSeekProbe?.cancel();
     _readDeadline?.cancel();
     _seekTarget = null;
     _cachedSeek = false;
@@ -1065,6 +1360,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       play: play,
       onReady: () {
         if (mounted && generation == _mediaGeneration) {
+          _schedulePreparation();
           _mediaReadyAt = DateTime.now();
           debugPrint(
             'playback_first_frame ms=${_mediaReadyAt!.difference(_mediaOpenedAt!).inMilliseconds}',
@@ -1084,6 +1380,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         }
       },
       onTimeout: () {
+        if (mounted &&
+            generation == _mediaGeneration &&
+            _offlinePlayback &&
+            !_offlineCompatibilityTried) {
+          _offlineCompatibilityTried = true;
+          unawaited(
+            _switchRenderer(
+              surface: false,
+              software: true,
+              position: media.start ?? Duration.zero,
+            ).catchError((Object e) {
+              if (mounted)
+                setState(() => _playbackError = '本机视频解码失败，可重试或用其他应用打开');
+            }),
+          );
+          return;
+        }
         if (mounted && generation == _mediaGeneration)
           setState(() {
             _loading = false;
@@ -1152,7 +1465,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       final ticket = client.cancelPending();
       final requested = position ?? _sourcePosition;
       final session = await client.prepare(
-        widget.videoId,
+        _videoId,
         'compatible',
         requested.inMilliseconds,
         ticket,
@@ -1185,7 +1498,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _handlePlaybackError(String message) async {
-    if (_switchingRenderer || !mounted) return;
+    if (_switchingRenderer ||
+        _seekTarget != null ||
+        _changingEpisode ||
+        !mounted)
+      return;
     if (_qualityClient?.active != null) {
       setState(() {
         _qualityError = '画质播放中断，请重试';
@@ -1202,6 +1519,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         _playbackError = message;
         _loading = false;
       });
+    if (_seekTarget != null || _changingEpisode) return;
     if (_handlingPlaybackError || !mounted) return;
     _handlingPlaybackError = true;
     final position = _sourcePosition;
@@ -1336,18 +1654,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           api.offlineCatalog != null) {
         await api.offlineCatalog!.queueProgress(
           api.offlineNamespace!,
-          widget.videoId,
+          _videoId,
           position,
           finished,
         );
       } else if (!_offlinePlayback) {
-        await api.rememberPlayback(widget.videoId, position, finished);
+        await api.rememberPlayback(_videoId, position, finished);
       }
     } catch (_) {}
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground &&
+        ref.read(playbackPreferencesProvider)['background'] != true)
+      _preparation.cancel();
+    if (_foreground) _schedulePreparation();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached)
@@ -1356,6 +1679,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   @override
   void dispose() {
+    _prepareTimer?.cancel();
+    _preparation.close();
+    unawaited(_preparationTransfers?.cancel());
+    unawaited(_cachedStream?.close());
     unawaited(_transferPlayback?.cancel());
     unawaited(
       AndroidTransferHost.instance.reportPlayback(
@@ -1380,6 +1707,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _firstFrameTimer?.cancel();
     _decodeSampleTimer?.cancel();
     _seekDeadline?.cancel();
+    _pausedSeekProbe?.cancel();
     _readDeadline?.cancel();
     unawaited(_bufferingUpdates?.cancel());
     unawaited(_positionUpdates?.cancel());
@@ -1455,7 +1783,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final video =
         _video ??
         widget.initialVideo ??
-        VideoRecord(id: widget.videoId, title: '视频详情', durationMs: 0);
+        VideoRecord(id: _videoId, title: '视频详情', durationMs: 0);
     final player = _engineReady
         ? PlayerSurface(
             key: _surfaceKey,
@@ -1472,6 +1800,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             qualityError: _qualityError,
             onQualityRetry: () => unawaited(_switchQuality(_qualityRetry)),
             positionOffsetMs: _qualityOffsetMs,
+            pendingSeek: _seekTarget,
+            onQueue: () => unawaited(_showQueue()),
+            onOrientation: () => unawaited(_toggleOrientation()),
             onSeek: _seekSource,
             onQuickMarker:
                 !_offlinePlayback &&
@@ -1495,18 +1826,17 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             onRoute: _offlinePlayback
                 ? null
                 : (value) => unawaited(_switchRoute(value)),
-            collectionPlayback:
-                widget.collectionId != null || widget.queue.length > 1,
-            onPrevious: _episodes.indexWhere((v) => v.id == widget.videoId) > 0
+            collectionPlayback: _episodes.length > 1,
+            onPrevious: _episodes.indexWhere((v) => v.id == _videoId) > 0
                 ? () => _episode(-1)
                 : null,
             onNext:
-                _episodes.indexWhere((v) => v.id == widget.videoId) >= 0 &&
-                    _episodes.indexWhere((v) => v.id == widget.videoId) <
+                _episodes.indexWhere((v) => v.id == _videoId) >= 0 &&
+                    _episodes.indexWhere((v) => v.id == _videoId) <
                         _episodes.length - 1
                 ? () => _episode(1)
                 : null,
-            mediaId: widget.videoId,
+            mediaId: _videoId,
             rotationTurns: _quarterTurns,
             onRotation: (turns) {
               setState(() => _quarterTurns = turns);
@@ -1541,6 +1871,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             },
           );
     final detailPane = _DetailPane(
+      key: ValueKey(_videoId),
       offline: _offlinePlayback,
       video: video,
       player: _engineReady ? _player : null,
@@ -1640,7 +1971,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final next = !_favorited;
     setState(() => _favorited = next);
     try {
-      await ref.read(apiProvider).updateVideoState(widget.videoId, {
+      await ref.read(apiProvider).updateVideoState(_videoId, {
         'favorited': next,
       });
       if (mounted) showMessage(context, next ? '已收藏' : '已取消收藏');
@@ -1663,7 +1994,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final positionMs = _sourcePosition.inMilliseconds;
     setState(() => _markerSaving = true);
     try {
-      await ref.read(apiProvider).addMarker(widget.videoId, positionMs);
+      await ref.read(apiProvider).addMarker(_videoId, positionMs);
       if (mounted) {
         setState(() => _markerRevision++);
         showMessage(context, '已记住 ${formatDuration(positionMs)}');
@@ -1678,9 +2009,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _refreshVideo({bool coverSaved = false}) async {
     refreshVideoSurfaces(ref);
     try {
-      final video = await ref
-          .read(apiProvider)
-          .video(widget.videoId, force: true);
+      final video = await ref.read(apiProvider).video(_videoId, force: true);
       if (mounted)
         setState(() {
           _video = video;
@@ -1699,8 +2028,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _edit(String? field) async {
     final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) =>
-            VideoEditorScreen(videoId: widget.videoId, field: field),
+        builder: (_) => VideoEditorScreen(videoId: _videoId, field: field),
       ),
     );
     if (changed == true && mounted) await _refreshVideo();
@@ -1746,7 +2074,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         case 'collection':
           final changed = await Navigator.of(context).push<bool>(
             MaterialPageRoute(
-              builder: (_) => VideoCollectionScreen(videoId: widget.videoId),
+              builder: (_) => VideoCollectionScreen(videoId: _videoId),
             ),
           );
           if (changed == true && mounted) await _refreshVideo();
@@ -1775,7 +2103,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           final coverSaved = await Navigator.of(context).push<bool>(
             MaterialPageRoute(
               builder: (_) => VideoCoverScreen(
-                videoId: widget.videoId,
+                videoId: _videoId,
                 timestampMs: _engineReady ? _sourcePosition.inMilliseconds : 0,
               ),
             ),
@@ -1787,7 +2115,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             context: context,
             barrierDismissible: false,
             builder: (_) => DeleteVideoDialog(
-              videoId: widget.videoId,
+              videoId: _videoId,
               title: _video?.title ?? '此视频',
             ),
           );
@@ -1903,6 +2231,7 @@ class _EngineGatePane extends StatelessWidget {
 
 class _DetailPane extends ConsumerWidget {
   const _DetailPane({
+    super.key,
     this.offline = false,
     required this.video,
     required this.player,

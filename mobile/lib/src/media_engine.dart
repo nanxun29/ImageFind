@@ -5,6 +5,12 @@ import 'dart:io';
 
 import 'package:media_kit/ffi/ffi.dart';
 import 'package:media_kit/generated/libmpv/bindings.dart' as mpv;
+// Probe only native readiness: full initialization owns a debug reference
+// buffer that must be created once, by the UI isolate.
+// ignore: implementation_imports
+import 'package:media_kit/src/player/native/utils/android_helper.dart';
+// ignore: implementation_imports
+import 'package:media_kit/src/player/native/core/native_library.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -77,7 +83,8 @@ typedef MediaEngineProbeEntry = void Function(SendPort port);
 
 void mediaEngineProbeEntry(SendPort port) {
   try {
-    MediaKit.ensureInitialized();
+    AndroidHelper.ensureInitialized();
+    NativeLibrary.ensureInitialized();
     port.send(true);
   } catch (_) {
     port.send(false);

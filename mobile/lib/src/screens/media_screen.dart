@@ -37,7 +37,27 @@ class _MediaScreenState extends ConsumerState<MediaScreen> {
   @override
   void initState() {
     super.initState();
-    _record = ref.read(apiProvider).video(widget.videoId);
+    _record = _resolve();
+  }
+
+  Future<VideoRecord> _resolve() async {
+    final api = ref.read(apiProvider);
+    if (widget.initialVideo?.isImage == true) return widget.initialVideo!;
+    if (api.isConfigured) {
+      try {
+        final row = await ref
+            .read(offlineDatabaseProvider)
+            .downloadFor(widget.videoId);
+        if (row?.status == 'completed') {
+          return widget.initialVideo ??
+              VideoRecord(id: widget.videoId, title: row!.title, durationMs: 0);
+        }
+      } catch (_) {
+        // An unavailable local database must not block ordinary online media.
+        // Explicit offline routes keep their own local-only error handling.
+      }
+    }
+    return widget.initialVideo ?? await api.video(widget.videoId);
   }
 
   @override

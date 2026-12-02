@@ -73,7 +73,7 @@ object TransferHost {
         refreshTransferBudget()
     }
     private val leases = mutableMapOf<String, (Boolean) -> Unit>()
-    private var snapshot: Map<String, Any?> = emptyMap()
+    @Volatile private var snapshot: Map<String, Any?> = emptyMap()
     private var pendingCommands = 0
     private var lastNotification = 0L
     private var lastNotificationState = ""
@@ -278,6 +278,8 @@ object TransferHost {
         }
         if (ready && !shuttingDown) operation() else queue.add(operation)
     }
+
+    fun hasActiveByteTransfers(): Boolean = (snapshot["active"] as? Number)?.toInt()?.let { it > 0 } == true
 
     private fun number(key: String) = (snapshot[key] as? Number)?.toLong() ?: 0L
 

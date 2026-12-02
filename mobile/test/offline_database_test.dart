@@ -11,8 +11,8 @@ void main() {
   setUp(() => database = OfflineDatabase(NativeDatabase.memory()));
   tearDown(() => database.close());
 
-  test('the upload queue table ships with schema version 8', () async {
-    expect(database.schemaVersion, 8);
+  test('the upload queue table ships with schema version 9', () async {
+    expect(database.schemaVersion, 9);
 
     await database.saveUpload(
       UploadEntriesCompanion.insert(

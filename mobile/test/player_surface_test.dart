@@ -15,6 +15,136 @@ class FakeVideoController extends Mock implements VideoController {}
 
 void main() {
   setUpAll(() => registerFallbackValue(Duration.zero));
+  testWidgets(
+    'pinch transforms the picture and reset follows toolbar visibility',
+    (tester) async {
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      when(
+        () => player.state,
+      ).thenReturn(const PlayerState(duration: Duration(minutes: 1)));
+      when(() => player.stream).thenReturn(streams);
+      when(() => streams.position).thenAnswer((_) => const Stream.empty());
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffer).thenAnswer((_) => const Stream.empty());
+      when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+      var seeks = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 400,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: '视频',
+                loading: false,
+                fullscreen: false,
+                onBack: () {},
+                onFullscreen: () {},
+                onRecovery: () {},
+                onSeek: (value) async {
+                  seeks++;
+                },
+                frameBuilder: (_) => const ColoredBox(
+                  key: Key('pinch-frame'),
+                  color: Colors.black,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final center = tester.getCenter(
+        find.byKey(const Key('player-picture-gestures')),
+      );
+      final left = await tester.startGesture(
+        center - const Offset(40, 0),
+        pointer: 1,
+      );
+      final right = await tester.startGesture(
+        center + const Offset(40, 0),
+        pointer: 2,
+      );
+      await tester.pump();
+      await left.moveTo(center - const Offset(90, 0));
+      await right.moveTo(center + const Offset(90, 0));
+      await tester.pump();
+      await left.up();
+      await right.up();
+      await tester.pump();
+      final transforms = find.ancestor(
+        of: find.byKey(const Key('pinch-frame')),
+        matching: find.byType(Transform),
+      );
+      expect(
+        tester.widget<Transform>(transforms.first).transform.storage[0],
+        greaterThan(1),
+      );
+      expect(seeks, 0);
+      expect(find.byTooltip('还原画面').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('还原画面'));
+      await tester.pump();
+      expect(
+        tester.widget<Transform>(transforms.first).transform.storage[0],
+        1,
+      );
+      expect(find.byTooltip('还原画面'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 500));
+    },
+  );
+  testWidgets(
+    'buffering seek keeps the requested point instead of an old decoder position',
+    (tester) async {
+      final player = FakePlayer(),
+          streams = FakeStreams(),
+          controller = FakeVideoController();
+      when(() => player.state).thenReturn(
+        const PlayerState(
+          position: Duration(seconds: 5),
+          duration: Duration(minutes: 1),
+          buffering: true,
+        ),
+      );
+      when(() => player.stream).thenReturn(streams);
+      when(
+        () => streams.position,
+      ).thenAnswer((_) => Stream.value(const Duration(seconds: 6)));
+      when(() => streams.playing).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffering).thenAnswer((_) => const Stream.empty());
+      when(() => streams.buffer).thenAnswer((_) => const Stream.empty());
+      when(() => streams.rate).thenAnswer((_) => const Stream.empty());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 400,
+              child: PlayerSurface(
+                player: player,
+                controller: controller,
+                title: '视频',
+                loading: false,
+                fullscreen: false,
+                pendingSeek: const Duration(seconds: 20),
+                seeking: true,
+                onBack: () {},
+                onFullscreen: () {},
+                onRecovery: () {},
+                frameBuilder: (_) => const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.widget<Slider>(find.byType(Slider)).value, 20000);
+      expect(find.text('0:20 / 1:00'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('fullscreen quick marker follows controls and respects lock', (
     tester,
   ) async {
@@ -258,7 +388,7 @@ void main() {
           controller = FakeVideoController();
       when(() => player.state).thenReturn(
         const PlayerState(
-          playing: false,
+          playing: true,
           buffering: true,
           position: Duration(seconds: 5),
           buffer: Duration(seconds: 13),
@@ -380,16 +510,14 @@ void main() {
           ),
         ),
       );
-      expect(find.byTooltip('上一集'), findsNothing);
+      expect(find.byTooltip('上一集'), findsOneWidget);
       final playRect = tester.getRect(find.byTooltip('播放'));
       final nextRect = tester.getRect(find.byTooltip('下一集'));
       expect(nextRect.left, greaterThanOrEqualTo(playRect.right));
       expect(nextRect.center.dy, playRect.center.dy);
       await tester.tap(find.byTooltip('下一集'));
       expect(next, 1);
-      await tester.tap(find.byTooltip('播放设置'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('播放线路'));
+      await tester.tap(find.byTooltip('播放线路：直连'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('服务端中转'));
       await tester.pumpAndSettle();

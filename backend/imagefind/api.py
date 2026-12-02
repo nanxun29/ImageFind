@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .server_identity import server_identity
+
 import asyncio
 import hashlib
 import inspect as _media_inspect
@@ -774,6 +776,7 @@ def _set_session(
 def status(request: Request, app: Annotated[Services, Depends(services)]):
     return {
         "configured": app.auth.is_configured(),
+        "server_id": server_identity(app.settings.data_dir),
         "version": __version__,
         "access_mode": "gateway" if is_gateway_scope(request.scope) else "direct",
     }

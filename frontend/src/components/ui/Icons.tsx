@@ -129,3 +129,5 @@ export const VolumeX=icon('mute',LegacyIcons.VolumeX);
 export const Wifi=icon('network',LegacyIcons.Wifi);
 export const X=icon('close',LegacyIcons.X);
 
+
+export const Unlock = icon(undefined,LegacyIcons.LockKeyholeOpen);

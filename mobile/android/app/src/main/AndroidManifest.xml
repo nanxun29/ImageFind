@@ -52,6 +52,7 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <service android:name=".PlaybackPreloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".TransferNetworkWakeService" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".TransferJobService" android:exported="false"

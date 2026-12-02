@@ -1,3 +1,4 @@
+import 'package:crypto/crypto.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'dart:convert';
@@ -254,7 +255,7 @@ class OfflineDownloadController extends StateNotifier<Set<String>> {
               existing.localPath.isNotEmpty &&
               _isInside(directory.path, existing.localPath)
           ? existing.localPath
-          : '${directory.path}${Platform.pathSeparator}$base-$suffix$extension';
+          : '${directory.path}${Platform.pathSeparator}${sha256.convert(utf8.encode(_api.downloadScopeKey)).toString().substring(0, 12)}-$base-$suffix$extension';
       final partialPath =
           existing?.partialPath != null &&
               _isInside(directory.path, existing!.partialPath!)

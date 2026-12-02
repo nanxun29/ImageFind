@@ -10,7 +10,8 @@ import 'package:imagefind_mobile/src/api.dart';
 import 'package:imagefind_mobile/src/models.dart';
 import 'package:imagefind_mobile/src/offline_database.dart';
 import 'package:imagefind_mobile/src/player_surface.dart';
-import 'package:imagefind_mobile/src/screens/player_screen.dart';
+import 'package:imagefind_mobile/src/screens/media_screen.dart';
+import 'package:imagefind_mobile/src/screens/general_settings.dart';
 import 'package:imagefind_mobile/src/state.dart';
 
 class NoNetworkApi extends ImageFindApi {
@@ -49,6 +50,7 @@ void main() {
       await response.pipe(file.openWrite());
       client.close(force: true);
       final db = OfflineDatabase(), api = NoNetworkApi();
+      api.debugConfigure('http://127.0.0.1:1');
       const video = VideoRecord(
         id: 'offline-recovery',
         title: '离线播放回归',
@@ -60,6 +62,21 @@ void main() {
         OfflineEntriesCompanion.insert(
           videoId: video.id,
           title: video.title,
+          localPath: file.path,
+          status: const Value('completed'),
+        ),
+      );
+      const nextVideo = VideoRecord(
+        id: 'offline-recovery-next',
+        title: '第二集',
+        durationMs: 30000,
+        width: 640,
+        height: 360,
+      );
+      await db.saveDownload(
+        OfflineEntriesCompanion.insert(
+          videoId: nextVideo.id,
+          title: nextVideo.title,
           localPath: file.path,
           status: const Value('completed'),
         ),
@@ -91,12 +108,14 @@ void main() {
             overrides: [
               apiProvider.overrideWithValue(api),
               offlineDatabaseProvider.overrideWithValue(db),
+              maskCoversProvider.overrideWith((ref) async => false),
             ],
             child: const MaterialApp(
-              home: PlayerScreen(
+              // No initial metadata: old downloads must resolve locally before
+              // any online detail request is attempted.
+              home: MediaScreen(
                 videoId: 'offline-recovery',
-                initialVideo: video,
-                offlineOnly: true,
+                queue: [video, nextVideo],
               ),
             ),
           ),
@@ -145,7 +164,10 @@ void main() {
           'local retry',
         );
         await surface().player.pause();
-        await until(() => !surface().player.state.playing, 'pause after reopen');
+        await until(
+          () => !surface().player.state.playing,
+          'pause after reopen',
+        );
         await surface().onSeek!(const Duration(seconds: 14));
         await until(
           () =>
@@ -156,8 +178,78 @@ void main() {
         );
         expect(api.requests, isEmpty);
         expect(find.text('缓冲 99%'), findsNothing);
+        final engine = surface().player;
+        surface().onNext!();
+        await until(
+          () =>
+              surface().mediaId == nextVideo.id &&
+              !surface().loading &&
+              !surface().waitingForMedia,
+          'next episode in place',
+          seconds: 45,
+        );
+        expect(
+          identical(engine, surface().player),
+          isTrue,
+          reason: 'changing an episode must keep the decoder and page',
+        );
+        surface().onPrevious!();
+        await until(
+          () =>
+              surface().mediaId == video.id &&
+              !surface().loading &&
+              !surface().waitingForMedia,
+          'previous episode in place',
+          seconds: 45,
+        );
+        await surface().onSeek!(const Duration(milliseconds: 29500));
+        await surface().player.play();
+        await until(
+          () =>
+              surface().mediaId == nextVideo.id &&
+              !surface().loading &&
+              !surface().waitingForMedia,
+          'automatic next episode',
+          seconds: 30,
+        );
+        await surface().player.pause();
+        expect(api.requests, isEmpty);
+        debugPrint('OFFLINE_QUEUE_AUTOPLAY_PASS api_requests=0');
+        if (const bool.fromEnvironment('SMOKE_CAPTURE_UI')) {
+          if (find.byTooltip('播放队列').evaluate().isEmpty) {
+            final picture = tester.getRect(
+              find.byKey(const Key('player-picture-gestures')),
+            );
+            await tester.tapAt(picture.topLeft + const Offset(65, 75));
+            await tester.pump();
+          }
+          debugPrint('CAPTURE_PLAYER_READY');
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 5)),
+          );
+          surface().onQueue!();
+          await tester.pumpAndSettle();
+          debugPrint('CAPTURE_QUEUE_READY');
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 5)),
+          );
+          await tester.tap(find.text('第二集').last);
+          await tester.pumpAndSettle();
+          final page = tester.element(find.byType(PlayerSurface));
+          Navigator.of(page).push(
+            MaterialPageRoute<void>(
+              builder: (_) => const GeneralSettingsScreen(),
+            ),
+          );
+          await tester.pumpAndSettle();
+          debugPrint('CAPTURE_SETTINGS_READY');
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(seconds: 5)),
+          );
+        }
+
         debugPrint(
-          'OFFLINE_PLAYER_RECOVERY_PASS position=${surface().player.state.position} api_requests=${api.requests.length}',
+          'OFFLINE_PLAYER_RECOVERY_PASS position=${engine.state.position} api_requests=${api.requests.length}',
         );
       } finally {
         await tester.pumpWidget(const SizedBox());

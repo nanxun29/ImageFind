@@ -245,10 +245,11 @@ void main() {
       await tester.tap(find.text('全选'));
       await tester.pump();
       expect(find.text('已选 40 项'), findsOneWidget);
-      await tester.tap(find.text('批量操作'));
+      await tester.tap(find.byTooltip('批量操作'));
       await tester.pumpAndSettle();
-      for (final action in ['暂停', '继续', '重试', '取消', '清理上传记录']) {
-        expect(find.text(action), findsOneWidget);
+      expect(find.text('清理上传记录'), findsOneWidget);
+      for (final action in ['暂停', '继续', '重试', '取消', '清理下载记录']) {
+        expect(find.text(action), findsNothing);
       }
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());

@@ -45,6 +45,7 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   late final _controller = TextEditingController(
     text: ref.read(apiProvider).serverRoot ?? 'http://imagefind.local:8765',
   );
+  bool _sameServer = false;
   final _formKey = GlobalKey<FormState>();
   @override
   void dispose() {
@@ -95,6 +96,15 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
                       _InlineError(message: session.error!),
                     ],
                     const SizedBox(height: 18),
+                    if (ref.read(apiProvider).serverRoot != null)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('这是同一 NAS 的其他地址'),
+                        value: _sameServer,
+                        onChanged: session.busy
+                            ? null
+                            : (v) => setState(() => _sameServer = v),
+                      ),
                     FilledButton(
                       onPressed: session.busy ? null : _connect,
                       child: session.busy
@@ -146,7 +156,9 @@ class _ConnectScreenState extends ConsumerState<ConnectScreen> {
   Future<void> _connect() async {
     if (!_formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
-    await ref.read(sessionProvider.notifier).connect(_controller.text);
+    await ref
+        .read(sessionProvider.notifier)
+        .connect(_controller.text, sameServer: _sameServer);
   }
 }
 
@@ -217,8 +229,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     Row(
                       children: [
                         IconButton(
-                          onPressed: () =>
-                              ref.read(sessionProvider.notifier).logout(),
+                          onPressed: () => context.go('/connect'),
                           tooltip: '返回服务器设置',
                           icon: const Icon(Icons.arrow_back_ios_new_rounded),
                         ),

@@ -34,7 +34,7 @@ const PAGE_TITLE: Partial<Record<Page, string>> = {
 const ACCOUNT_ITEMS: Array<{ key: string; page: Page; label: string; group: string; icon: ReactNode }> = [
   { key: "history", page: "profile", label: "观看记录", group: "收藏与记录", icon: <Clock3 /> },
   { key: "favorites", page: "profile", label: "我的收藏", group: "收藏与记录", icon: <Bookmark /> },
-  { key: "uploads", page: "uploads", label: "本机传输", group: "传输与任务", icon: <Upload /> },
+  { key: "uploads", page: "uploads", label: "上传中心", group: "传输与任务", icon: <Upload /> },
   { key: "tasks", page: "tasks", label: "服务器任务", group: "传输与任务", icon: <ImageDown /> },
   { key: "tags", page: "tags", label: "分类标签", group: "管理", icon: <Tags /> },
   { key: "actors", page: "actors", label: "人物", group: "管理", icon: <Users /> },

@@ -1,3 +1,4 @@
+import 'playback_cache.dart';
 import 'dart:async';
 import 'upload_api.dart';
 import 'dart:collection';
@@ -129,21 +130,26 @@ class RcloneCryptParameters {
 typedef DirectManifestRefresher = Future<DirectAccessManifest> Function();
 
 class DirectCloudReader {
-  DirectCloudReader(this.manifest, this.refresh, {this.playback = false})
-    : _dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 15),
-          receiveTimeout: playback
-              ? const Duration(seconds: 15)
-              : const Duration(minutes: 2),
-          followRedirects: true,
-          maxRedirects: 8,
-          validateStatus: (_) => true,
-        ),
-      );
+  DirectCloudReader(
+    this.manifest,
+    this.refresh, {
+    this.playback = false,
+    this.cache,
+  }) : _dio = Dio(
+         BaseOptions(
+           connectTimeout: const Duration(seconds: 15),
+           receiveTimeout: playback
+               ? const Duration(seconds: 15)
+               : const Duration(minutes: 2),
+           followRedirects: true,
+           maxRedirects: 8,
+           validateStatus: (_) => true,
+         ),
+       );
 
   DirectAccessManifest manifest;
   final bool playback;
+  final PlaybackRangeCache? cache;
   bool _measured = false;
   final DirectManifestRefresher refresh;
   final Dio _dio;
@@ -151,9 +157,35 @@ class DirectCloudReader {
   DirectAccessManifest? _refreshFrom;
   String? responseEtag, responseModified;
   bool _versionObserved = false;
+  Future<void>? _cacheValidation;
+  bool _cacheAvailable = true;
 
-  Future<Uint8List> read(int start, int end, {CancelToken? cancel}) =>
-      _read(start, end, mayRefresh: true, cancel: cancel);
+  Future<Uint8List> read(int start, int end, {CancelToken? cancel}) async {
+    if (cache != null) {
+      await (_cacheValidation ??= _validateCache(cancel));
+    }
+    return (_cacheAvailable ? cache : null)?.read(
+          start,
+          end,
+          (a, b) => _read(a, b, mayRefresh: true, cancel: cancel),
+        ) ??
+        _read(start, end, mayRefresh: true, cancel: cancel);
+  }
+
+  Future<void> _validateCache(CancelToken? cancel) async {
+    // A one-byte upstream probe validates existing prepared blocks even when
+    // the decoder initially requests only cached data.
+    await _read(0, 0, mayRefresh: true, cancel: cancel);
+    try {
+      await cache!.validateVersion(
+        responseEtag,
+        responseModified,
+        manifest.sha256,
+      );
+    } on FileSystemException {
+      _cacheAvailable = false;
+    }
+  }
 
   Future<Uint8List> _read(
     int start,
@@ -558,6 +590,8 @@ class DirectPlaybackSession {
   static Future<DirectPlaybackSession> start({
     required DirectAccessManifest manifest,
     required DirectManifestRefresher refresh,
+    String? cacheDirectory,
+    int cacheLimit = 32 * 1024 * 1024,
   }) async {
     final sodiumFactory = (await SodiumInit.init()).isolateFactory;
     final events = ReceivePort();
@@ -593,7 +627,7 @@ class DirectPlaybackSession {
     try {
       worker = await Isolate.spawn(
         _directPlaybackWorker,
-        (events.sendPort, manifest, sodiumFactory),
+        (events.sendPort, manifest, sodiumFactory, cacheDirectory, cacheLimit),
         onError: events.sendPort,
         onExit: events.sendPort,
         debugName: 'imagefind-playback',
@@ -653,9 +687,9 @@ class DirectPlaybackSession {
 }
 
 void _directPlaybackWorker(
-  (SendPort, DirectAccessManifest, SodiumFactory) args,
+  (SendPort, DirectAccessManifest, SodiumFactory, String?, int) args,
 ) async {
-  final (events, manifest, sodiumFactory) = args;
+  final (events, manifest, sodiumFactory, cacheDirectory, cacheLimit) = args;
   final commands = ReceivePort();
   _LocalPlaybackSession? session;
   try {
@@ -663,6 +697,8 @@ void _directPlaybackWorker(
     session = await _LocalPlaybackSession.start(
       manifest: manifest,
       sodium: sodium,
+      cacheDirectory: cacheDirectory,
+      cacheLimit: cacheLimit,
       refresh: () async {
         final reply = ReceivePort();
         try {
@@ -731,8 +767,21 @@ class _LocalPlaybackSession {
     required DirectAccessManifest manifest,
     required DirectManifestRefresher refresh,
     required Sodium sodium,
+    String? cacheDirectory,
+    int cacheLimit = 32 * 1024 * 1024,
   }) async {
-    final reader = DirectCloudReader(manifest, refresh, playback: true);
+    final reader = DirectCloudReader(
+      manifest,
+      refresh,
+      playback: true,
+      cache: cacheDirectory == null
+          ? null
+          : PlaybackRangeCache(
+              Directory(cacheDirectory),
+              manifest.ciphertextSize,
+              limitBytes: cacheLimit,
+            ),
+    );
     final decryptor = await RcloneRangeDecryptor.create(
       reader,
       sodiumInstance: sodium,

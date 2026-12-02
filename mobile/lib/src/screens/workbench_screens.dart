@@ -205,6 +205,18 @@ class ManagementSectionScreen extends ConsumerStatefulWidget {
 class _ManagementSectionScreenState
     extends ConsumerState<ManagementSectionScreen> {
   late Future<dynamic> _future = _load();
+  dynamic _cachedData;
+  bool _resolved = false;
+  @override
+  void didUpdateWidget(covariant ManagementSectionScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.section != widget.section) {
+      _cachedData = null;
+      _resolved = false;
+      _future = _load();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -266,9 +278,15 @@ class _ManagementSectionScreenState
         : FutureBuilder<dynamic>(
             future: _future,
             builder: (context, snapshot) {
-              if (snapshot.connectionState != ConnectionState.done)
+              if (snapshot.connectionState == ConnectionState.done &&
+                  !snapshot.hasError) {
+                _cachedData = snapshot.data;
+                _resolved = true;
+              }
+              if (!_resolved &&
+                  snapshot.connectionState != ConnectionState.done)
                 return const Center(child: CircularProgressIndicator());
-              if (snapshot.hasError)
+              if (!_resolved && snapshot.hasError)
                 return EmptyState(
                   icon: Icons.cloud_off_outlined,
                   title: '暂时无法载入',
@@ -278,7 +296,21 @@ class _ManagementSectionScreenState
                     child: const Text('重试'),
                   ),
                 );
-              return _body(context, snapshot.data);
+              return Column(
+                children: [
+                  if (snapshot.hasError)
+                    ListTile(
+                      leading: const Icon(Icons.cloud_off),
+                      title: const Text('刷新失败'),
+                      trailing: IconButton(
+                        tooltip: '重试刷新',
+                        onPressed: _reload,
+                        icon: const Icon(Icons.refresh),
+                      ),
+                    ),
+                  Expanded(child: _body(context, _cachedData)),
+                ],
+              );
             },
           ),
   );
@@ -1223,6 +1255,23 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                     );
                   },
                 ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    for (final action in ['pause', 'resume', 'retry'])
+                      IconButton(
+                        tooltip: {
+                          'pause': '全部暂停',
+                          'resume': '全部继续',
+                          'retry': '重试失败项',
+                        }[action],
+                        onPressed: !_busy && _hasAllAction(action)
+                            ? () => _allAction(action)
+                            : null,
+                        icon: Icon(_actionIcon(action)),
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -1318,15 +1367,36 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                             'delete': '清理上传记录',
                             'clearHistory': '清理下载记录',
                           }.entries)
-                            PopupMenuItem(
-                              value: entry.key,
-                              child: Text(entry.value),
-                            ),
+                            if ((_tab == 'uploads'
+                                ? _allUploads
+                                      .where((r) => _selected.contains(r.key))
+                                      .any(
+                                        (r) => _uploadActions(
+                                          r,
+                                        ).contains(entry.key),
+                                      )
+                                : _allDownloads
+                                      .where(
+                                        (r) =>
+                                            _selected.contains(_downloadKey(r)),
+                                      )
+                                      .any(
+                                        (r) => _downloadActions(
+                                          r,
+                                        ).contains(entry.key),
+                                      )))
+                              PopupMenuItem(
+                                value: entry.key,
+                                child: Row(
+                                  children: [
+                                    Icon(_actionIcon(entry.key)),
+                                    const SizedBox(width: 12),
+                                    Text(entry.value),
+                                  ],
+                                ),
+                              ),
                         ],
-                        child: const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Text('批量操作'),
-                        ),
+                        icon: const Icon(Icons.playlist_add_check),
                       ),
                     ],
                   ),
@@ -1677,30 +1747,82 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                       ? Icons.phone_iphone_rounded
                       : Icons.dns_outlined,
                   title: row.displayName,
-                  subtitle: [
-                    row.byteProgressUnknown
-                        ? '${row.sizeBytes > 0 ? formatTransferSize(row.sizeBytes) : '大小未知'} · 云端转存中'
-                        : transferByteLabel(row.bytesSent, row.sizeBytes),
-                    if (!row.byteProgressUnknown && row.active)
-                      transferSpeedLabel(
-                        row.bytesPerSecond,
-                        row.bytesSent,
-                        row.sizeBytes,
-                      ),
-                    _uploadStatusLabel(row),
-                    if (row.stageLabel?.isNotEmpty == true) row.stageLabel!,
-                    if (row.error?.isNotEmpty == true) row.error!,
-                  ].join(' · '),
+                  subtitle: _uploadStatusLabel(row),
                 ),
-                if (row.failed)
+                if (row.stageLabel?.isNotEmpty == true &&
+                    row.stageLabel != _uploadStatusLabel(row))
                   Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: SelectableText(
-                      '原文件：${row.filename}\n${row.sourcePath.isNotEmpty ? "路径：${row.sourcePath}\n" : ""}${row.error ?? ""}',
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Text(row.stageLabel!),
+                  ),
+                if (row.active && !row.byteProgressUnknown)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: LinearProgressIndicator(
+                      value: row.sizeBytes > 0
+                          ? (row.bytesSent / row.sizeBytes).clamp(0.0, 1.0)
+                          : null,
                     ),
                   ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Wrap(
+                    spacing: 16,
+                    runSpacing: 8,
+                    children: [
+                      Text(
+                        row.byteProgressUnknown
+                            ? formatTransferSize(row.sizeBytes)
+                            : transferByteLabel(row.bytesSent, row.sizeBytes),
+                      ),
+                      if (row.active && !row.byteProgressUnknown)
+                        Text(
+                          transferSpeedLabel(
+                            row.bytesPerSecond,
+                            row.bytesSent,
+                            row.sizeBytes,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (row.error?.isNotEmpty == true)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: SelectableText(row.error!),
+                  ),
+                ExpansionTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: const Text('文件信息'),
+                  children: [
+                    ListTile(
+                      title: const Text('文件名'),
+                      subtitle: SelectableText(row.filename),
+                    ),
+                    if (row.sourcePath.isNotEmpty)
+                      ListTile(
+                        title: const Text('来源路径'),
+                        subtitle: SelectableText(row.sourcePath),
+                      ),
+                  ],
+                ),
                 if (AndroidTransferHost.supported && row.isDevice)
-                  TransferNetworkPolicy(kind: 'upload', taskKey: row.deviceKey),
+                  ExpansionTile(
+                    leading: const Icon(Icons.wifi),
+                    title: const Text('网络策略'),
+                    children: [
+                      TransferNetworkPolicy(
+                        kind: 'upload',
+                        taskKey: row.deviceKey,
+                      ),
+                    ],
+                  ),
                 if (row.stages.isNotEmpty) _stageBreakdown(row),
                 MediaReadiness(
                   videoId: row.videoId,
@@ -2007,9 +2129,15 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                 ],
                 if (AndroidTransferHost.supported &&
                     row['type'] == 'offline_download')
-                  TransferNetworkPolicy(
-                    kind: 'download',
-                    taskKey: '${row['id']}',
+                  ExpansionTile(
+                    leading: const Icon(Icons.wifi),
+                    title: const Text('网络策略'),
+                    children: [
+                      TransferNetworkPolicy(
+                        kind: 'download',
+                        taskKey: '${row['id']}',
+                      ),
+                    ],
                   ),
                 if (status == 'completed' && row['type'] == 'offline_download')
                   ListTile(
@@ -2035,6 +2163,7 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                 }.entries)
                   if (actions.contains(entry.key))
                     ListTile(
+                      leading: Icon(_actionIcon(entry.key)),
                       title: Text(entry.value),
                       onTap: () => Navigator.pop(sheetContext, entry.key),
                     ),
@@ -2318,6 +2447,53 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
         );
     } catch (error) {
       if (mounted) showMessage(context, '清理失败：$error', error: true);
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+        _reload();
+      }
+    }
+  }
+
+  static IconData _actionIcon(String action) => switch (action) {
+    'pause' => Icons.pause,
+    'resume' => Icons.play_arrow,
+    'retry' => Icons.refresh,
+    'cancel' => Icons.cancel_outlined,
+    'delete' => Icons.delete_outline,
+    'clearHistory' => Icons.history,
+    _ => Icons.more_horiz,
+  };
+  bool _hasAllAction(String action) => _tab == 'uploads'
+      ? _allUploads.any((row) => _uploadActions(row).contains(action))
+      : _allDownloads.any((row) => _downloadActions(row).contains(action));
+
+  Future<void> _allAction(String action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final errors = <String>[];
+    try {
+      if (_tab == 'uploads') {
+        for (final row in List<UploadRow>.from(_allUploads)) {
+          if (!_uploadActions(row).contains(action)) continue;
+          try {
+            await _performUpload(row, action);
+          } catch (e) {
+            errors.add('${row.displayName}：$e');
+          }
+        }
+      } else {
+        for (final row in List<Map<String, dynamic>>.from(_allDownloads)) {
+          if (!_downloadActions(row).contains(action)) continue;
+          try {
+            await _performDownload(row, action);
+          } catch (e) {
+            errors.add('${row['name'] ?? row['id']}：$e');
+          }
+        }
+      }
+      if (mounted && errors.isNotEmpty)
+        showMessage(context, errors.join('；'), error: true);
     } finally {
       if (mounted) {
         setState(() => _busy = false);

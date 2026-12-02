@@ -4,7 +4,6 @@ import 'shell.dart' show uploadIntoPage, showLibraryUploadSheet;
 import '../collection_sort.dart';
 import 'collection_browser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../transfer_awake.dart';
 import '../overlay_sheet.dart';
 import 'tag_ai.dart';
 import 'person_management.dart';
@@ -1087,7 +1086,6 @@ class ProfileScreen extends ConsumerWidget {
   const ProfileScreen({super.key});
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final themeMode = ref.watch(themeModeProvider);
     final profile = ref.watch(profileProvider).asData?.value;
     return ScrollToTopRegion(
       child: Scaffold(
@@ -1162,11 +1160,6 @@ class ProfileScreen extends ConsumerWidget {
                       onPressed: () => showRecentSearches(context),
                       tooltip: '近期搜索',
                       icon: const Icon(Icons.manage_search),
-                    ),
-                    IconButton(
-                      onPressed: () => _themeSheet(context, ref, themeMode),
-                      tooltip: '外观设置',
-                      icon: const Icon(Icons.settings_outlined),
                     ),
                   ],
                 ),
@@ -1245,47 +1238,22 @@ class ProfileScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SectionHeading(title: '播放与外观'),
               GroupSurface(
                 children: [
                   AppListTile(
-                    icon: Icons.visibility_off_outlined,
-                    title: '隐私遮罩',
-                    subtitle: '浏览时模糊所有封面',
-                    trailing: Switch.adaptive(
-                      value: ref.watch(maskCoversProvider).valueOrNull ?? false,
-                      onChanged: (value) async {
-                        try {
-                          await ref.read(apiProvider).updatePreferences({
-                            'mask_covers': value,
-                          });
-                          ref.invalidate(maskCoversProvider);
-                        } catch (error) {
-                          if (context.mounted)
-                            showMessage(context, '$error', error: true);
-                        }
-                      },
-                    ),
-                  ),
-                  AppListTile(
-                    icon: Icons.dark_mode_outlined,
-                    title: '外观',
-                    subtitle: switch (themeMode) {
-                      ThemeMode.dark => '深色',
-                      ThemeMode.light => '浅色',
-                      _ => '跟随系统',
-                    },
-                    onTap: () => _themeSheet(context, ref, themeMode),
+                    icon: Icons.settings_outlined,
+                    title: '通用设置',
+                    onTap: () => context.push('/settings/general'),
                   ),
                 ],
               ),
-              const GroupSurface(children: [TransferAwakeTile()]),
               const SectionHeading(title: '账户与服务'),
               GroupSurface(
                 children: [
                   AppListTile(
                     icon: Icons.dns_outlined,
                     title: ref.watch(apiProvider).serverRoot ?? '服务器',
+                    onTap: () => context.push('/connect'),
                     subtitle:
                         Uri.tryParse(
                               ref.watch(apiProvider).serverRoot ?? '',
@@ -1320,47 +1288,6 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 }
-
-Future<void> _themeSheet(
-  BuildContext context,
-  WidgetRef ref,
-  ThemeMode current,
-) => showAppBottomSheet<void>(
-  context: context,
-  scrollBody: true,
-  builder: (context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text('外观', style: context.text.titleLarge),
-          ),
-          for (final item in const [
-            (ThemeMode.system, '跟随系统', Icons.brightness_auto_outlined),
-            (ThemeMode.light, '浅色', Icons.light_mode_outlined),
-            (ThemeMode.dark, '深色', Icons.dark_mode_outlined),
-          ])
-            ListTile(
-              minTileHeight: context.minTouch,
-              leading: Icon(item.$3),
-              title: Text(item.$2),
-              trailing: current == item.$1
-                  ? Icon(Icons.check_rounded, color: context.colors.primary)
-                  : null,
-              onTap: () {
-                ref.read(themeModeProvider.notifier).set(item.$1);
-                Navigator.pop(context);
-              },
-            ),
-        ],
-      ),
-    ),
-  ),
-);
 
 class _ProfileShortcut extends StatelessWidget {
   const _ProfileShortcut({

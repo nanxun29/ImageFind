@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:imagefind_mobile/src/api.dart';
 import 'package:imagefind_mobile/src/models.dart';
@@ -21,6 +23,38 @@ import 'package:sodium_libs/sodium_libs.dart';
 import 'package:imagefind_mobile/src/direct_media.dart';
 import 'package:imagefind_mobile/src/media_engine.dart';
 import 'package:imagefind_mobile/src/player_surface.dart';
+
+class _DirectScreenApi extends ImageFindApi {
+  _DirectScreenApi(this.record, this.source)
+    : super(const FlutterSecureStorage());
+  final VideoRecord record;
+  final DirectAccessManifest Function() source;
+  @override
+  String get serverRoot => 'http://127.0.0.1';
+  @override
+  Future<VideoRecord> video(String id, {bool force = false}) async => record;
+  @override
+  Future<DirectAccessManifest> createDirectAccess(
+    String id, {
+    required String purpose,
+  }) async => source();
+  @override
+  Future<Map<String, dynamic>> getMap(
+    String path, {
+    Map<String, dynamic>? query,
+  }) async => {'items': <dynamic>[]};
+  @override
+  Future<dynamic> getDynamic(
+    String path, {
+    Map<String, dynamic>? query,
+  }) async => <dynamic>[];
+  @override
+  Future<void> rememberPlayback(
+    String id,
+    int position,
+    bool completed,
+  ) async {}
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -230,6 +264,85 @@ void main() {
           reason: 'Crypt blocks should be fetched in bounded groups',
         );
         expect(tester.takeException(), isNull);
+        // Exercise the actual screen's seek controller, not just media_kit.
+        await player.stop();
+        await session.close();
+        session = null;
+        SharedPreferences.setMockInitialValues({
+          'insecure_encrypted_direct_ack': true,
+        });
+        final database = OfflineDatabase(NativeDatabase.memory());
+        final record = VideoRecord(
+          id: 'encrypted-screen',
+          title: '加密播放回归',
+          durationMs: 30000,
+          width: 640,
+          height: 360,
+          sourceMode: 'encrypted',
+          sizeBytes: plain.length,
+        );
+        try {
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                apiProvider.overrideWithValue(
+                  _DirectScreenApi(record, manifest),
+                ),
+                offlineDatabaseProvider.overrideWithValue(database),
+                maskCoversProvider.overrideWith((ref) async => false),
+              ],
+              child: MaterialApp(
+                home: PlayerScreen(videoId: record.id, initialVideo: record),
+              ),
+            ),
+          );
+          PlayerSurface surface() =>
+              tester.widget<PlayerSurface>(find.byType(PlayerSurface));
+          await waitFor(
+            () =>
+                find.byType(PlayerSurface).evaluate().isNotEmpty &&
+                !surface().waitingForMedia &&
+                !surface().loading &&
+                surface().error == null,
+            'encrypted screen must render its first frame',
+          );
+          expect(surface().routeLabel, '直连');
+          await surface().player.pause();
+          await waitFor(
+            () => !surface().player.state.playing,
+            'pause before encrypted seek',
+          );
+          await surface().onSeek!(const Duration(seconds: 17));
+          await waitFor(
+            () =>
+                !surface().seeking &&
+                (surface().player.state.position.inMilliseconds - 17000).abs() <
+                    1200,
+            'encrypted paused seek must settle at target',
+          );
+          expect(surface().player.state.playing, isFalse);
+          await Future.wait([
+            surface().onSeek!(const Duration(seconds: 18)),
+            surface().onSeek!(const Duration(seconds: 2)),
+            surface().onSeek!(const Duration(seconds: 12)),
+          ]);
+          await waitFor(
+            () =>
+                !surface().seeking &&
+                (surface().player.state.position.inMilliseconds - 12000).abs() <
+                    1200,
+            'latest encrypted seek must win',
+          );
+          expect(surface().error, isNull);
+          expect(tester.takeException(), isNull);
+          debugPrint(
+            'ENCRYPTED_PLAYER_SCREEN_SEEK_PASS position=${surface().player.state.position}',
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(milliseconds: 200));
+          await database.close();
+        }
       } finally {
         await tester.pumpWidget(const SizedBox());
         debugPrint(

@@ -5,12 +5,15 @@ class ServerStatus {
     required this.configured,
     required this.version,
     required this.accessMode,
+    this.serverId,
   });
   final bool configured;
   final String version;
   final String accessMode;
+  final String? serverId;
 
   factory ServerStatus.fromJson(Map<String, dynamic> json) => ServerStatus(
+    serverId: json['server_id'] as String?,
     configured: json['configured'] == true,
     version: '${json['version'] ?? ''}',
     accessMode: '${json['access_mode'] ?? 'direct'}',

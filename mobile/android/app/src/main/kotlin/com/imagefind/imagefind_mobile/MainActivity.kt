@@ -16,6 +16,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        PlaybackPreloadService.attach(this, MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/playback_preload"))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "imagefind/offline_open")
             .setMethodCallHandler(OfflineOpenChannel(this))
         TransferAwake.attach(this, flutterEngine.dartExecutor.binaryMessenger)

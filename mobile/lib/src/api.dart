@@ -193,6 +193,7 @@ class ImageFindApi implements UploadApi {
   );
   String? _apiRoot;
   String? _serverRoot;
+  String? _offlineServerKey;
   String? _cookie;
   String? _csrf;
   bool _remember = true;
@@ -202,8 +203,9 @@ class ImageFindApi implements UploadApi {
   OfflineCatalog? get offlineCatalog =>
       _offlineCatalog ??= offlineCatalogFactory?.call();
   bool _offlineSyncing = false, _offlineSyncAgain = false;
-  String? get offlineNamespace =>
-      _serverRoot == null ? null : offlineCatalog?.namespace(_serverRoot!);
+  String? get offlineNamespace => _serverRoot == null
+      ? null
+      : offlineCatalog?.namespace(_offlineServerKey ?? _serverRoot!);
 
   Future<void> flushOfflineProgress() async {
     final store = offlineCatalog, scope = offlineNamespace;
@@ -282,11 +284,13 @@ class ImageFindApi implements UploadApi {
   });
 
   String? get serverRoot => _serverRoot;
+  String get downloadScopeKey => _offlineServerKey ?? _serverRoot ?? 'legacy';
   bool get isConfigured => _apiRoot != null;
   // Direct mode currently has one administrator account per server. Cookies
   // rotate on login, and must never be used as the durable account identity.
   Map<String, dynamic> get transferSession => {
     'server': _serverRoot,
+    'offline_scope': downloadScopeKey,
     'cookie': _cookie,
     'csrf': _csrf,
     'account': 'admin',
@@ -299,6 +303,7 @@ class ImageFindApi implements UploadApi {
     _sessionGeneration++;
     catalogMemory.clear();
     _configure('${session['server']}');
+    _offlineServerKey = session['offline_scope'] as String? ?? _serverRoot;
     _cookie = session['cookie'] as String?;
     _csrf = session['csrf'] as String?;
     _remember = session['remember'] != false;
@@ -324,6 +329,9 @@ class ImageFindApi implements UploadApi {
     if (generation != _sessionGeneration) return false;
     if (server == null || server.isEmpty) return false;
     _configure(server);
+    final aliases =
+        jsonDecode(preferences.getString('server-aliases-v1') ?? '{}') as Map;
+    _offlineServerKey = aliases[_serverRoot] as String? ?? _serverRoot;
     _cookie = null;
     _csrf = null;
     _refreshToken = null;
@@ -368,7 +376,7 @@ class ImageFindApi implements UploadApi {
     );
   }
 
-  Future<ServerStatus> connect(String rawUrl) async {
+  Future<ServerStatus> connect(String rawUrl, {bool sameServer = false}) async {
     final generation = ++_sessionGeneration;
     catalogMemory.clear();
     final uri = _validateServer(rawUrl);
@@ -390,17 +398,65 @@ class ImageFindApi implements UploadApi {
       }
       if (generation != _sessionGeneration)
         throw const ApiException('连接已被新的操作替代。');
+      final previousRoot = _serverRoot;
+      final preferences = await SharedPreferences.getInstance();
+      final aliases = Map<String, dynamic>.from(
+        jsonDecode(preferences.getString('server-aliases-v1') ?? '{}') as Map,
+      );
+      final identities = Map<String, dynamic>.from(
+        jsonDecode(preferences.getString('server-identities-v1') ?? '{}')
+            as Map,
+      );
+      final previousScope =
+          _offlineServerKey ?? previousRoot ?? probe.serverRoot!;
+      final known = status.serverId == null
+          ? null
+          : identities[status.serverId];
+      final nextScope =
+          known as String? ??
+          (sameServer
+              ? previousScope
+              : aliases[probe.serverRoot] as String? ?? probe.serverRoot!);
+      // Different positively identified deployments cannot be merged as aliases.
+      if (sameServer &&
+          status.serverId != null &&
+          known == null &&
+          identities.values.contains(previousScope)) {
+        throw const ApiException('检测到不同服务器，请选择连接其他服务器');
+      }
+      await offlineCatalog?.database.switchDownloadScope(
+        previousScope,
+        nextScope,
+        endpoint: probe.serverRoot,
+        stillCurrent: () => generation == _sessionGeneration,
+      );
+      if (generation != _sessionGeneration)
+        throw const ApiException('连接已被新的操作替代。');
+      if (nextScope == previousScope && previousRoot != null) {
+        await offlineCatalog?.database.moveServerEndpoint(
+          previousRoot,
+          probe.serverRoot!,
+        );
+      }
+      if (generation != _sessionGeneration)
+        throw const ApiException('连接已被新的操作替代。');
       if (_serverRoot != probe.serverRoot) {
-        _cookie = null;
-        _csrf = null;
-        _refreshToken = null;
-        _deviceId = null;
+        _cookie = _csrf = _refreshToken = _deviceId = null;
         await _deleteStoredSession();
       }
       if (generation != _sessionGeneration)
         throw const ApiException('连接已被新的操作替代。');
+      aliases[probe.serverRoot!] = nextScope;
+      if (status.serverId != null) identities[status.serverId!] = nextScope;
+      await preferences.setString('server-aliases-v1', jsonEncode(aliases));
+      await preferences.setString(
+        'server-identities-v1',
+        jsonEncode(identities),
+      );
+      if (generation != _sessionGeneration)
+        throw const ApiException('连接已被新的操作替代。');
       _configure(probe.serverRoot!);
-      final preferences = await SharedPreferences.getInstance();
+      _offlineServerKey = nextScope;
       if (generation != _sessionGeneration)
         throw const ApiException('连接已被新的操作替代。');
       await preferences.setString(_serverKey, _serverRoot!);
@@ -643,24 +699,37 @@ class ImageFindApi implements UploadApi {
   }
 
   Future<void> logout() async {
-    final generation = ++_sessionGeneration;
-    catalogMemory.clear();
-    try {
-      if (_apiRoot != null && _refreshToken != null)
-        await _dio.post<void>(
-          '$_apiRoot/auth/device/revoke',
-          data: {'refresh_token': _refreshToken},
-        );
-      if (_apiRoot != null && _cookie != null)
-        await _dio.post<void>('$_apiRoot/auth/logout');
-    } catch (_) {
-      // Local session must still be cleared if the server is unavailable.
-    }
-    if (generation == _sessionGeneration) {
-      final scope = offlineNamespace;
-      if (scope != null) await offlineCatalog?.clear(scope);
-      await clearSession();
-    }
+    // Capture credentials for a bounded best-effort revocation. Local logout
+    // cannot depend on an unavailable server or a background service reply.
+    final root = _apiRoot, token = _refreshToken, cookie = _cookie;
+    final scope = offlineNamespace;
+    await clearSession();
+    if (scope != null) await offlineCatalog?.clear(scope);
+    unawaited(() async {
+      final client = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 2),
+          receiveTimeout: const Duration(seconds: 2),
+          sendTimeout: const Duration(seconds: 2),
+        ),
+      );
+      try {
+        if (root != null && token != null) {
+          await client.post<void>(
+            '$root/auth/device/revoke',
+            data: {'refresh_token': token},
+          );
+        } else if (root != null && cookie != null) {
+          await client.post<void>(
+            '$root/auth/logout',
+            options: Options(headers: {'Cookie': cookie}),
+          );
+        }
+      } catch (_) {
+      } finally {
+        client.close(force: true);
+      }
+    }());
   }
 
   Future<void> clearSession() async {

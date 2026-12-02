@@ -5,7 +5,7 @@
  * 因此既有样式与测试契约继续成立。后续按页迁移时，新页面直接复用这里，
  * 不再在页面里内联重复的状态与开关实现。
  */
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AlertCircle, RefreshCw } from "./Icons";
 import type { LoadStatus, ThemePreference } from "../../types/models";
 
@@ -24,8 +24,10 @@ export function AsyncNotice({ label = "正在加载数据…", compact = false }
  * 资源就绪后保留 children，后台刷新不插入加载横幅；刷新失败显示可重试提示。
  */
 export function AsyncBoundary({ status, label, onRetry, children }: { status: LoadStatus; label: string; onRetry: () => void; children: ReactNode }) {
-  if (status.phase === "idle" || status.phase === "loading") return <div className="page async-page"><AsyncNotice label={`正在加载${label}…`} /></div>;
-  if (status.phase === "error") return <div className="page async-page"><div className="empty async-error"><AlertCircle /><h3>{label}加载失败</h3><p>{status.error || "暂时无法读取数据，请稍后重试。"}</p><button className="secondary" onClick={onRetry}><RefreshCw />重新加载</button></div></div>;
+  const [resolved, setResolved] = useState(status.phase === "ready");
+  if (status.phase === "ready" && !resolved) setResolved(true);
+  if (!resolved && (status.phase === "idle" || status.phase === "loading")) return <div className="page async-page"><AsyncNotice label={`正在加载${label}…`} /></div>;
+  if (!resolved && status.phase === "error") return <div className="page async-page"><div className="empty async-error"><AlertCircle /><h3>{label}加载失败</h3><p>{status.error || "暂时无法读取数据，请稍后重试。"}</p><button className="secondary" onClick={onRetry}><RefreshCw />重新加载</button></div></div>;
   return <>{status.error && <div className={`async-update ${status.error ? "failed" : ""}`} role="status">{status.error ? <AlertCircle /> : <RefreshCw className="spin" />}<span>{status.error ? `${label}更新失败：${status.error}` : `正在更新${label}…`}</span>{status.error && <button onClick={onRetry}>重试</button>}</div>}{children}</>;
 }
 

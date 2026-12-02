@@ -1,3 +1,4 @@
+import 'screens/general_settings.dart';
 import 'back_navigation.dart';
 import 'screens/collection_browser.dart';
 import 'dart:async';
@@ -92,6 +93,10 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
         ),
       ),
       GoRoute(path: '/splash', builder: (_, _) => const SplashScreen()),
+      GoRoute(
+        path: '/settings/general',
+        builder: (_, _) => const GeneralSettingsScreen(),
+      ),
       GoRoute(path: '/connect', builder: (_, _) => const ConnectScreen()),
       GoRoute(path: '/login', builder: (_, _) => const LoginScreen()),
       StatefulShellRoute.indexedStack(
@@ -210,6 +215,8 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
     redirect: (context, state) {
       final session = ref.read(sessionProvider);
       final path = state.matchedLocation;
+      if (path == '/connect' && session.stage != SessionStage.booting)
+        return null;
       if (path == '/offline' || path.startsWith('/offline/')) return null;
       final authPath =
           path == '/splash' || path == '/connect' || path == '/login';
