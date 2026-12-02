@@ -2,8 +2,12 @@ import 'dart:async';
 
 /// One dispatched command and one replaceable target; old queued seeks never run.
 class LatestSeekCoordinator {
-  LatestSeekCoordinator(this.apply);
+  LatestSeekCoordinator(
+    this.apply, {
+    this.timeout = const Duration(seconds: 15),
+  });
   final Future<void> Function(Duration) apply;
+  final Duration timeout;
   (Duration, Completer<void>)? _pending;
   bool _running = false, _closed = false;
   Future<void> submit(Duration target) {
@@ -22,7 +26,7 @@ class LatestSeekCoordinator {
         final next = _pending!;
         _pending = null;
         try {
-          await apply(next.$1);
+          await apply(next.$1).timeout(timeout);
           next.$2.complete();
         } catch (error, stack) {
           next.$2.completeError(error, stack);

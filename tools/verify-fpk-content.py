@@ -1,5 +1,5 @@
 from pathlib import Path
-import hashlib, io, json, tarfile, zipfile, sys, tomllib, subprocess, re, os
+import hashlib, io, json, tarfile, zipfile, sys, tomllib, subprocess, re, os, tempfile
 
 root = Path(__file__).resolve().parents[1]
 package = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else root / 'dist/imagefind-0.5.6000000-x86_64.fpk'
@@ -24,6 +24,15 @@ with tarfile.open(package, 'r:gz') as outer:
             if file.is_file():
                 assert app.extractfile('frontend/'+file.relative_to(root/'frontend/dist').as_posix()).read() == file.read_bytes(), str(file)
         wheel_name = next(n for n in names if n.startswith('runtime/imagefind-') and n.endswith('.whl'))
+        with tempfile.TemporaryDirectory(prefix='imagefind-wheel-verify-') as temporary:
+            wheel_path = Path(temporary) / Path(wheel_name).name
+            wheel_path.write_bytes(app.extractfile(wheel_name).read())
+            imported = subprocess.check_output([
+                sys.executable, '-I', '-c',
+                'import sys; sys.path.insert(0,sys.argv[1]); import imagefind; from importlib.metadata import version; print(imagefind.__version__); print(version("imagefind"))',
+                str(wheel_path),
+            ], text=True).splitlines()
+            assert imported == [app_version, app_version], f'Packaged runtime version mismatch: {imported}'
         with zipfile.ZipFile(io.BytesIO(app.extractfile(wheel_name).read())) as wheel:
             sources = list((root/'backend/imagefind').rglob('*.py'))
             for file in sources:

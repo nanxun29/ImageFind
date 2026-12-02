@@ -15,4 +15,4 @@ flutter pub get --enforce-lockfile
 # files no longer exist. Preserve Gradle and hook download caches, but rerun
 # Flutter's asset installation and compilation for every release.
 rm -rf .dart_tool/flutter_build
-exec flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+exec flutter build apk --release --target-platform android-arm64

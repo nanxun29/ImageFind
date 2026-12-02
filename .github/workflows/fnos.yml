@@ -23,6 +23,7 @@ on:
       - scripts/build-fnos.sh
       - scripts/prepare-fnos-dependencies.sh
       - scripts/verify-fnos-package.sh
+      - tools/verify-fpk-content.py
       - scripts/ci/**
       - .github/workflows/fnos.yml
 
@@ -54,6 +55,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Prepare clean-room build dependencies
         run: |
+          python scripts/ci/check-release-versions.py
           python -m pip install 'hatchling>=1.25,<2' pillow
           npm ci --prefix frontend
           python scripts/ci/prepare-fnos-tools.py
@@ -66,6 +68,7 @@ jobs:
           mkdir -p dist/fnos
           PACKAGE_VERSION="$VERSION" bash scripts/build-fnos.sh "dist/fnos/imagefind-${VERSION}-x86_64.fpk"
           bash scripts/verify-fnos-package.sh "dist/fnos/imagefind-${VERSION}-x86_64.fpk" "$VERSION"
+          python tools/verify-fpk-content.py "dist/fnos/imagefind-${VERSION}-x86_64.fpk"
           python scripts/ci/checksums.py dist/fnos
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

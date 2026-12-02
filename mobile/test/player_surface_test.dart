@@ -251,7 +251,7 @@ void main() {
   );
 
   testWidgets(
-    'buffer feedback uses real cached duration and information stays in player',
+    'buffer feedback avoids estimated percentages and information stays in player',
     (tester) async {
       final player = FakePlayer(),
           streams = FakeStreams(),
@@ -298,7 +298,8 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.text('缓冲 99%'), findsOneWidget);
+      expect(find.text('正在缓冲'), findsOneWidget);
+      expect(find.text('缓冲 99%'), findsNothing);
       await tester.tap(find.byTooltip('播放信息'));
       await tester.pump();
       expect(find.text('视频与播放信息'), findsOneWidget);

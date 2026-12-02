@@ -1,4 +1,3 @@
-import 'playback_buffer.dart';
 import 'overlay_sheet.dart';
 import 'dart:async';
 import 'update_coalescing.dart';
@@ -803,22 +802,6 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 12,
-                        ),
-                      ),
-                      StreamBuilder<Duration>(
-                        stream: sampleLatest(
-                          widget.player.stream.buffer,
-                          const Duration(seconds: 1),
-                        ),
-                        initialData: widget.player.state.buffer,
-                        builder: (_, buffered) => Text(
-                          widget.qualityBusy
-                              ? '等待画质准备完成'
-                              : '缓冲 ${playbackBufferPercent(widget.player.state.position, widget.player.state.duration, buffered.data ?? Duration.zero)}%',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
                         ),
                       ),
                     ],

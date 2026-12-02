@@ -51,6 +51,7 @@ PYTHON_BIN=$(command -v "$PYTHON_BIN") || {
     exit 1
 }
 APP_VERSION=$("$PYTHON_BIN" -c 'import pathlib,sys,tomllib; print(tomllib.loads(pathlib.Path(sys.argv[1]).read_text())["project"]["version"])' "$PROJECT_ROOT/pyproject.toml")
+"$PYTHON_BIN" "$PROJECT_ROOT/scripts/ci/check-release-versions.py"
 command -v npm >/dev/null 2>&1 || { printf 'npm is required.\n' >&2; exit 1; }
 "$PYTHON_BIN" -c 'import hatchling' >/dev/null 2>&1 || {
     printf 'hatchling is required in the release Python environment.\n' >&2

@@ -111,12 +111,22 @@ void main() {
       expect(player.state.width, greaterThan(0));
       expect(player.state.position, greaterThan(Duration.zero));
       await player.pause();
-      await tester.tap(find.byType(Video));
-      await tester.pump(const Duration(milliseconds: 250));
-      if (!find.byTooltip('全屏').hitTestable().evaluate().isNotEmpty) {
+      await waitFor(
+        () => !player.state.playing && !player.state.buffering,
+        'pause and buffering must settle before interacting with controls',
+      );
+      for (
+        var attempt = 0;
+        attempt < 3 && find.byTooltip('全屏').hitTestable().evaluate().isEmpty;
+        attempt++
+      ) {
         await tester.tap(find.byType(Video));
         await tester.pump(const Duration(milliseconds: 250));
       }
+      await waitFor(
+        () => find.byTooltip('全屏').hitTestable().evaluate().isNotEmpty,
+        'fullscreen control must be visible before tapping',
+      );
       await tester.tap(find.byTooltip('全屏').hitTestable());
       await tester.pump();
       expect(fullscreen, isTrue);

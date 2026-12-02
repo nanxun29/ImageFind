@@ -5,6 +5,33 @@ import 'package:imagefind_mobile/src/seek_coordinator.dart';
 import 'package:imagefind_mobile/src/direct_media.dart';
 
 void main() {
+  test('a media reload can replace a closed coordinator', () async {
+    final applied = <Duration>[];
+    var coordinator = LatestSeekCoordinator((target) async {
+      applied.add(target);
+    });
+    coordinator.close();
+    coordinator = LatestSeekCoordinator((target) async {
+      applied.add(target);
+    });
+    await coordinator.submit(const Duration(seconds: 20));
+    expect(applied, [const Duration(seconds: 20)]);
+    coordinator.close();
+  });
+  test('a stalled dispatch times out and releases the latest target', () async {
+    final applied = <Duration>[];
+    final coordinator = LatestSeekCoordinator((target) async {
+      applied.add(target);
+      if (applied.length == 1) await Completer<void>().future;
+    }, timeout: const Duration(milliseconds: 20));
+    final first = coordinator.submit(const Duration(seconds: 1));
+    final failure = expectLater(first, throwsA(isA<TimeoutException>()));
+    final latest = coordinator.submit(const Duration(seconds: 8));
+    await failure;
+    await latest;
+    expect(applied, [const Duration(seconds: 1), const Duration(seconds: 8)]);
+    coordinator.close();
+  });
   test('rapid seeks execute the active and latest target only', () async {
     final release = Completer<void>();
     final applied = <Duration>[];
