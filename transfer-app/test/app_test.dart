@@ -90,6 +90,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('连接媒体库'));
+      await tester.pumpAndSettle();
       final fields = tester
           .widgetList<TextField>(find.byType(TextField))
           .toList();
@@ -175,7 +177,7 @@ void main() {
       expect(find.byType(FloatingActionButton), findsNothing);
       await tester.tap(find.text('传输').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全部恢复'));
+      await tester.tap(find.byTooltip('全部继续'));
       await tester.pumpAndSettle();
       expect(commands, contains('resumeAll'));
       await tester.binding.handlePopRoute();
@@ -348,7 +350,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('传输').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全部恢复'));
+      await tester.tap(find.byTooltip('全部继续'));
       await tester.pumpAndSettle();
       expect(find.textContaining('需连接任务原服务器 317 个'), findsOneWidget);
       expect(find.textContaining('需切换任务所属云盘账号'), findsNothing);
@@ -362,6 +364,8 @@ void main() {
       await tester.pumpWidget(const TransferApp());
       await tester.pumpAndSettle();
       await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('连接媒体库'));
       await tester.pumpAndSettle();
       expect(find.text('退出系统'), findsNothing);
       await tester.scrollUntilVisible(
@@ -406,6 +410,168 @@ void main() {
     },
   );
 
+  testWidgets(
+    'queue controls act only on eligible rows and selection hides row actions',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final calls = <Map<dynamic, dynamic>>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async {
+              if (call.method == 'settings') return <String, dynamic>{};
+              if (call.method == 'snapshot')
+                return {
+                  'tasks': [
+                    for (final item in [
+                      ('a', 'uploading'),
+                      ('p', 'paused'),
+                      ('f', 'failed'),
+                      ('d', 'completed'),
+                    ])
+                      {
+                        'id': item.$1,
+                        'name': '${item.$1}.mp4',
+                        'kind': 'upload',
+                        'status': item.$2,
+                        'size': 10,
+                        'done': 2,
+                      },
+                  ],
+                };
+              if (call.method == 'command') {
+                calls.add(Map.from(call.arguments as Map));
+                return <String, dynamic>{};
+              }
+              return null;
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      for (final label in ['全部 4', '进行中 1', '待处理 2', '已完成 1']) {
+        expect(find.text(label).hitTestable(), findsOneWidget);
+      }
+      await tester.tap(find.byTooltip('全部暂停'));
+      await tester.pumpAndSettle();
+      expect(calls.last['action'], 'pauseAll');
+      expect(calls.last['keys'], ['a']);
+      await tester.tap(find.byTooltip('全部继续'));
+      await tester.pumpAndSettle();
+      expect(calls.last['keys'], ['p']);
+      await tester.tap(find.byTooltip('重试失败'));
+      await tester.pumpAndSettle();
+      expect(calls.last['action'], 'retryFailed');
+      expect(calls.last['key'], 'f');
+      expect(calls.last.containsKey('keys'), false);
+      await tester.longPress(find.text('a.mp4'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('任务操作'), findsNothing);
+      expect(find.byTooltip('暂停'), findsNothing);
+      IconButton button(String label) => tester.widget<IconButton>(
+        find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == label,
+        ),
+      );
+      expect(button('暂停所选').onPressed, isNotNull);
+      expect(button('继续所选').onPressed, isNull);
+      expect(button('重试所选失败').onPressed, isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'settings subpages return to their summary and show host build identity',
+    (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async => switch (call.method) {
+              'settings' => {
+                'versionName': '0.1.13',
+                'versionCode': 11101,
+                'sourceCommit': '123456789abcdef',
+              },
+              'snapshot' => {'tasks': []},
+              _ => null,
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('设置').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      await tester.tap(find.text('连接媒体库'));
+      await tester.pumpAndSettle();
+      expect(find.text('系统连接'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('传输偏好'), findsOneWidget);
+      await tester.tap(find.text('关于'));
+      await tester.pumpAndSettle();
+      expect(find.text('0.1.13 · 11101'), findsOneWidget);
+      expect(find.text('12345678'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'clearing history reports local failures and never schedules networking',
+    (tester) async {
+      var schedules = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('imagefind/transfers'),
+            (call) async {
+              if (call.method == 'settings') return <String, dynamic>{};
+              if (call.method == 'snapshot')
+                return {
+                  'tasks': [
+                    {
+                      'id': 'done',
+                      'name': 'done.mp4',
+                      'kind': 'upload',
+                      'status': 'registered',
+                      'video_id': 'video',
+                      'organization_status': 'completed',
+                    },
+                  ],
+                };
+              if (call.method == 'schedule') schedules++;
+              if (call.method == 'command')
+                return {
+                  'cleared': 0,
+                  'pending': 0,
+                  'failed': ['done'],
+                };
+              return null;
+            },
+          );
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      final before = schedules;
+      await tester.tap(find.byTooltip('传输操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清空历史'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清空历史').last);
+      await tester.pumpAndSettle();
+      expect(schedules, before);
+      expect(find.textContaining('1 条本机清理未完成'), findsOneWidget);
+      expect(find.textContaining('联网'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final size in [
     const Size(390, 844),
     const Size(840, 1000),
@@ -425,7 +591,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('设置').last);
         await tester.pumpAndSettle();
-        expect(find.text('系统连接'), findsOneWidget);
+        expect(find.text('连接媒体库'), findsOneWidget);
         expect(tester.takeException(), isNull);
         Future<void> capture(String name) async {
           await tester.runAsync(() async {
@@ -444,12 +610,27 @@ void main() {
         }
 
         await capture('settings');
+        await tester.tap(find.text('连接媒体库'));
+        await tester.pumpAndSettle();
+        expect(find.text('系统连接'), findsOneWidget);
+        await capture('connections');
+        await tester.tap(find.byType(BackButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('传输偏好'));
+        await tester.pumpAndSettle();
+        await capture('preferences');
         await tester.tap(find.text('传输').last);
         await tester.pumpAndSettle();
         expect(find.text('直传移动云盘'), findsOneWidget);
         expect(find.text('库内已有，已跳过'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await capture('transfers');
+        await tester.tap(find.text('演示重复视频.mp4'));
+        await tester.pumpAndSettle();
+        expect(find.text('已有位置：旅行/演示重复视频.mp4'), findsOneWidget);
+        await capture('transfer-details');
+        await tester.tap(find.text('演示重复视频.mp4'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('传输操作'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('选择任务'));
@@ -463,7 +644,7 @@ void main() {
         await tester.tap(find.text('文件').last);
         await tester.pumpAndSettle();
         expect(find.text('授权本机目录'), findsOneWidget);
-        expect(find.text('媒体库'), findsWidgets);
+        expect(find.byTooltip('切换位置'), findsWidgets);
         expect(tester.takeException(), isNull);
         await capture('files');
         await tester.pumpWidget(const SizedBox.shrink());

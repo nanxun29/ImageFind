@@ -14,6 +14,9 @@ class QueueStore {
     db.execute(
       'CREATE TABLE IF NOT EXISTS queue_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
     );
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS cleanup_outbox (id TEXT PRIMARY KEY, payload TEXT NOT NULL)',
+    );
   }
   final Database db;
   String? setting(String key) =>
@@ -59,6 +62,34 @@ class QueueStore {
   }
 
   void delete(String id) => db.execute('DELETE FROM tasks WHERE id=?', [id]);
+
+  void transaction(void Function() action) {
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      action();
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  List<Map<String, dynamic>> cleanupJobs() => db
+      .select('SELECT payload FROM cleanup_outbox ORDER BY rowid')
+      .map(
+        (r) => Map<String, dynamic>.from(
+          jsonDecode(r['payload'] as String) as Map,
+        ),
+      )
+      .toList();
+
+  void putCleanup(Map<String, dynamic> job) => db.execute(
+    'INSERT INTO cleanup_outbox(id,payload) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload',
+    [job['id'], jsonEncode(job)],
+  );
+
+  void deleteCleanup(String id) =>
+      db.execute('DELETE FROM cleanup_outbox WHERE id=?', [id]);
 
   void close() => db.close();
 }

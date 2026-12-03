@@ -38,6 +38,7 @@ extension ArchiveWorker on TransferWorker {
         .toList();
     if ((row['file_target'] as Map?)?['connection_id'] != null) {
       final extracted = ExtractedFiles(entries);
+      final cellular = row['cellular'] == true;
       row['file_source'] = {'local': true, 'uri': '/'};
       row['file_entries'] ??= await extracted.list('/');
       final cut = row['move'] == true;
@@ -48,6 +49,8 @@ extension ArchiveWorker on TransferWorker {
           'move': cut,
         }, status: s == 'completed' ? 'archive_rebuilding' : s),
         api,
+        onPayloadBytes: (direction, bytes) =>
+            _recordPayload(cellular, direction, bytes),
         openProvider: (location) async => location['connection_id'] == null
             ? extracted
             : await providerForLocation(location),

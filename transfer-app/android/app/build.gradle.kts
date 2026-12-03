@@ -70,7 +70,15 @@ android {
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        val sourceCommit = (System.getenv("IMAGEFIND_SOURCE_COMMIT")
+            ?: System.getenv("GITHUB_SHA") ?: "development")
+        check(sourceCommit == "development" || sourceCommit.matches(Regex("[a-fA-F0-9]{40}"))) {
+            "Source identity must be a full Git commit SHA."
+        }
+        buildConfigField("String", "SOURCE_COMMIT", "\"$sourceCommit\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     signingConfigs {
         create("release") {

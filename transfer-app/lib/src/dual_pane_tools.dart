@@ -88,6 +88,8 @@ extension PaneTools on DualPaneBrowserState {
       clipboardRows = rows;
       clipboardCut = move;
       pane.selected.clear();
+      active = 1 - active;
+      panes[active].selected.clear();
     });
   }
 
@@ -202,7 +204,7 @@ extension PaneTools on DualPaneBrowserState {
     Map<String, dynamic>? sourceLocation,
   }) async {
     String detail =
-        '${entries.length} 项 → ${target.connectionId != null
+        '${entries.length} 项\n来源：${(sourceLocation ?? clipboardSource)?['label'] ?? '所选位置'}\n目标：${target.connectionId != null
             ? target.remotePath
             : target.pathLabel.isEmpty
             ? target.label

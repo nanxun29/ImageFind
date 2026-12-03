@@ -904,6 +904,31 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     }
   }
 
+  String locationName(PaneLocation pane) => pane.connectionId != null
+      ? pane.connectionName
+      : pane.local
+      ? '本机'
+      : '媒体库';
+  String entryMetadata(Map<String, dynamic> row) {
+    final kind = switch (row['kind']) {
+      'folder' || 'directory' || 'collection' || 'group' => '文件夹',
+      'image' => '图片',
+      'video' => '视频',
+      'archive' => '压缩包',
+      _ => '文件',
+    };
+    final size = row['size_bytes'] ?? row['size'];
+    var value = size is num ? size.toDouble() : 0.0;
+    var unit = 0;
+    while (value >= 1024 && unit < 4) {
+      value /= 1024;
+      unit++;
+    }
+    final amount =
+        '${value.toStringAsFixed(unit == 0 ? 0 : 1)} ${['B', 'KB', 'MB', 'GB', 'TB'][unit]}';
+    return [kind, if (size is num && !isDirectoryRow(row)) amount].join(' · ');
+  }
+
   Widget pane(int index) {
     final p = panes[index];
     final visibleRows =
@@ -935,6 +960,10 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                   child: PopupMenuButton<String>(
                     tooltip: '切换位置',
                     onSelected: (value) async {
+                      if (value.startsWith('pane:')) {
+                        repaint(() => active = int.parse(value.substring(5)));
+                        return;
+                      }
                       setState(() => active = index);
                       if (value == 'network') {
                         final connection = await Navigator.push<FileConnection>(
@@ -965,10 +994,34 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                         await load(p);
                       }
                     },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'local', child: Text('本机授权目录')),
-                      PopupMenuItem(value: 'network', child: Text('网络连接')),
-                      PopupMenuItem(value: 'cloud', child: Text('系统媒体库')),
+                    itemBuilder: (_) => [
+                      for (var other = 0; other < panes.length; other++)
+                        PopupMenuItem(
+                          key: ValueKey('pane-location-$other'),
+                          value: 'pane:$other',
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(locationName(panes[other])),
+                              Text(
+                                panes[other].label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
+                        value: 'local',
+                        child: Text('授权本机目录'),
+                      ),
+                      const PopupMenuItem(
+                        value: 'network',
+                        child: Text('网络连接'),
+                      ),
+                      const PopupMenuItem(value: 'cloud', child: Text('系统媒体库')),
                     ],
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
@@ -986,11 +1039,7 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                           const SizedBox(width: 4),
                           Expanded(
                             child: Text(
-                              p.connectionId != null
-                                  ? p.connectionName
-                                  : p.local
-                                  ? '本机'
-                                  : '媒体库',
+                              locationName(p),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -1060,7 +1109,7 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
             title: Tooltip(
               message: p.label,
               child: Text(
-                p.label,
+                p.pathLabel.isEmpty ? p.label : p.pathLabel,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1163,24 +1212,23 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                             ),
                             child: Row(
                               children: [
-                                GestureDetector(
-                                  onLongPress: () => setState(() {
-                                    active = index;
-                                    p.selected.add(id);
-                                  }),
-                                  onTap: () => setState(() {
-                                    active = index;
-                                    checked
-                                        ? p.selected.remove(id)
-                                        : p.selected.add(id);
-                                  }),
-                                  child: SizedBox(
-                                    width: 48,
-                                    height: 48,
-                                    child: Icon(
+                                if (p.selected.isNotEmpty)
+                                  Checkbox(
+                                    value: checked,
+                                    onChanged: (_) => setState(() {
+                                      active = index;
                                       checked
-                                          ? Icons.check_circle
-                                          : folder
+                                          ? p.selected.remove(id)
+                                          : p.selected.add(id);
+                                    }),
+                                  )
+                                else
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                    ),
+                                    child: Icon(
+                                      folder
                                           ? Icons.folder_outlined
                                           : row['kind'] == 'image'
                                           ? Icons.image_outlined
@@ -1189,18 +1237,36 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                                           : row['kind'] == 'video'
                                           ? Icons.video_file_outlined
                                           : Icons.insert_drive_file_outlined,
-                                      size: 20,
-                                      color: checked ? colors.primary : null,
+                                      size: 24,
                                     ),
                                   ),
-                                ),
                                 const SizedBox(width: 6),
                                 Expanded(
-                                  child: Text(
-                                    '${row['name']}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${row['name']}',
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodyMedium,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        entryMetadata(row),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -1222,28 +1288,6 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
     final source = panes[active];
     return Column(
       children: [
-        if (expanded)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: SegmentedButton<int>(
-              segments: [
-                for (var index = 0; index < panes.length; index++)
-                  ButtonSegment(
-                    value: index,
-                    label: Text(
-                      panes[index].connectionId != null
-                          ? panes[index].connectionName
-                          : panes[index].local
-                          ? '本机'
-                          : '媒体库',
-                    ),
-                  ),
-              ],
-              selected: {active},
-              onSelectionChanged: (value) =>
-                  repaint(() => active = value.first),
-            ),
-          ),
         Expanded(
           child: expanded
               ? pane(active)
@@ -1264,7 +1308,20 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('已选 ${selectionSummary(selectedRows(source))}'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '已选 ${selectionSummary(selectedRows(source))}',
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '全选文件',
+                        icon: const Icon(Icons.select_all),
+                        onPressed: () => paneAction(source, 'select_all'),
+                      ),
+                    ],
+                  ),
                   Wrap(
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -1320,35 +1377,23 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
             ),
           ),
         if (clipboardSource != null)
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${clipboardCut ? '剪切' : '复制'} ${selectionSummary(clipboardRows)}\n${clipboardSource!['label'] ?? '来源'} → ${source.label}',
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: working ? null : paste,
-                    child: const Text('粘贴'),
-                  ),
-                  IconButton(
-                    tooltip: '清空剪贴板',
-                    onPressed: () => setState(() {
-                      clipboardSource = null;
-                      clipboardRows = [];
-                    }),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          SafeArea(top: false, child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('${clipboardCut ? '移动' : '复制'} ${selectionSummary(clipboardRows)}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall),
+              Text('来源：${clipboardSource!['path_label'] == null || clipboardSource!['path_label'] == '' ? clipboardSource!['label'] : clipboardSource!['path_label']}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text('目标：${source.pathLabel.isEmpty ? source.label : source.pathLabel}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                IconButton(tooltip: '取消粘贴', icon: const Icon(Icons.close),
+                  onPressed: () => setState(() { clipboardSource = null; clipboardRows = []; })),
+                IconButton(tooltip: expanded ? '展开来源与目标' : '收起来源',
+                  icon: Icon(expanded ? Icons.vertical_split_outlined : Icons.view_agenda_outlined),
+                  onPressed: () => repaint(() => expanded = !expanded)),
+                FilledButton(onPressed: working ? null : paste, child: const Text('粘贴')),
+              ]),
+            ]),
+          )),
       ],
     );
   }

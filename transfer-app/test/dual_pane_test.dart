@@ -365,7 +365,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('授权本机目录'), findsOneWidget);
       expect(find.text('旅行合集'), findsNothing);
-      await tester.tap(find.text('媒体库'));
+      await tester.tap(find.byTooltip('切换位置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('媒体库').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('旅行合集'));
       await tester.pumpAndSettle();
@@ -429,7 +431,9 @@ void main() {
         if (spec.$1 < 720) {
           expect(find.text('本机视频.mp4'), findsOneWidget);
           expect(find.text('旅行合集'), findsNothing);
-          await tester.tap(find.text('媒体库'));
+          await tester.tap(find.byTooltip('切换位置'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('媒体库').last);
           await tester.pumpAndSettle();
         }
         await tester.tap(find.text('旅行合集'));

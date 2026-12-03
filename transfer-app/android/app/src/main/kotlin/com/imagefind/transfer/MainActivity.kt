@@ -1,6 +1,7 @@
 package com.imagefind.transfer
 
 import android.content.Intent
+import android.content.Context
 import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -8,6 +9,15 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        // Activity recreation must not tear down plugins with secure-storage
+        // requests in flight or rebuild the user's current navigation state.
+        private var uiEngine: FlutterEngine? = null
+    }
+    override fun provideFlutterEngine(context: Context): FlutterEngine =
+        uiEngine ?: FlutterEngine(context.applicationContext).also { uiEngine = it }
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
     private var saf: SafFolderChannel? = null
     private var transfers: MethodChannel? = null
     private var authLock: MethodChannel? = null

@@ -23,6 +23,7 @@ import 'transfer_progress.dart';
 import 'transfer_summary.dart';
 
 part 'archive_worker.dart';
+part 'cleanup_worker.dart';
 
 const workerChannel = MethodChannel('imagefind/transfer_worker');
 const terminalStates = {
@@ -61,6 +62,28 @@ void clearSuccessfulTransferError(Map<String, dynamic> row) {
 bool pendingTask(Map<String, dynamic> task) =>
     !terminalStates.contains(task['status']) &&
     !{'paused', 'failed', 'partial_failed'}.contains(task['status']);
+
+bool isNetworkPayloadTask(Map<String, dynamic> row) {
+  if (row['file_action'] == 'delete') return false;
+  switch (row['kind']) {
+    case 'upload':
+      return true;
+    case 'download':
+      return row['download_path'] == null;
+    case 'archive':
+      return row['target_local'] != true ||
+          (row['file_target'] as Map?)?['connection_id'] != null;
+    case 'file':
+      final source = row['file_source'] as Map?;
+      final target = row['file_target'] as Map?;
+      return source?['local'] != true ||
+          source?['connection_id'] != null ||
+          target?['local'] != true ||
+          target?['connection_id'] != null;
+    default:
+      return false;
+  }
+}
 
 Future<void> startTransferWorker() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -108,12 +131,26 @@ String canonicalTaskServer(Object? value) {
 String _identity(Object? value) => '${value ?? ''}'.trim();
 
 class TransferWorker {
+  final Map<String, int> _payloadBytes = {};
+
+  void _recordPayload(bool cellular, String direction, int bytes) {
+    final key = '${cellular ? 'cellular' : 'wifi'}${direction}Transferred';
+    _payloadBytes.update(key, (value) => value + bytes, ifAbsent: () => bytes);
+  }
+
   TransferWorker(this.store);
   final QueueStore store;
   final api = TransferApi();
   Map<String, dynamic> config = {};
   String cloudAccount = '';
   final running = <String, UploadCancellationToken>{};
+  final deletingTasks = <String, Future<void>>{};
+  bool maintenanceActive = false;
+  void Function()? cancelMaintenance;
+  DateTime? maintenanceDeadline;
+  Future<void> Function(Map<String, dynamic>, Map<String, dynamic>)?
+  cleanupExecutor;
+  Future<FileProvider> Function(Map<String, dynamic>)? cleanupProvider;
   int parallelFiles = 2;
   final reservedSpace = <String, int>{};
   bool coordinator(Map<String, dynamic> row) =>
@@ -138,7 +175,9 @@ class TransferWorker {
   bool switching = false;
   bool connected = false,
       wifi = false,
-      leased = false,
+      wifiLeased = false,
+      cellularLeased = false,
+      visible = false,
       closed = false,
       ticking = false;
   int epoch = 0;
@@ -148,6 +187,7 @@ class TransferWorker {
     parallelFiles = (int.tryParse(store.setting('parallel_files') ?? '') ?? 2)
         .clamp(1, 6);
     await reload();
+    await migrateCleanup();
     recoverPausedResumes();
     for (final row in store.all()) {
       if (row['kind'] == 'file' &&
@@ -333,39 +373,44 @@ class TransferWorker {
     return row;
   }
 
-  String? blocked(Map<String, dynamic> row) {
+  bool requiresNetwork(Map<String, dynamic> row) {
     if (independentFile(row)) {
-      final network =
-          (row['file_source'] as Map?)?['local'] != true ||
+      return (row['file_source'] as Map?)?['local'] != true ||
           (row['file_source'] as Map?)?['connection_id'] != null ||
           (row['file_target'] as Map?)?['connection_id'] != null;
-      if (!network) return null;
-      if (!connected) return 'offline';
-      if (!wifi && row['cellular'] != true) return 'waiting_wifi';
-      return null;
     }
-    if (row['kind'] == 'local' ||
-        (row['kind'] == 'archive' && row['target_local'] == true))
-      return null;
-    if (api.root.isEmpty || !owned(row)) return 'login_required';
-    if (row['kind'] == 'download' &&
-        row['download_path'] != null &&
-        row['target_uri'] != null)
-      return null;
+    return row['kind'] != 'local' &&
+        !(row['kind'] == 'archive' && row['target_local'] == true) &&
+        !(row['kind'] == 'download' &&
+            row['download_path'] != null &&
+            row['target_uri'] != null);
+  }
+
+  String? blocked(Map<String, dynamic> row) {
+    if (!requiresNetwork(row)) return visible ? null : 'waiting_system';
+    if (!isNetworkPayloadTask(row) && !visible) return 'waiting_system';
+    if (!independentFile(row) && (api.root.isEmpty || !owned(row))) {
+      return 'login_required';
+    }
     if (!connected) return 'offline';
-    if (!wifi && row['cellular'] != true) return 'waiting_wifi';
-    if (!leased) return 'waiting_system';
+    final cellular = row['cellular'] == true;
+    if (!wifi && !cellular) return 'waiting_wifi';
+    if (!(cellular ? cellularLeased : wifiLeased)) return 'waiting_system';
     return null;
   }
 
   Future<dynamic> handle(String method, Map<String, dynamic> args) async {
     if (method == 'shutdown') {
       closed = true;
+      cancelMaintenance?.call();
       timer?.cancel();
       for (final token in running.values) {
         token.cancel();
       }
-      while (running.isNotEmpty || ticking) {
+      while (running.isNotEmpty ||
+          ticking ||
+          maintenanceActive ||
+          deletingTasks.isNotEmpty) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
       }
       store.close();
@@ -375,7 +420,10 @@ class TransferWorker {
       epoch = (args['epoch'] as num?)?.toInt() ?? 0;
       connected = args['connected'] == true;
       wifi = args['wifi'] == true;
-      leased = args['leased'] == true;
+      wifiLeased = args['wifiLeased'] == true;
+      cellularLeased = args['cellularLeased'] == true;
+      visible = args['visible'] == true;
+      if (!visible || !connected) cancelMaintenance?.call();
       for (final row in store.all()) {
         if (running.containsKey(row['id']) && blocked(row) != null)
           running[row['id']]?.cancel();
@@ -387,6 +435,20 @@ class TransferWorker {
       await reload();
     if (method == 'command') {
       final action = args['action'];
+      if (action == 'refresh' && args['retry_cleanup'] == true) {
+        for (final job in store.cleanupJobs()) {
+          if (job['blocked'] == true &&
+              {
+                'permission',
+                'local_permission',
+                'connection',
+              }.contains(job['error_code'])) {
+            job.remove('blocked');
+            job.remove('retry_at');
+            store.putCleanup(job);
+          }
+        }
+      }
       if (action == 'retryFailed') {
         final id = args['key'];
         for (final row in store.all().where(
@@ -420,6 +482,7 @@ class TransferWorker {
             'done': 0,
             'round_id': round,
             'client_account': cloudAccount,
+            'system_device_id': api.session['device_id'],
           });
           if (!independentFile(row) &&
               row['kind'] != 'local' &&
@@ -438,42 +501,38 @@ class TransferWorker {
               (row['export_generation'] as int? ?? 0) + 1;
           store.put(row);
         }
-      } else if (action == 'clearHistory') {
-        final keys = (args['keys'] as List? ?? []).whereType<String>().toSet();
-        final removed = <String>{};
-        for (final id in keys) {
+      } else if (action == 'clearHistory' || action == 'deleteTasks') {
+        var cleared = 0;
+        final failed = <String>[];
+        for (final id
+            in (args['keys'] as List? ?? []).whereType<String>().toSet()) {
           final row = store.get(id);
-          if (row == null ||
-              running.containsKey(id) ||
-              !clearableTransferHistory(row))
+          if (row == null) continue;
+          if (action == 'clearHistory' && !clearableTransferHistory(row))
             continue;
-          row['status_before_delete'] = row['status'];
-          row['status'] = 'deleting';
-          row['delete_local'] = false;
-          row['history_hidden'] = true;
-          row.remove('error');
-          store.put(row);
-          removed.add(id);
+          row['delete_local'] =
+              action == 'deleteTasks' && args['delete_local'] == true;
+          try {
+            await deleteTask(row);
+            cleared++;
+          } catch (_) {
+            failed.add(id);
+            final current = store.get(id);
+            if (current != null) {
+              current['history_hidden'] = false;
+              current['status'] = 'failed';
+              current['cleanup_local_failed'] = true;
+              current['error'] = '本机清理未完成，请检查存储空间或文件权限后重试';
+              store.put(current);
+            }
+          }
         }
-        await tick();
         await publish();
         return {
-          'cleared': removed.where((id) => store.get(id) == null).length,
-          'pending': removed.where((id) => store.get(id) != null).length,
+          'cleared': cleared,
+          'pending': 0,
+          if (failed.isNotEmpty) 'failed': failed,
         };
-      } else if (action == 'deleteTasks') {
-        for (final id in (args['keys'] as List? ?? [])) {
-          final row = store.get('$id');
-          if (row == null) continue;
-          row['status_before_delete'] = row['status'];
-          row.remove('error');
-          if (!owned(row) && !canDeleteOffline(row))
-            row['error'] = '请连接任务所属媒体库后继续清理';
-          row['status'] = 'deleting';
-          row['delete_local'] = args['delete_local'] == true;
-          store.put(row);
-          running[row['id']]?.cancel();
-        }
       } else if (action == 'resumeAll') {
         final keys = (args['keys'] as List?)?.toSet();
         final candidates = store
@@ -549,11 +608,16 @@ class TransferWorker {
       }
     }
     await tick();
+    if (method == 'network' ||
+        (method == 'command' && args['action'] == 'refresh')) {
+      await publish();
+    }
     return null;
   }
 
   Future<void> resumeTask(String id, {bool retryFailed = false}) async {
     final row = repairLegacyTask(id);
+    if (row?['cleanup_local_failed'] == true) return;
     if (row == null ||
         !(row['status'] == 'paused' ||
             retryFailed && row['status'] == 'failed'))
@@ -622,154 +686,17 @@ class TransferWorker {
     row['status'] = status;
     store.put(row);
     running[row['id']]?.cancel();
-    if (status == 'cancelled')
-      unawaited(
-        cleanup(row).catchError((Object _) {
-          row['cleanup_pending'] = true;
-          save(row);
-        }),
-      );
-  }
-
-  bool canDeleteOffline(Map<String, dynamic> row) =>
-      row['kind'] == 'download' ||
-      {'registered', 'deduplicated'}.contains(row['status_before_delete']);
-
-  Future<void> deleteTask(Map<String, dynamic> row) async {
-    if ({'archive', 'file'}.contains(row['kind'])) {
-      for (final child in store.all().where(
-        (c) =>
-            (c['archive_parent'] == row['id'] ||
-                c['file_parent'] == row['id']) &&
-            !terminalStates.contains(c['status']),
-      )) {
-        await change(child, 'cancelled');
-      }
-    }
-    if (row['kind'] == 'upload' &&
-        row['promoted'] != true &&
-        !{'registered', 'deduplicated'}.contains(row['status_before_delete'])) {
-      if (row['cloud_session'] is Map &&
-          row['cloud_session']['fileId'] != null) {
-        final provider = await cloud(row);
-        try {
-          await provider.trash('${row['cloud_session']['fileId']}');
-        } finally {
-          provider.close();
-        }
-      }
-      if (row['registration_id'] != null)
-        await api.request(
-          'direct-transfers/${row['registration_id']}',
-          method: 'DELETE',
-        );
-    }
-    if (row['kind'] == 'upload' &&
-        row['promoted'] == true &&
-        row['registration_id'] != null &&
-        row['status_before_delete'] != 'registered') {
-      await api.map(
-        'direct-transfers/${row['registration_id']}/complete',
-        method: 'POST',
-        data: {
-          'cloud_file_id': row['cloud_session']['fileId'],
-          'ciphertext_sha256': row['cipher_sha'],
-        },
-      );
-    }
-    if (row['kind'] == 'file' ||
-        row['kind'] == 'archive' && row['file_target'] != null) {
-      await FileTaskRunner(
-        store,
-        (r, s) => save(r, status: s),
-        api,
-      ).cleanup(row);
-    }
-    final dir = await store.directory(row['id'] as String);
-    if (row['kind'] == 'download' &&
-        row['download_path'] != null &&
-        row['delete_local'] != true) {
-      final file = File(row['download_path'] as String);
-      if (await file.exists()) {
-        final base = await getApplicationSupportDirectory();
-        final retained = Directory('${base.path}/downloads');
-        await retained.create(recursive: true);
-        await file.rename('${retained.path}/${row['id']}-${row['name']}');
-      }
-    }
-    if (row['kind'] == 'local' || row['target_uri'] != null)
-      await forgetFileOperation(row);
-    if (row['kind'] == 'upload') await discardLocal(row);
-    if (await dir.exists()) await dir.delete(recursive: true);
-    store.delete(row['id'] as String);
+    if (status == 'cancelled') unawaited(cleanup(row));
   }
 
   Future<Cloud139> cloud(Map<String, dynamic> row) =>
       Cloud139.restore(expectedAccount: '${row['cloud_account']}');
 
-  Future<void> cleanup(Map<String, dynamic> row) async {
-    while (running.containsKey(row['id'])) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    if (row['kind'] == 'file' ||
-        row['kind'] == 'archive' && row['file_target'] != null) {
-      await FileTaskRunner(
-        store,
-        (r, s) => save(r, status: s),
-        api,
-      ).cleanup(row);
-      return;
-    }
-    if (!owned(row)) return;
-    if (row['kind'] != 'upload') {
-      if (row['kind'] == 'local' || row['target_uri'] != null)
-        await forgetFileOperation(row);
-      return;
-    }
-    final provider = await cloud(row);
-    try {
-      if (row['promoted'] != true &&
-          row['cloud_session'] is Map &&
-          row['cloud_session']['fileId'] != null)
-        await provider.trash('${row['cloud_session']['fileId']}');
-      if (row['registration_id'] != null && row['promoted'] != true)
-        await api.request(
-          'direct-transfers/${row['registration_id']}',
-          method: 'DELETE',
-        );
-      row['cleanup_pending'] = false;
-      final dir = await store.directory(row['id'] as String);
-      if (await dir.exists()) await dir.delete(recursive: true);
-    } catch (_) {
-      row['cleanup_pending'] = true;
-    } finally {
-      provider.close();
-      final current = store.get(row['id'] as String);
-      if (current != null && current['status'] != 'deleting') store.put(row);
-    }
-  }
-
   Future<void> tick() async {
     if (closed || ticking || switching) return;
     ticking = true;
     try {
-      for (final row in store.all().where(
-        (r) => r['status'] == 'deleting' && (owned(r) || canDeleteOffline(r)),
-      )) {
-        if ((row['delete_retry_at'] as int? ?? 0) >
-            DateTime.now().millisecondsSinceEpoch)
-          continue;
-        if (!running.containsKey(row['id'])) {
-          try {
-            await deleteTask(row);
-          } catch (_) {
-            row['error'] = '清理失败，联网后自动重试';
-            row['delete_retry_at'] =
-                DateTime.now().millisecondsSinceEpoch + 30000;
-            store.put(row);
-          }
-        }
-      }
+      await migrateCleanup();
       for (final row in store.all().reversed) {
         if (!pendingTask(row) || running.containsKey(row['id'])) continue;
         if (!fileImportChildRunnable(row)) continue;
@@ -829,6 +756,9 @@ class TransferWorker {
         running[row['id'] as String] = token;
         unawaited(run(row, token));
       }
+      // Admit payload work before remote maintenance, which may wait on I/O.
+      // Maintenance never requests a UIDT lease or contributes payload counts.
+      await processCleanup();
       if (connected &&
           DateTime.now().difference(lastMediaPoll).inSeconds >= 15) {
         lastMediaPoll = DateTime.now();
@@ -887,9 +817,7 @@ class TransferWorker {
   Future<void> publish() async {
     if (closed) return;
     final rows = store.all();
-    final pending = rows
-        .where((r) => owned(r) && (pendingTask(r) || r['status'] == 'deleting'))
-        .toList();
+    final pending = rows.where((r) => owned(r) && pendingTask(r)).toList();
     final round = store.setting(
       'round:${canonicalTaskServer(api.root)}|$cloudAccount',
     );
@@ -898,6 +826,33 @@ class TransferWorker {
         .toList();
     Map<String, dynamic> summary(String kind) =>
         summarizeTransfers(current, kind: kind);
+    final transfers = pending.where(isNetworkPayloadTask);
+    final wifi = transfers.where((row) => row['cellular'] != true);
+    final cellular = transfers.where((row) => row['cellular'] == true);
+    int estimate(Iterable<Map<String, dynamic>> rows, String direction) {
+      var remaining = 0;
+      for (final row in rows) {
+        // Provider/file-tree operations and cloud uploads can change size
+        // during enumeration, encryption, or remote deduplication.
+        if (row['kind'] == 'upload') {
+          final importSource = row['file_import_source'] as Map?;
+          if (direction == 'Upload' ||
+              (importSource != null && importSource['local'] != true)) {
+            return -1;
+          }
+          continue;
+        }
+        if (row['kind'] != 'download') return -1;
+        if (direction == 'Upload') continue;
+        final size = (row['size'] as num?)?.toInt();
+        if (size == null || size <= 0) return -1;
+        remaining += (size - ((row['done'] as num?)?.toInt() ?? 0))
+            .clamp(0, size)
+            .toInt();
+      }
+      return remaining;
+    }
+
     await workerChannel.invokeMethod<void>('progress', {
       'tasks': rows
           .where((row) => owned(row) && row['history_hidden'] != true)
@@ -906,9 +861,15 @@ class TransferWorker {
       'parallelFiles': parallelFiles,
       'networkEpoch': epoch,
       'active': running.length,
+      'maintenanceActive': maintenanceActive ? 1 : 0,
       'runnable': pending.where((r) => blocked(r) == null).length,
-      'wifiPending': pending.where((r) => r['cellular'] != true).length,
-      'cellularPending': pending.where((r) => r['cellular'] == true).length,
+      'wifiPending': wifi.length,
+      'cellularPending': cellular.length,
+      ..._payloadBytes,
+      'wifiDownloadRemaining': estimate(wifi, 'Download'),
+      'wifiUploadRemaining': estimate(wifi, 'Upload'),
+      'cellularDownloadRemaining': estimate(cellular, 'Download'),
+      'cellularUploadRemaining': estimate(cellular, 'Upload'),
       'uploadProgress': summary('upload'),
       'downloadProgress': summary('download'),
     });
@@ -927,6 +888,7 @@ class TransferWorker {
       row['status'] = status;
     }
     if (latest['status'] == 'deleting') {
+      row['history_hidden'] = latest['history_hidden'];
       row['delete_local'] = latest['delete_local'];
       row['status_before_delete'] = latest['status_before_delete'];
     }
@@ -955,10 +917,13 @@ class TransferWorker {
     Timer? heartbeat;
     try {
       if (row['kind'] == 'file') {
+        final cellular = row['cellular'] == true;
         await FileTaskRunner(
           store,
           (r, s) => save(r, status: s),
           api,
+          onPayloadBytes: (direction, bytes) =>
+              _recordPayload(cellular, direction, bytes),
         ).run(row, token);
         return;
       }
@@ -1002,10 +967,13 @@ class TransferWorker {
         await download(row, provider, token);
         return;
       }
+      final cellular = row['cellular'] == true;
       await FileTaskRunner(
         store,
         (r, status) => save(r, status: status),
         api,
+        onPayloadBytes: (direction, bytes) =>
+            _recordPayload(cellular, direction, bytes),
       ).prepareImportChild(row, token);
       final dir = await store.directory(row['id'] as String);
       File? source;
@@ -1178,6 +1146,7 @@ class TransferWorker {
           checkpoint: () async {
             save(row);
           },
+          onPayloadBytes: (bytes) => _recordPayload(cellular, 'Upload', bytes),
           progress: (n, total) {
             final now = DateTime.now();
             row['done'] = ((row['size'] as int) * n / total).floor();
@@ -1205,6 +1174,9 @@ class TransferWorker {
         final existing = await provider.child(target, fileName);
         if (existing != null && existing['fileId'] != session['fileId'])
           throw StateError('目标文件已存在，已保留暂存文件，请重新选择目标');
+        if (token.isCancelled) throw const UploadPaused();
+        row['move_pending'] = true;
+        save(row, status: 'registering');
         if (token.isCancelled) throw const UploadPaused();
         if (existing == null)
           await provider.move('${session['fileId']}', target);
@@ -1404,6 +1376,8 @@ class TransferWorker {
       partialPath: partial.path,
       offset: offset,
       cancelled: token,
+      onPayloadBytes: (bytes) =>
+          _recordPayload(row['cellular'] == true, 'Download', bytes),
       onProgress: (n, total) {
         row['done'] = n;
         final now = DateTime.now();

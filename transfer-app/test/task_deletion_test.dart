@@ -105,14 +105,15 @@ void main() {
         'status': 'failed',
         'server': 'another-server',
       });
+      worker.visible = true;
       final result = await worker.handle('command', {
         'action': 'clearHistory',
         'keys': ['done', 'paused', 'indexing', 'failed'],
       });
-      expect(result, {'cleared': 1, 'pending': 1});
+      expect(result, {'cleared': 2, 'pending': 0});
       expect(store.get('paused')!['status'], 'paused');
       expect(store.get('indexing')!['status'], 'registered');
-      expect(store.get('failed')!['history_hidden'], true);
+      expect(store.get('failed'), isNull);
       expect(
         await File('${temp.path}/downloads/done-video.mp4').readAsString(),
         'finished',

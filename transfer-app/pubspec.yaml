@@ -1,7 +1,7 @@
 name: imagefind_transfer
 description: Independent encrypted direct cloud transfers for ImageFind.
 publish_to: none
-version: 0.1.12+4006
+version: 0.1.13+11101
 environment:
   sdk: ^3.11.0
 dependencies:
@@ -17,6 +17,8 @@ dependencies:
   dartssh2: 4.1.0
   xml: ^6.6.1
 dev_dependencies:
+  integration_test:
+    sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0

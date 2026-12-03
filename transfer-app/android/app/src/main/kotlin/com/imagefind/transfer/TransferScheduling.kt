@@ -6,17 +6,16 @@ class TransferScheduleRecord {
     var requestedAt = 0L
     var startedAt = 0L
     var stoppedAt = 0L
+    var finishedAt = 0L
     var detail = ""
     var stopReason = ""
     var result: Int? = null
-    var missingRetryUsed = false
 
-    fun requested(now: Long, repair: Boolean = false) {
+    fun requested(now: Long) {
         state = "waiting_system"
         requestedAt = now
         detail = "系统任务已提交，等待执行"
         result = null
-        if (!repair) missingRetryUsed = false
     }
 
     fun started(now: Long) {
@@ -32,16 +31,15 @@ class TransferScheduleRecord {
         detail = "系统停止任务，进度已保存"
     }
 
+    fun finished(now: Long, retry: Boolean) {
+        finishedAt = now
+        state = if (retry) "waiting_system" else "completed"
+        detail = if (retry) "进度已保存，等待系统重新调度" else "后台执行器已结束"
+    }
+
     fun failed(message: String) {
         state = "schedule_failed"
         detail = message
-    }
-
-    fun repairMissing(now: Long, visible: Boolean, exists: Boolean, leased: Boolean): Boolean {
-        if (!visible || exists || leased || missingRetryUsed || requestedAt == 0L ||
-            now - requestedAt < 10_000L || state != "waiting_system") return false
-        missingRetryUsed = true
-        return true
     }
 
     fun blockingReason(): String = when (state) {
@@ -51,8 +49,8 @@ class TransferScheduleRecord {
 
     fun snapshot(): Map<String, Any?> = mapOf(
         "state" to state, "requestedAt" to requestedAt, "startedAt" to startedAt,
-        "stoppedAt" to stoppedAt, "detail" to detail, "stopReason" to stopReason,
-        "result" to result, "missingRetryUsed" to missingRetryUsed)
+        "stoppedAt" to stoppedAt, "finishedAt" to finishedAt, "detail" to detail, "stopReason" to stopReason,
+        "result" to result)
 }
 
 data class TransferRoute(val connected: Boolean, val wifi: Boolean, val bindLan: Boolean)
@@ -62,7 +60,8 @@ fun transferRoute(vpn: Boolean, connected: Boolean, vpnWifi: Boolean, lan: Boole
     else TransferRoute(connected || lan, lan, lan)
 
 /** Visibility permits immediate transfer; system leases preserve it on background handoff. */
-fun transferExecutionAllowed(visible: Boolean, systemLeased: Boolean): Boolean = visible || systemLeased
+fun transferExecutionAllowed(visible: Boolean, systemLeased: Boolean, userStopped: Boolean = false): Boolean =
+    !userStopped && (visible || systemLeased)
 
 fun pendingReasonLabel(reason: Int): String = when (reason) {
     1 -> "应用暂时不满足后台运行条件，请返回前台继续"
