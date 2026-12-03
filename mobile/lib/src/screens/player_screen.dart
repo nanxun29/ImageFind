@@ -558,62 +558,69 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             builder: builder,
           );
     return present(
-      (sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * (sidePanel ? 1 : .65),
-        child: Column(
-          children: [
-            ListTile(
-              title: Text(switch (widget.queueOrigin) {
-                'uploads' => '上传队列',
-                'downloads' => '下载队列',
-                _ => '播放队列',
-              }),
-            ),
-            Expanded(
-              child: ListView.builder(
-                controller: scroll,
-                itemCount: items.length,
-                itemExtent: 72,
-                itemBuilder: (_, i) {
-                  final item = items[i];
-                  return ListTile(
-                    leading: SizedBox(
-                      width: 64,
-                      height: 40,
-                      child: TransferCover(
-                        api: ref.read(apiProvider),
-                        videoId: item.id.startsWith('upload:') ? null : item.id,
-                        url: item.thumbnailUrl,
-                        localPath: widget.localSources[item.id],
-                        resolveLocalPath: () async =>
-                            (await ref
-                                    .read(offlineDatabaseProvider)
-                                    .downloadFor(item.id))
-                                ?.localPath,
-                        masked:
-                            ref.watch(maskCoversProvider).valueOrNull ?? true,
-                        offlineOnly: _offlinePlayback,
-                      ),
-                    ),
-                    selected: item.id == _videoId,
-                    title: Text(
-                      item.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: item.durationMs > 0
-                        ? Text(formatDuration(item.durationMs))
-                        : null,
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      unawaited(_changeEpisode(item));
+      (sheetContext) => Consumer(
+        builder: (sheetContext, ref, _) {
+          final masked = ref.watch(maskCoversProvider).valueOrNull ?? true;
+          return SizedBox(
+            height:
+                MediaQuery.sizeOf(sheetContext).height * (sidePanel ? 1 : .65),
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text(switch (widget.queueOrigin) {
+                    'uploads' => '上传队列',
+                    'downloads' => '下载队列',
+                    _ => '播放队列',
+                  }),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    controller: scroll,
+                    itemCount: items.length,
+                    itemExtent: 72,
+                    itemBuilder: (_, i) {
+                      final item = items[i];
+                      return ListTile(
+                        leading: SizedBox(
+                          width: 64,
+                          height: 40,
+                          child: TransferCover(
+                            api: ref.read(apiProvider),
+                            videoId: item.id.startsWith('upload:')
+                                ? null
+                                : item.id,
+                            url: item.thumbnailUrl,
+                            localPath: widget.localSources[item.id],
+                            resolveLocalPath: () async =>
+                                (await ref
+                                        .read(offlineDatabaseProvider)
+                                        .downloadFor(item.id))
+                                    ?.localPath,
+                            masked: masked,
+                            offlineOnly: _offlinePlayback,
+                          ),
+                        ),
+                        selected: item.id == _videoId,
+                        title: Text(
+                          item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: item.durationMs > 0
+                            ? Text(formatDuration(item.durationMs))
+                            : null,
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          unawaited(_changeEpisode(item));
+                        },
+                      );
                     },
-                  );
-                },
-              ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     ).whenComplete(scroll.dispose);
   }
