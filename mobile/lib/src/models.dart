@@ -48,6 +48,7 @@ class VideoRecord {
     this.completed = false,
     this.tags = const [],
     this.collectionNames = const [],
+    this.collectionId,
   });
 
   final String mediaType, mimeType, imageFormat;
@@ -73,6 +74,7 @@ class VideoRecord {
   final bool completed;
   final List<String> tags;
   final List<String> collectionNames;
+  final String? collectionId;
 
   factory VideoRecord.fromJson(Map<String, dynamic> json) {
     final metadata = json['metadata'] is Map
@@ -81,6 +83,13 @@ class VideoRecord {
     final rawTags = json['tags'] ?? metadata['tags'];
     return VideoRecord(
       id: '${json['id'] ?? ''}',
+      collectionId:
+          json['collection_id']?.toString() ??
+          (json['collections'] is List &&
+                  (json['collections'] as List).isNotEmpty &&
+                  (json['collections'] as List).first is Map
+              ? ((json['collections'] as List).first as Map)['id']?.toString()
+              : null),
       title:
           '${json['title'] ?? metadata['title'] ?? json['display_name'] ?? '未命名视频'}',
       mediaType: '${json['media_type'] ?? 'video'}',
@@ -144,6 +153,7 @@ class VideoRecord {
     'series': series,
     'source_name': sourceName,
     'source_mode': sourceMode,
+    'collection_id': collectionId,
     'thumbnail_url': thumbnailUrl,
     'playback_url': playbackUrl,
     'download_url': downloadUrl,
@@ -191,6 +201,7 @@ class VideoRecord {
         completed: completed ?? this.completed,
         tags: tags,
         collectionNames: collectionNames,
+        collectionId: collectionId,
       );
 }
 
@@ -379,8 +390,15 @@ List<Map<String, dynamic>> asJsonList(dynamic value) {
 
 /// The visible list and its order travel with the player through next actions.
 class PlaybackListEntry {
-  PlaybackListEntry(this.video, List<VideoRecord> videos)
-    : videos = List.unmodifiable(videos);
+  PlaybackListEntry(
+    this.video,
+    List<VideoRecord> videos, {
+    this.origin = 'list',
+    Map<String, String> localSources = const {},
+  }) : videos = List.unmodifiable(videos),
+       localSources = Map.unmodifiable(localSources);
   final VideoRecord video;
   final List<VideoRecord> videos;
+  final String origin;
+  final Map<String, String> localSources;
 }

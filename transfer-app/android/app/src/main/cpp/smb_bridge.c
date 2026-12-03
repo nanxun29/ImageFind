@@ -55,6 +55,20 @@ JNIEXPORT jbyteArray JNICALL Java_com_imagefind_transfer_NativeSmb_perform(
  } else if(!strcmp(op,"rename")){rc=smb2_rename(s,p,to);if(rc<0)goto failure;add(&out,"{}");
  } else if(!strcmp(op,"delete")){struct smb2_stat_64 st;rc=smb2_stat(s,p,&st);if(rc<0)goto failure;
    rc=st.smb2_type==SMB2_TYPE_DIRECTORY?smb2_rmdir(s,p):smb2_unlink(s,p);if(rc<0)goto failure;add(&out,"{}");
+ } else if(!strcmp(op,"range")) {
+   unsigned long long offset=0,length=0;
+   if(sscanf(to,"%llu,%llu",&offset,&length)!=2||length>2097152){rc=-1;goto failure;}
+   struct smb2fh *handle=smb2_open(s,p,O_RDONLY);if(!handle){rc=-1;goto failure;}
+   FILE *stream=fopen(file,"wb");if(!stream){smb2_close(s,handle);rc=-1;goto failure;}
+   uint8_t buffer[65536];unsigned long long at=0;
+   jclass cls=(*e)->GetObjectClass(e,self);jmethodID cancelled=(*e)->GetMethodID(e,cls,"isCancelled","(Ljava/lang/String;)Z");
+   while(at<length){if((*e)->CallBooleanMethod(e,self,cancelled,key)){rc=-1;break;}
+     uint32_t count=(uint32_t)((length-at)>sizeof(buffer)?sizeof(buffer):(length-at));
+     int n=smb2_pread(s,handle,buffer,count,offset+at);if(n<0){rc=n;break;}if(!n)break;
+     if(fwrite(buffer,1,n,stream)!=(size_t)n){rc=-1;break;}at+=(unsigned)n;
+   }
+   if(fclose(stream))rc=-1;if(smb2_close(s,handle)<0)rc=-1;(*e)->DeleteLocalRef(e,cls);
+   if(rc<0)goto failure;add(&out,"{}");
  } else if(!strcmp(op,"read")||!strcmp(op,"write")) {
    int writing=!strcmp(op,"write");struct smb2fh *handle=smb2_open(s,p,writing?(O_WRONLY|O_CREAT|O_TRUNC):O_RDONLY);
    if(!handle){rc=-1;goto failure;}FILE *stream=fopen(file,writing?"rb":"wb");

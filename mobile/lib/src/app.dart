@@ -89,6 +89,15 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
           child: PlayerScreen(
             videoId: state.pathParameters['id']!,
             offlineOnly: true,
+            queue: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).videos
+                : const [],
+            localSources: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).localSources
+                : const {},
+            queueOrigin: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).origin
+                : 'downloads',
           ),
         ),
       ),
@@ -161,6 +170,12 @@ class _ImageFindAppState extends ConsumerState<ImageFindApp> {
             queue: state.extra is PlaybackListEntry
                 ? (state.extra! as PlaybackListEntry).videos
                 : const [],
+            localSources: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).localSources
+                : const {},
+            queueOrigin: state.extra is PlaybackListEntry
+                ? (state.extra! as PlaybackListEntry).origin
+                : 'single',
             startMs: int.tryParse(state.uri.queryParameters['t'] ?? ''),
           ),
         ),

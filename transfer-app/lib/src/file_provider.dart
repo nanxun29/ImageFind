@@ -725,6 +725,8 @@ class SmbProvider implements FileProvider {
         'path': cleanRemotePath(path).substring(1),
         'destination': destination == null
             ? ''
+            : operation == 'range'
+            ? destination
             : cleanRemotePath(destination).substring(1),
         'operation': operation,
         'local': local ?? '',

@@ -26,9 +26,9 @@ for(const width of [390,1440])test(`player overlay stays inside video and report
  await page.addInitScript(()=>{Object.defineProperty(HTMLMediaElement.prototype,'currentSrc',{configurable:true,get:()=>`blob:${location.origin}/opaque-media`});});
  await page.addInitScript(()=>history.replaceState({imagefindNavigation:{kind:'page',page:'player',videoId:'v0',playbackCollectionId:'c',scrollY:0}},''));
  await page.goto('/');
- const directory=page.getByRole('button',{name:'合集目录',exact:true}),more=page.getByRole('button',{name:'更多：视频与播放信息',exact:true});await expect(directory).toBeVisible();
- const d=await directory.boundingBox(),m=await more.boundingBox();expect(d!.x+d!.width).toBeLessThanOrEqual(m!.x);
- await more.click();
+ const directory=page.getByRole('button',{name:'播放队列',exact:true}),more=page.getByRole('button',{name:'更多播放设置',exact:true});await expect(directory).toBeVisible();
+ const d=await directory.boundingBox(),m=await more.boundingBox();expect(d!.y).toBeGreaterThan(m!.y);
+ await more.click();await page.getByRole('button',{name:'播放信息',exact:true}).click();
  const panel=page.getByRole('region',{name:'视频与播放信息'});await expect(panel).toBeVisible();await expect(panel).toContainText('https://media.example.test/clip.mp4');await expect(panel).not.toContainText('blob:');
  const p=await panel.boundingBox(),v=await page.locator('.player-stage').boundingBox();expect(p!.x).toBeGreaterThanOrEqual(v!.x);expect(p!.y).toBeGreaterThanOrEqual(v!.y);expect(p!.x+p!.width).toBeLessThanOrEqual(v!.x+v!.width+1);expect(p!.y+p!.height).toBeLessThanOrEqual(v!.y+v!.height+1);
  expect(await page.locator('dialog[open]').count()).toBe(0);await expect(page.locator('.player-center-controls')).toHaveCSS('visibility','hidden');

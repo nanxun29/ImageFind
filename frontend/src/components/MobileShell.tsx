@@ -180,7 +180,7 @@ export function MobileShell({
     onSearch(text);
   }, [onSearch, searchText]);
 
-  return <div className="mobile-app">
+  return <div className={`mobile-app ${page==='player'?'mobile-playing':''}`}>
     <header className="mobile-top" ref={topRef}>
       {isSearchPage
         ? <><button type="button" className="mobile-back" aria-label="返回" onClick={onBack}><ArrowLeft/></button><form className="mobile-top-search" role="search" aria-label="搜索媒体" onSubmit={submitSearch}>

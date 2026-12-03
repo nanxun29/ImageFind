@@ -494,11 +494,11 @@ void main() {
       await tester.tap(find.byTooltip('全部继续'));
       await tester.pumpAndSettle();
       expect(calls.last['keys'], ['p']);
-      await tester.tap(find.byTooltip('重试失败'));
+      await tester.tap(find.byTooltip('重试全部失败任务'));
       await tester.pumpAndSettle();
-      expect(calls.last['action'], 'retryFailed');
-      expect(calls.last['key'], 'f');
-      expect(calls.last.containsKey('keys'), false);
+      expect(calls.last['action'], 'retryFailedAll');
+      expect(calls.last['keys'], ['f']);
+      expect(calls.last.containsKey('key'), false);
       await tester.longPress(find.text('a.mp4'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('任务操作'), findsNothing);

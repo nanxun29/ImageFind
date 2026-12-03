@@ -8,6 +8,7 @@ import io.flutter.plugin.common.MethodChannel
 object TransferStorageChannel {
     fun attach(context: Context, messenger: BinaryMessenger, notifications: (() -> Unit)? = null) {
         val app = context.applicationContext
+        FileThumbnailChannel.attach(app, messenger)
         MethodChannel(messenger, "imagefind/transfer_permissions").setMethodCallHandler { call, result ->
             when (call.method) {
                 "freeBytes" -> try { result.success(app.filesDir.usableSpace) }

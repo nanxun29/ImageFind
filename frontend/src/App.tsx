@@ -34,7 +34,7 @@ import {
   Clock3, Cloud, Copy, Download, ExternalLink, Eye, EyeOff, Film, Folder, FolderPlus, HardDrive, House, ListChecks, GalleryVerticalEnd,
   Grid2X2, GripVertical, Image as ImageIcon, KeyRound, Library, List, ListPlus, LockKeyhole, Unlock, LogOut, MoreHorizontal, MoreVertical,
   Maximize, Moon, Pause, Pencil, PictureInPicture, Play, Plus, RefreshCw, Search,
-  Settings, Share2, ShieldCheck,  SkipForward, SlidersHorizontal, Sparkles, Sun, Tags, ThumbsUp, Trash2,
+  Settings, Share2, ShieldCheck,  SkipBack, SkipForward, SlidersHorizontal, Sparkles, Sun, Tags, ThumbsUp, Trash2,
   Upload, UserCircle2, Users, Volume2, VolumeX, Wifi, X
 } from "./components/ui/Icons";
 
@@ -735,6 +735,12 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   const [route,setRoute]=useState<'direct'|'proxy'>(()=>!['direct','encrypted'].includes(video.source_mode||'')||localStorage.getItem('imagefind:playback-route')==='proxy'?'proxy':'direct');
   const [actualRoute,setActualRoute]=useState<'direct'|'proxy'>('proxy');
   const [informationOpen,setInformationOpen]=useState(false);
+  const [queueOpen,setQueueOpen]=useState(false);
+  const [layoutOrientation,setLayoutOrientation]=useState<'landscape'|'portrait'>('landscape');
+  const [expanded,setExpanded]=useState(false);
+  const [nativeFullscreen,setNativeFullscreen]=useState(false);
+  useEffect(()=>{const sync=()=>setNativeFullscreen(document.fullscreenElement===stage.current);document.addEventListener('fullscreenchange',sync);return()=>document.removeEventListener('fullscreenchange',sync)},[]);
+  useEffect(()=>{if(!expanded)return;const prior=document.body.style.overflow;document.body.style.overflow='hidden';const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')setExpanded(false)};window.addEventListener('keydown',escape);return()=>{document.body.style.overflow=prior;window.removeEventListener('keydown',escape)}},[expanded]);
   const networkSource=useRef('');
   const [options,setOptions]=useState<'route'|'picture'|'quality'|'more'|null>(null);
   const [picture,setPicture]=useState<'contain'|'fill'|'cover'|'custom'>('contain');
@@ -751,10 +757,10 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   useEffect(()=>{
     const orientation=screen.orientation as ScreenOrientation & {lock?:(value:string)=>Promise<void>};
     let owned=false;
-    const sync=()=>{if(document.fullscreenElement===stage.current){owned=true;void orientation?.lock?.(displayAspect>=1?'landscape':'portrait').catch(()=>{})}else if(owned){orientation?.unlock?.();owned=false}};
+    const sync=()=>{if(document.fullscreenElement===stage.current){owned=true;void orientation?.lock?.(layoutOrientation).catch(()=>{})}else if(owned){orientation?.unlock?.();owned=false}};
     document.addEventListener('fullscreenchange',sync);sync();
     return()=>{document.removeEventListener('fullscreenchange',sync);if(owned)orientation?.unlock?.()};
-  },[displayAspect]);
+  },[layoutOrientation]);
   const pictureDrag=useRef<{x:number;y:number;pan:{x:number;y:number}}|null>(null);
   const sourceGeneration=useRef(0);
   const [routeRevision,setRouteRevision]=useState(0);
@@ -895,11 +901,21 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
   }
 
   const hideControls=useCallback(()=>{window.clearTimeout(controlsTimer.current);controlsTimer.current=undefined;controlsVisibleRef.current=false;setControlsVisible(false)},[]);
-  const showControls=useCallback((persistent=false)=>{window.clearTimeout(controlsTimer.current);controlsTimer.current=undefined;controlsVisibleRef.current=true;setControlsVisible(true);if(playing&&!persistent&&!markersOpen&&!directoryOpen&&!rateMenu&&!options)controlsTimer.current=window.setTimeout(hideControls,4000)},[directoryOpen,hideControls,markersOpen,playing,rateMenu,options]);
+  const showControls=useCallback((persistent=false)=>{window.clearTimeout(controlsTimer.current);controlsTimer.current=undefined;controlsVisibleRef.current=true;setControlsVisible(true);if(playing&&!persistent&&!markersOpen&&!directoryOpen&&!queueOpen&&!rateMenu&&!options)controlsTimer.current=window.setTimeout(hideControls,4000)},[directoryOpen,queueOpen,hideControls,markersOpen,playing,rateMenu,options]);
   const showGesture=useCallback((text:string)=>{window.clearTimeout(gestureTimer.current);setGesture(text);gestureTimer.current=window.setTimeout(()=>setGesture(""),900)},[]);
 
   const togglePlayback=useCallback(()=>{const target=element.current;if(!target)return;resume.current.playing=target.paused;if(target.paused){if(Number.isFinite(target.duration)&&target.currentTime>=target.duration-.1){playbackDone.current=false;lastPosition.current=0;target.currentTime=0}void target.play().catch(reason=>{if(element.current!==target||(reason as Error).name==="AbortError")return;setPlayerStatus("error");setMessage(`无法开始播放：${(reason as Error).message||"浏览器拒绝了播放请求"}`)})}else target.pause();showControls()},[showControls]);
-  const toggleFullscreen=useCallback(async()=>{if(!stage.current)return;try{if(document.fullscreenElement)await document.exitFullscreen();else await stage.current.requestFullscreen()}catch(reason){setPlayerStatus("error");setMessage(`无法进入全屏：${(reason as Error).message}`)}},[]);
+  const toggleFullscreen=useCallback(async()=>{
+    if(!stage.current)return;
+    if(expanded){setExpanded(false);return}
+    if(document.fullscreenElement){await document.exitFullscreen();return}
+    try{await stage.current.requestFullscreen()}catch{setExpanded(true)}
+  },[expanded]);
+  const toggleOrientation=async()=>{
+    const next=layoutOrientation==='landscape'?'portrait':'landscape';setLayoutOrientation(next);
+    const orientation=screen.orientation as ScreenOrientation & {lock?:(value:string)=>Promise<void>};
+    try{if(document.fullscreenElement===stage.current&&orientation.lock)await orientation.lock(next)}catch{/* Layout remains available without orientation permission. */}
+  };
   const togglePictureInPicture=useCallback(async()=>{
     const target=element.current;if(!target||!document.pictureInPictureEnabled)return;
     if(!document.pictureInPictureElement&&(target.readyState<1||!target.videoWidth)){showGesture('视频加载后可用');return}
@@ -1077,7 +1093,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
     await api(`/videos/${video.id}/state`,{method:"PATCH",body:JSON.stringify({[field]:value})});
     if(field==="liked")setLiked(value);else setSaved(value);onState(video,{[field]:value});
   }
-  async function addMarker(){const position=Math.max(0,Math.round((element.current?.currentTime||currentTime)*1000));setMarkerError("");try{const marker=await api<VideoMarker>(`/videos/${video.id}/markers`,{method:"POST",body:JSON.stringify({position_ms:position})});setMarkers(current=>[...current,marker].sort((a,b)=>a.position_ms-b.position_ms));toast(`已添加时间点 ${formatTime(position)}`)}catch(reason){setMarkerError((reason as Error).message)}}
+  async function addMarker(){const position=Math.max(0,Math.round(((element.current?.currentTime??currentTime)+qualityOffset.current)*1000));setMarkerError("");try{const marker=await api<VideoMarker>(`/videos/${video.id}/markers`,{method:"POST",body:JSON.stringify({position_ms:position})});setMarkers(current=>[...current,marker].sort((a,b)=>a.position_ms-b.position_ms));toast(`已添加时间点 ${formatTime(position)}`)}catch(reason){setMarkerError((reason as Error).message);setMarkersOpen(true)}}
   async function renameMarker(marker:VideoMarker){const title=await appPrompt("编辑时间点名称",marker.title||"",`位置 ${formatTime(marker.position_ms)}`);if(title===null)return;try{const updated=await api<VideoMarker>(`/videos/${video.id}/markers/${marker.id}`,{method:"PATCH",body:JSON.stringify({title:title.trim()||null})});setMarkers(current=>current.map(item=>item.id===updated.id?updated:item))}catch(reason){setMarkerError((reason as Error).message)}}
   async function deleteMarker(marker:VideoMarker){if(!await appConfirm("删除时间点",`${marker.title||formatTime(marker.position_ms)} 将从当前视频中移除。`,true))return;try{await api(`/videos/${video.id}/markers/${marker.id}`,{method:"DELETE"});setMarkers(current=>current.filter(item=>item.id!==marker.id))}catch(reason){setMarkerError((reason as Error).message)}}
   function jumpMarker(marker:VideoMarker){seekTo(marker.position_ms/1000);void element.current?.play().catch(()=>{});showControls()}
@@ -1104,15 +1120,17 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
     const rank=(item:Video)=>(video.collection_id&&item.collection_id===video.collection_id?8:video.series&&item.series===video.series?6:0)+videoTagNames(item.tags).filter(tag=>videoTagNames(video.tags).includes(tag)).length*3+actorNames(item.actors).filter(actor=>actorNames(video.actors).includes(actor)).length*4+(item.source_id===video.source_id?1:0);
     return rank(right)-rank(left);
   }).slice(0, 7);
-  const playbackItems=playbackCollectionId?(collectionDetail?.videos||[]):playbackQueue;
+  const playbackItems=(playbackCollectionId?collectionDetail?.videos:playbackQueue)?.length?(playbackCollectionId?collectionDetail!.videos:playbackQueue):[video];
   const collectionIndex=playbackItems.findIndex(item=>item.id===video.id);
+  const collectionPrevious=collectionIndex>0?playbackItems[collectionIndex-1]:undefined;
   const collectionNext=collectionIndex>=0?playbackItems[collectionIndex+1]:undefined;
+  const queueList=<div className="player-directory-tree playback-queue-items">{playbackItems.map((item,index)=><button key={item.id} aria-current={item.id===video.id?'true':undefined} className={item.id===video.id?'active':''} onClick={()=>{onPlay(item,!!playbackCollectionId);setQueueOpen(false)}}><span className="queue-thumbnail"><Thumb src={item.thumbnail_url} title={mediaTitle(item)}/></span><span><strong>{index+1}. {mediaTitle(item)}</strong><small>{formatTime(item.duration_ms)}</small></span></button>)}</div>;
   function directoryNodes(nodes:CollectionTreeItem[]):ReactNode{return nodes.map(item=>item.kind==="group"?<div className="player-directory-group" key={item.id}><strong><Folder/>{item.name}</strong><div>{directoryNodes(item.children||[])}</div></div>:item.video?<button className={item.video_id===video.id?"active":""} key={item.id} onClick={()=>{onPlay(item.video!,true);setDirectoryOpen(false)}}><Play/><span><strong>{mediaTitle(item.video)}</strong><small>{item.path.length?item.path.join(" / "):"未分组"} · {formatTime(item.video.duration_ms)}</small></span></button>:null)}
   return <div className="player-page">
     {/* 原型 player() 在版面最上方有一条 `.back`：「← 返回资料库」。 */}
     <button type="button" className="player-back-link" onClick={onBack}><ArrowLeft/>返回资料库</button>
     <div className="player-layout"><div className="player-main">
-      <div ref={stage} style={{aspectRatio:'16 / 9'} as CSSProperties} className={`player-stage custom-player ${locked?"player-locked":""} ${masked?"masked-player":""} ${controlsVisible||!playing||qualityBusy||playerStatus!=="ready"?"controls-visible":"controls-hidden"}`} data-playback-source={fallback?"compatible":"original"} onPointerMove={event=>{if(event.pointerType==="mouse")showControls()}} onMouseLeave={()=>playing&&!markersOpen&&!directoryOpen&&!rateMenu&&!options&&hideControls()}>
+      <div ref={stage} style={{aspectRatio:layoutOrientation==='portrait'?'9 / 16':'16 / 9'} as CSSProperties} className={`player-stage custom-player ${expanded?'player-expanded':''} ${layoutOrientation==='portrait'?'player-portrait-layout':''} ${locked?"player-locked":""} ${masked?"masked-player":""} ${controlsVisible||!playing||qualityBusy||playerStatus!=="ready"?"controls-visible":"controls-hidden"}`} data-playback-source={fallback?"compatible":"original"} onPointerMove={event=>{if(event.pointerType==="mouse")showControls()}} onMouseLeave={()=>playing&&!markersOpen&&!directoryOpen&&!rateMenu&&!options&&hideControls()}>
 
         {informationOpen&&<PlaybackInformation onClose={()=>setInformationOpen(false)} read={()=>{
           const media=element.current;
@@ -1121,6 +1139,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
           const address=networkSource.current;
           return {
             '标题':displayTitle,
+            ...(playerStatus==='error'&&message?{'播放错误':message}:{}),
             '原视频分辨率':video.width&&video.height?`${video.width} × ${video.height}`:'未知',
             '当前播放分辨率':media?.videoWidth&&media?.videoHeight?`${media.videoWidth} × ${media.videoHeight}`:'待播放器读取',
             '时长':formatTime(video.duration_ms||0),
@@ -1174,19 +1193,29 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
         {qualityError&&<div className="player-quality-feedback" role="alert"><span>画质切换失败</span><button onClick={()=>void switchQuality(qualityRetry)}>重试</button></div>}
         {gesture&&<span className="player-gesture" role="status">{gesture}</span>}
         <div className="player-controls" inert={locked}>
-          <button className="player-lock-toggle" aria-label="锁定播放器" onClick={()=>{cancelPointer();window.clearTimeout(tapTimer.current);setRateMenu(false);setOptions(null);setMarkersOpen(false);setDirectoryOpen(false);setInformationOpen(false);setUnlockVisible(true);setLocked(true)}}><Unlock/></button><header><button className="player-back" aria-label="返回" onClick={onBack}><ArrowLeft/></button><strong title={displayTitle}>{displayTitle}</strong>{collectionDetail&&<button className={`player-directory-toggle ${directoryOpen?"active":""}`} aria-label="合集目录" aria-expanded={directoryOpen} onClick={()=>{setDirectoryOpen(value=>!value);setMarkersOpen(false);setRateMenu(false);setOptions(null);showControls(true)}}><ListPlus/></button>}<button type="button" className="player-information-trigger icon-button" aria-label="更多：视频与播放信息" onClick={()=>{showControls();setOptions(null);setRateMenu(false);setDirectoryOpen(false);setMarkersOpen(false);setInformationOpen(true)}}><MoreHorizontal/></button></header>
-          <div className="player-center-controls">{playerStatus==="error"?<button className="player-center-status error" onClick={retryPlayback}><AlertCircle/><span>{route==='direct'?"直连播放失败":message||"视频播放失败"}</span><small>点击重试</small></button>:qualityBusy||playerStatus!=="ready"?<div className="player-center-status" role="status" aria-label="加载中"><RefreshCw className="spin"/><span>{qualityBusy?"正在准备画质":playerStatus==="buffering"?"正在缓冲":playerStatus==="seeking"?"正在跳转":playerStatus==="connecting"?"正在连接直链":"等待媒体响应"}</span><small>{qualityBusy?"等待画质准备完成":`缓冲 ${playbackBufferPercent(currentTime,duration,bufferedRanges)}%`}</small></div>:null}</div>
-          <footer><div className="player-progress-wrap"><span className="player-progress-buffer" aria-hidden="true">{bufferedRanges.map((range,index)=><i key={`${range.start}-${range.end}-${index}`} style={{left:`${duration?range.start/duration*100:0}%`,width:`${duration?(range.end-range.start)/duration*100:0}%`}}/>)}</span><input className="player-progress" aria-label="播放进度" type="range" min={0} max={Math.max(duration,1)} step="0.1" value={Math.min(scrubTime??currentTime,Math.max(duration,1))}
+          <button className="player-lock-toggle" aria-label="锁定播放器" onClick={()=>{cancelPointer();window.clearTimeout(tapTimer.current);setRateMenu(false);setOptions(null);setMarkersOpen(false);setDirectoryOpen(false);setInformationOpen(false);setUnlockVisible(true);setLocked(true)}}><Unlock/></button><header><button className="player-back" aria-label="返回" onClick={()=>{if(expanded||nativeFullscreen)void toggleFullscreen();else onBack()}}><ArrowLeft/></button><strong title={displayTitle}>{displayTitle}</strong><button type="button" className="player-information-trigger icon-button" aria-label="更多播放设置" onClick={()=>{showControls();setOptions(null);setRateMenu(false);setDirectoryOpen(false);setMarkersOpen(false);setOptions('more')}}><MoreHorizontal/></button></header>
+          <button className="player-quick-marker" aria-label="标记当前时间" onClick={addMarker}><Plus/></button><div className="player-center-controls">{playerStatus==="error"?<button className="player-center-status error" onClick={retryPlayback}><AlertCircle/><span>{route==='direct'?"直连播放失败":message||"视频播放失败"}</span><small>点击重试</small></button>:qualityBusy||playerStatus!=="ready"?<div className="player-center-status" role="status" aria-label="加载中"><RefreshCw className="spin"/><span>{qualityBusy?"正在准备画质":playerStatus==="buffering"?"正在缓冲":playerStatus==="seeking"?"正在跳转":playerStatus==="connecting"?"正在连接直链":"等待媒体响应"}</span><small>{qualityBusy?"等待画质准备完成":`缓冲 ${playbackBufferPercent(currentTime,duration,bufferedRanges)}%`}</small></div>:null}</div>
+          <footer><div className="player-time-row"><span>{formatTime((scrubTime??currentTime)*1000)} / {formatTime(duration*1000)}</span>{(nativeFullscreen||expanded)&&<button aria-label="横竖屏切换" onClick={()=>void toggleOrientation()}><GalleryVerticalEnd/></button>}</div><div className="player-progress-wrap"><span className="player-progress-buffer" aria-hidden="true">{bufferedRanges.map((range,index)=><i key={`${range.start}-${range.end}-${index}`} style={{left:`${duration?range.start/duration*100:0}%`,width:`${duration?(range.end-range.start)/duration*100:0}%`}}/>)}</span><input className="player-progress" aria-label="播放进度" type="range" min={0} max={Math.max(duration,1)} step="0.1" value={Math.min(scrubTime??currentTime,Math.max(duration,1))}
           onPointerDown={event=>{scrubbing.current=true;event.currentTarget.setPointerCapture(event.pointerId)}}
           onPointerUp={event=>{if(scrubbing.current){scrubbing.current=false;setScrubTime(null);seekTo(Number(event.currentTarget.value))}}}
           onPointerCancel={()=>{scrubbing.current=false;setScrubTime(null)}}
-          onChange={event=>{const next=Number(event.target.value);if(scrubbing.current)setScrubTime(next);else seekTo(next)}} style={{"--player-progress":`${duration?currentTime/duration*100:0}%`} as CSSProperties}/>{markers.map(marker=><button type="button" className="player-marker-dot" aria-label={`跳转到 ${marker.title||formatTime(marker.position_ms)}`} title={marker.title||formatTime(marker.position_ms)} style={{left:`${duration?Math.min(100,marker.position_ms/(duration*1000)*100):0}%`}} key={marker.id} onClick={()=>jumpMarker(marker)}/>)}</div><div className="player-control-row"><button aria-label={playing?"暂停":"播放"} onClick={togglePlayback}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>{(playbackCollectionId||playbackItems.length>1)&&<button aria-label="下一集" disabled={!collectionNext} onClick={()=>{if(collectionNext)onPlay(collectionNext,!!playbackCollectionId)}}><SkipForward/></button>}<span className="player-time">{formatTime(currentTime*1000)} / {formatTime(duration*1000)}</span><label className="player-volume"><button aria-label={muted?"取消静音":"静音"} onClick={()=>{if(element.current){element.current.muted=!muted;setMuted(!muted)}}}>{muted||volume===0?<VolumeX/>:<Volume2/>}</button><input aria-label="音量" type="range" min={0} max={1} step={.05} value={muted?0:volume} onChange={event=>{const value=Number(event.target.value);if(element.current){element.current.volume=value;element.current.muted=value===0}setVolume(value);setMuted(value===0)}}/></label><span className="player-spacer"/><button className={`player-desktop-control ${markersOpen?"active":""}`} aria-label="视频时间点" aria-expanded={markersOpen} onClick={()=>{setMarkersOpen(value=>!value);setDirectoryOpen(false);setRateMenu(false);setOptions(null);showControls(true)}}><Clock3/></button><div className="player-rate"><button aria-label="播放速度" aria-haspopup="menu" aria-expanded={rateMenu} onClick={()=>{setOptions(null);setRateMenu(!rateMenu)}}>{rate}×</button></div><button className="player-desktop-control" aria-label="画质" aria-expanded={options==='quality'} onClick={()=>{setOptions(options==='quality'?null:'quality');setRateMenu(false);showControls(true)}}>{quality==='original'?'原画':quality.toUpperCase()}</button><button className="player-desktop-control" aria-label="画面设置" aria-expanded={options==='picture'} onClick={()=>{setRateMenu(false);setOptions(options==='picture'?null:'picture')}}><SlidersHorizontal/></button>{document.pictureInPictureEnabled&&<button className="player-pip player-desktop-control" aria-label="画中画" disabled={!pipReady} title={pipReady?"画中画":"视频加载后可用"} onClick={()=>void togglePictureInPicture()}><PictureInPicture/></button>}<button className="player-route player-desktop-control" aria-label="播放线路" aria-haspopup="menu" aria-expanded={options==='route'} onClick={()=>{setRateMenu(false);setOptions(options==='route'?null:'route')}}>{quality!=='original'?'转码':actualRoute==='direct'?'直连':'中转'}</button><button className="player-more-toggle" aria-label="更多播放设置" aria-expanded={options==='more'} onClick={()=>{setRateMenu(false);setMarkersOpen(false);setDirectoryOpen(false);setOptions(options==='more'?null:'more')}}><MoreHorizontal/></button><button aria-label="全屏" onClick={()=>void toggleFullscreen()}><Maximize/></button></div></footer>
+          onChange={event=>{const next=Number(event.target.value);if(scrubbing.current)setScrubTime(next);else seekTo(next)}} style={{"--player-progress":`${duration?currentTime/duration*100:0}%`} as CSSProperties}/>{markers.map(marker=><button type="button" className="player-marker-dot" aria-label={`跳转到 ${marker.title||formatTime(marker.position_ms)}`} title={marker.title||formatTime(marker.position_ms)} style={{left:`${duration?Math.min(100,marker.position_ms/(duration*1000)*100):0}%`}} key={marker.id} onClick={()=>jumpMarker(marker)}/>)}</div><div className="player-control-row">
+            {playbackItems.length>1&&<button aria-label="上一集" disabled={!collectionPrevious} onClick={()=>collectionPrevious&&onPlay(collectionPrevious,!!playbackCollectionId)}><SkipBack/></button>}
+            <button aria-label={playing?'暂停':'播放'} onClick={togglePlayback}>{playing?<Pause fill="currentColor"/>:<Play fill="currentColor"/>}</button>
+            {playbackItems.length>1&&<button aria-label="下一集" disabled={!collectionNext} onClick={()=>collectionNext&&onPlay(collectionNext,!!playbackCollectionId)}><SkipForward/></button>}
+            <label className="player-volume"><button aria-label={muted?'取消静音':'静音'} onClick={()=>{if(element.current){element.current.muted=!muted;setMuted(!muted)}}}>{muted||volume===0?<VolumeX/>:<Volume2/>}</button><input aria-label="音量" type="range" min={0} max={1} step={.05} value={muted?0:volume} onChange={event=>{const value=Number(event.target.value);if(element.current){element.current.volume=value;element.current.muted=value===0}setVolume(value);setMuted(value===0)}}/></label>
+            <span className="player-spacer"/>
+            <button aria-label="播放队列" aria-expanded={queueOpen} onClick={()=>{setQueueOpen(!queueOpen);setDirectoryOpen(false);setMarkersOpen(false);setOptions(null);showControls(true)}}><ListPlus/></button>
+            <div className="player-rate"><button aria-label="播放速度" aria-expanded={rateMenu} onClick={()=>{setOptions(null);setRateMenu(!rateMenu)}}>{rate}×</button></div>
+            <button className="player-route" aria-label="播放线路" title={quality!=='original'?'转码中转':actualRoute==='direct'?'直连':'服务端中转'} aria-expanded={options==='route'} onClick={()=>{setRateMenu(false);setOptions(options==='route'?null:'route')}}>{actualRoute==='direct'&&quality==='original'?<ExternalLink/>:<Cloud/>}</button>
+            <button aria-label="全屏" onClick={()=>void toggleFullscreen()}><Maximize/></button>
+          </div></footer>
         </div>
         {(rateMenu||options)&&<section className={`player-options ${options==='more'?'player-more-options':''}`} role="dialog" aria-label={rateMenu?'播放速度':options==='route'?'播放线路':options==='quality'?'画质':options==='more'?'更多播放设置':'画面设置'} onKeyDown={event=>{event.stopPropagation();if(event.key==='Escape'){event.preventDefault();setRateMenu(false);setOptions(null)}else if(event.key==='Tab'){const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]),input:not([disabled])'));const first=items[0],last=items[items.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus()}}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)&&!(event.target as HTMLElement).matches('input')){event.preventDefault();const buttons=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role=menuitemradio],.player-settings-list button'));const index=buttons.indexOf(document.activeElement as HTMLElement);buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus()}}}>
           <header><strong>{rateMenu?'播放速度':options==='route'?'播放线路':options==='quality'?'画质':options==='more'?'更多播放设置':'画面设置'}</strong><button aria-label="关闭播放设置" onClick={()=>{setRateMenu(false);setOptions(null)}}><X/></button></header>
           <div className="player-options-body" key={options||'rate'}>
           {!rateMenu&&options!=='more'&&<button className="player-settings-back" onClick={()=>setOptions('more')}><ArrowLeft/>全部播放设置</button>}
-          {options==='more'&&<div className="player-settings-list">
+          {options==='more'&&<div className="player-settings-list">{collectionDetail?.items.some(item=>item.kind==='group')&&<button onClick={()=>{setOptions(null);setDirectoryOpen(true);setQueueOpen(false)}}><Folder/><span>合集目录</span><ChevronRight/></button>}<button onClick={()=>{setOptions(null);setInformationOpen(true)}}><Film/><span>播放信息</span><ChevronRight/></button>
             <button aria-label="画质" onClick={()=>setOptions('quality')}><span>画质</span><small>{quality==='original'?'原画':quality.toUpperCase()}</small><ChevronRight/></button>
             <button aria-label="播放线路" onClick={()=>setOptions('route')}><span>播放线路</span><small>{quality!=='original'?'转码':actualRoute==='direct'?'直连':'服务端中转'}</small><ChevronRight/></button>
             <button aria-label="画面设置" onClick={()=>setOptions('picture')}><span>画面设置</span><small>{({contain:'原始比例',fill:'拉伸',cover:'铺满',custom:'自定义'} as const)[picture]}</small><ChevronRight/></button>
@@ -1199,10 +1228,11 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
           </div>
         </section>}
         {markersOpen&&<section className="player-marker-drawer" aria-label="视频时间点"><header><div><strong><Clock3/>视频时间点</strong><small>当前 {formatTime(currentTime*1000)}</small></div><button aria-label="关闭时间点" onClick={()=>{setMarkersOpen(false);showControls()}}><X/></button></header><button className="player-marker-add" onClick={addMarker}><Plus/>标记当前位置</button><div className="player-marker-list">{markersLoading?<div className="player-marker-loading"><RefreshCw className="spin"/>正在读取时间点…</div>:markers.length?markers.map(marker=><article key={marker.id}><button className="marker-jump" onClick={()=>jumpMarker(marker)}><Play/><span><strong>{marker.title||formatTime(marker.position_ms)}</strong><small>{formatTime(marker.position_ms)}</small></span></button><button aria-label="编辑时间点" onClick={()=>renameMarker(marker)}><Pencil/></button><button className="danger-text" aria-label="删除时间点" onClick={()=>deleteMarker(marker)}><Trash2/></button></article>):<p className="player-marker-empty">暂无时间点</p>}</div>{markerError&&<div className="player-marker-error"><AlertCircle/><span>{markerError}</span><button onClick={()=>setMarkerError("")}><X/></button></div>}</section>}
+        {queueOpen&&(nativeFullscreen||expanded?<section className="player-directory-drawer player-queue-drawer" aria-label="播放队列"><header><strong>播放队列 · {playbackItems.length}</strong><button aria-label="关闭播放队列" onClick={()=>setQueueOpen(false)}><X/></button></header>{queueList}</section>:<Sheet title="播放队列" className="playback-queue-sheet" onClose={()=>setQueueOpen(false)}>{queueList}</Sheet>)}
         {directoryOpen&&collectionDetail&&<section className="player-directory-drawer" aria-label="合集目录"><header><div><strong><ListPlus/>{collectionDetail.name}</strong><small>{collectionDetail.videos.length} 部 · 当前第 {collectionIndex+1} 部</small></div><button aria-label="关闭合集目录" onClick={()=>{setDirectoryOpen(false);showControls()}}><X/></button></header><div className="player-directory-tree">{directoryNodes(collectionDetail.items)}</div></section>}
         {masked && <button className="unmask-player" onClick={() => setMasked(false)}><Eye />显示画面</button>}
       </div>
-      {playerStatus==='error'&&route==='direct'&&<div className="direct-playback-error" role="alert"><p>直连播放失败，可重试或手动切换播放线路。</p><details><summary>查看错误详情</summary><p>{message}</p></details><button className="secondary" onClick={retryPlayback}>重试直连</button><button className="secondary" onClick={()=>chooseRoute('proxy')}>切换服务端中转</button></div>}
+
       <div className="player-details">{collectionError&&<p role="alert">合集目录加载失败：{collectionError}<button className="secondary" onClick={()=>setCollectionRevision(n=>n+1)}>重试读取合集</button></p>}<div className="player-details-header">
       <div className="player-title"><p className="eyebrow">{video.catalog_code || sourceLabel(video)}</p><h1>{displayTitle}</h1>
         {/* 标题下方的元信息行，按原型 player() 的 .sub：
@@ -1210,7 +1240,7 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
             原型写的是演示值（自然 · 4K · 42:18 · 2026-10-03），这里全部取真实字段；
             缺字段就不占位，避免出现「· ·」这种空片段。 */}
         <p className="sub">{[videoTagNames(video.tags)[0],video.width?`${video.width>=3800?"4K":video.width>=1900?"1080P":"标清"}`:"",video.duration_ms?formatTime(video.duration_ms):"",video.release_date||video.modified_at||video.created_at?(video.release_date||new Date(video.modified_at||video.created_at||"").toLocaleDateString("zh-CN")):""].filter(Boolean).join(" · ")}</p>
-        {displayTitle!==video.display_name&&video.title===video.display_name&&<small className="raw-media-name">{video.display_name}</small>}</div>
+        </div>
       <div className="player-actions">
         <button aria-label="喜欢" aria-pressed={liked} className={liked ? "action active" : "action"} onClick={() => toggleState("liked",!liked)}><ThumbsUp /><span>喜欢</span></button>
         <button aria-label="收藏" aria-pressed={saved} className={saved ? "action active" : "action"} onClick={() => toggleState("favorited",!saved)}><Bookmark /><span>收藏</span></button>
@@ -1225,15 +1255,15 @@ function PlayerPage({ video, startMs, videos, collections, onBack, onPlay, onEdi
       </div>
       </div>
       {deleteError&&<div className="error player-delete-error"><AlertCircle/>{deleteError}<button onClick={()=>setDeleteError("")}>关闭</button></div>}
-      <section className="description-card">
+      {(video.description||video.studio||video.series||actorNames(video.actors).length>0||videoTagNames(video.tags).length>0)&&<section className="description-card">
         {/* ≤720px：简介折叠为一行摘要；桌面端直接铺开，不使用 details 包裹。 */}
         {isMobile
           ? <details className="player-intro-fold">
-              <summary>视频简介{!video.description&&<em>（尚未添加）</em>}</summary>
+              <summary>{video.description?'视频简介':'影片资料'}</summary>
               <PlayerIntro video={video}/>
             </details>
           : <PlayerIntro video={video}/>}
-      </section>
+      </section>}
 
       </div>
     </div>
@@ -3131,19 +3161,21 @@ export default function App() {
       if(!status.configured){setAuthenticated(false);if(mode==="gateway")setGatewayError("ImageFind 尚未初始化，请先开启直接 Web 入口设置回退密码。");return}
       try{
         const me=await api<{csrf?:string}>("/auth/me");if(me.csrf)setCsrf(me.csrf);
+        setAuthenticated(true);
         if(mode==="gateway"){
           const media=await api<{gateway_media_token:string}>("/auth/gateway/media-token",{method:"POST",body:"{}"});
           setGatewayMediaToken(media.gateway_media_token);
         }else setGatewayMediaToken("");
         setAuthenticated(true);
       }catch(reason){
+        if(![401,403].includes(Number((reason as {status?:number}).status))){setGatewayError((reason as Error).message);return}
         setCsrf("");setGatewayMediaToken("");
         if(mode!=="gateway"){setAuthenticated(false);return}
         setGatewaySession("");
         try{const value=await api<{csrf_token:string;gateway_session_token:string;gateway_media_token:string}>("/auth/gateway",{method:"POST",body:"{}"});setGatewaySession(value.gateway_session_token);setGatewayMediaToken(value.gateway_media_token);setCsrf(value.csrf_token);await api("/auth/me");setAuthenticated(true)}
         catch(gatewayReason){setGatewaySession("");setGatewayMediaToken("");setAuthenticated(false);setGatewayError((gatewayReason as Error).message||(reason as Error).message)}
       }
-    }catch(reason){setConfigured(false);setAuthenticated(false);setGatewayError((reason as Error).message)}
+    }catch(reason){setGatewayError((reason as Error).message)}
   },[]);
   const runResource=useCallback(async<T,>(key:AppResource,request:()=>Promise<T>,apply:(value:T)=>void,quiet=false)=>{
     if(!quiet)setLoadStatus(current=>{const prior=current[key];return {...current,[key]:{phase:prior.phase==="ready"?"ready":"loading",refreshing:prior.phase==="ready",error:undefined}}});
@@ -3287,17 +3319,17 @@ export default function App() {
     if(target==="library")window.dispatchEvent(new Event("imagefind-library-browse"));
     const current=window.history.state?.imagefindNavigation as AppHistoryState|undefined;
     if(current)window.history.replaceState({...window.history.state,imagefindNavigation:{...current,scrollY:scrollPosition()}},"");
-    if(target===pageRef.current&&!options.video&&!options.replace&&!options.collection){if(target==="home"&&homeBrowseKey){window.history.go(-Number(window.history.state?.imagefindDepth??1));return}scrollToPosition(0,"smooth");return}
+    if(target===pageRef.current&&!options.video&&!options.replace&&!options.collection&&!(target==="home"&&homeBrowseKey)){scrollToPosition(0,"smooth");return}
     const nextCollection=target==="series"?(options.collection||(pendingCollection.current?{mode:"detail",id:pendingCollection.current}:{mode:"index"})):undefined;
     pendingCollection.current=undefined;
     const state:AppHistoryState={kind:"page",page:target,scrollY:0,...(target==='player'?{playbackCollectionId:options.playbackCollectionId}:{}),...(options.video?{videoId:options.video.id,position:options.position}:{}),...(nextCollection?{collectionMode:nextCollection.mode,collectionId:nextCollection.id}:{})};
     const topLevel = target !== 'player' && !options.collection;
     const depth = Number(window.history.state?.imagefindDepth ?? (current?.page === 'home' ? 0 : 1));
-    if(topLevel && target === 'home' && depth > 0){window.history.go(-depth);return}
-    if(topLevel && depth > 1){pendingPrimary.current=state;window.history.go(1-depth);return}
-    const replacing = Boolean(options.replace || topLevel && depth === 1 || target === "player" && current?.page === "player");
-    window.history[replacing ? "replaceState" : "pushState"]({...window.history.state,imagefindPersonDetail:undefined,imagefindNavigation:state,imagefindDepth:replacing?depth:depth+1},"",`#/${target}`);
-    if(target!=="home"&&target!=="player"){setHomeBrowseKey(null);setHomeBrowseItems([])}
+    // Primary navigation stays in this authenticated document.
+
+    const replacing = Boolean(options.replace || topLevel || target === "player" && current?.page === "player");
+    window.history[replacing ? "replaceState" : "pushState"]({...window.history.state,imagefindPersonDetail:undefined,imagefindNavigation:state,imagefindDepth:topLevel?0:replacing?depth:depth+1},"",`#/${target}`);
+    if(target!=="player"){setHomeBrowseKey(null);setHomeBrowseItems([])}
     if(target!=="player")setCollectionRoute(nextCollection||{mode:"index"});
     if(pageRef.current!=="player")setPreviousPage(pageRef.current);setNotificationsOpen(false);setAccountOpen(false);setPage(target);scrollInstant();
   },[homeBrowseKey]);
@@ -3450,8 +3482,9 @@ export default function App() {
   function movePull(event:ReactTouchEvent<HTMLElement>){if(!pullGesture.current.active)return;const touch=event.touches[0];const dx=touch.clientX-pullGesture.current.x;const dy=touch.clientY-pullGesture.current.y;if(dy<=0||Math.abs(dx)>Math.abs(dy)){pullGesture.current.active=false;settlePull();return}event.preventDefault();const distance=Math.min(112,dy*.48);pullDistanceRef.current=distance;setPullDistance(distance);setPullPhase(distance>=72?"ready":"pulling")}
   async function endPull(){if(!pullGesture.current.active)return;pullGesture.current.active=false;if(pullDistanceRef.current<72){settlePull();return}pullDistanceRef.current=54;setPullDistance(54);setPullPhase("refreshing");try{await Promise.all([loadHome(true),loadVideos(true),loadCollections(true),loadProfile(true),loadUploads(true)]);toast("首页已刷新")}catch(reason){toast((reason as Error).message,"error")}finally{settlePull()}}
 
+  if(gatewayError&&!authenticated)return <div className="empty"><AlertCircle/><p>{gatewayError}</p><button className="secondary" onClick={()=>void check()}>重试连接</button></div>;
   if(configured===null)return <div className="splash"><span className="brand-symbol"/><Sparkles className="pulse"/></div>;
-  if(accessMode==="gateway"&&(!configured||gatewayError))return <GatewayAccessScreen message={gatewayError||"请使用飞牛管理员账号重新打开 ImageFind。"}/>;
+  if(accessMode==="gateway"&&!authenticated&&(!configured||gatewayError))return <GatewayAccessScreen message={gatewayError||"请使用飞牛管理员账号重新打开 ImageFind。"}/>;
   if(!configured||!authenticated)return <AuthScreen configured={Boolean(configured)} onReady={()=>{setConfigured(true);setAuthenticated(true)}}/>;
 
   // 侧栏分组 = 页眉 eyebrow 的唯一来源：有分组的页面渲染组名，没有分组的（设置/播放器/个人中心）不渲染 eyebrow。

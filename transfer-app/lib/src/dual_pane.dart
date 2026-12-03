@@ -1,4 +1,5 @@
 import 'media_deletion_dialog.dart';
+import 'file_preview.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import 'file_provider.dart';
@@ -95,9 +96,13 @@ class DualPaneBrowser extends StatefulWidget {
     required this.onDestinationChanged,
     required this.onCollectionOperation,
     this.onBackStateChanged,
+    this.previewPolicy = false,
+    this.previewNetwork = '',
     this.setupMessage = '尚未绑定媒体库，请先设置连接',
   });
   final TransferApi api;
+  final bool previewPolicy;
+  final String previewNetwork;
   final String sourceId;
   final PaneAction onTransfer;
   final Future<String> Function(Map<String, dynamic>)? onFileOperation;
@@ -1227,18 +1232,29 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 12,
                                     ),
-                                    child: Icon(
-                                      folder
-                                          ? Icons.folder_outlined
-                                          : row['kind'] == 'image'
-                                          ? Icons.image_outlined
-                                          : row['kind'] == 'archive'
-                                          ? Icons.folder_zip_outlined
-                                          : row['kind'] == 'video'
-                                          ? Icons.video_file_outlined
-                                          : Icons.insert_drive_file_outlined,
-                                      size: 24,
-                                    ),
+                                    child: folder
+                                        ? const Icon(
+                                            Icons.folder_outlined,
+                                            size: 24,
+                                          )
+                                        : FilePreview(
+                                            key: ValueKey(
+                                              '${widget.api.root}:${widget.previewPolicy}:${widget.previewNetwork}:${p.location}:${row['uri'] ?? row['path'] ?? row['id']}:${row['modified']}',
+                                            ),
+                                            api: widget.api,
+                                            location: p.location,
+                                            row: row,
+                                            fallback: folder
+                                                ? Icons.folder_outlined
+                                                : row['kind'] == 'image'
+                                                ? Icons.image_outlined
+                                                : row['kind'] == 'archive'
+                                                ? Icons.folder_zip_outlined
+                                                : row['kind'] == 'video'
+                                                ? Icons.video_file_outlined
+                                                : Icons
+                                                      .insert_drive_file_outlined,
+                                          ),
                                   ),
                                 const SizedBox(width: 6),
                                 Expanded(
@@ -1377,23 +1393,59 @@ class DualPaneBrowserState extends State<DualPaneBrowser> {
             ),
           ),
         if (clipboardSource != null)
-          SafeArea(top: false, child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('${clipboardCut ? '移动' : '复制'} ${selectionSummary(clipboardRows)}',
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleSmall),
-              Text('来源：${clipboardSource!['path_label'] == null || clipboardSource!['path_label'] == '' ? clipboardSource!['label'] : clipboardSource!['path_label']}', maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text('目标：${source.pathLabel.isEmpty ? source.label : source.pathLabel}', maxLines: 1, overflow: TextOverflow.ellipsis),
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                IconButton(tooltip: '取消粘贴', icon: const Icon(Icons.close),
-                  onPressed: () => setState(() { clipboardSource = null; clipboardRows = []; })),
-                IconButton(tooltip: expanded ? '展开来源与目标' : '收起来源',
-                  icon: Icon(expanded ? Icons.vertical_split_outlined : Icons.view_agenda_outlined),
-                  onPressed: () => repaint(() => expanded = !expanded)),
-                FilledButton(onPressed: working ? null : paste, child: const Text('粘贴')),
-              ]),
-            ]),
-          )),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${clipboardCut ? '移动' : '复制'} ${selectionSummary(clipboardRows)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(
+                    '来源：${clipboardSource!['path_label'] == null || clipboardSource!['path_label'] == '' ? clipboardSource!['label'] : clipboardSource!['path_label']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '目标：${source.pathLabel.isEmpty ? source.label : source.pathLabel}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        tooltip: '取消粘贴',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          clipboardSource = null;
+                          clipboardRows = [];
+                        }),
+                      ),
+                      IconButton(
+                        tooltip: expanded ? '展开来源与目标' : '收起来源',
+                        icon: Icon(
+                          expanded
+                              ? Icons.vertical_split_outlined
+                              : Icons.view_agenda_outlined,
+                        ),
+                        onPressed: () => repaint(() => expanded = !expanded),
+                      ),
+                      FilledButton(
+                        onPressed: working ? null : paste,
+                        child: const Text('粘贴'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
       ],
     );
   }

@@ -68,9 +68,14 @@ test('direct failure stays direct until the user explicitly changes route',async
  page.on('request',r=>{if(/\/api\/v1\/(?:videos\/[^/]+\/(?:stream|download|playback-sessions)|previews\/)/.test(r.url()))forbidden.push(r.url())});
  await page.route('**/api/v1/videos/*/direct-access',route=>route.fulfill({status:409,json:{detail:'此来源不支持直连'}}));
  await page.goto('/');await page.locator('.video-card:visible').first().click();
- await expect(page.locator('.direct-playback-error')).toContainText('此来源不支持直连');expect(forbidden).toEqual([]);
- await page.locator('.direct-playback-error').getByRole('button',{name:'切换服务端中转'}).click();
- await expect(page.locator('.player-route')).toHaveText('中转');
+ await expect(page.locator('.player-center-status.error')).toBeVisible();expect(forbidden).toEqual([]);
+ await page.getByRole('button',{name:'更多播放设置',exact:true}).click();
+ await page.getByRole('button',{name:'播放信息',exact:true}).click();
+ await expect(page.getByRole('region',{name:'视频与播放信息'})).toContainText('此来源不支持直连');
+ await page.getByRole('button',{name:'关闭视频信息',exact:true}).click();
+ await page.getByRole('button',{name:'播放线路',exact:true}).click();
+ await page.getByRole('menuitemradio',{name:'服务端中转',exact:true}).click();
+ await expect(page.locator('.player-route')).toHaveAttribute('title','服务端中转');
 });
 
 test('encrypted original video plays and seeks without proxy or transcoding',async({page})=>{

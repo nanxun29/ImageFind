@@ -311,6 +311,7 @@ class _PlayerSurfaceState extends State<PlayerSurface>
             for (final entry in [
               ('speed', '播放速度'),
               ('picture', '画面设置'),
+              ('information', '播放信息'),
               if (widget.onQuality != null) ('quality', '画质'),
             ])
               ListTile(
@@ -329,6 +330,8 @@ class _PlayerSurfaceState extends State<PlayerSurface>
     );
     if (!mounted) return;
     switch (choice) {
+      case 'information':
+        setState(() => _informationOpen = true);
       case 'speed':
         await _speed();
       case 'picture':
@@ -906,13 +909,11 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                               ),
                             ),
                           ),
-                          _button(Icons.info_outline, '播放信息', () {
-                            _hide?.cancel();
-                            setState(
-                              () => _informationOpen = !_informationOpen,
-                            );
-                            if (!_informationOpen) _armHide();
-                          }),
+                          _button(
+                            Icons.more_horiz,
+                            '更多播放设置',
+                            () => unawaited(_settings()),
+                          ),
                         ],
                       ),
                     ),
@@ -948,6 +949,25 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${formatDuration(position.round())} / ${duration > 0 ? formatDuration(duration) : "--:--"}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    if (widget.fullscreen)
+                                      _button(
+                                        Icons.screen_rotation,
+                                        '横屏 / 竖屏',
+                                        () => widget.onOrientation?.call(),
+                                      ),
+                                  ],
+                                ),
                                 SizedBox(
                                   height: 28,
                                   child: Slider(
@@ -982,13 +1002,14 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                                 ),
                                 Row(
                                   children: [
-                                    IconButton(
-                                      tooltip: '上一集',
-                                      onPressed: widget.onPrevious,
-                                      color: Colors.white,
-                                      disabledColor: Colors.white38,
-                                      icon: const Icon(Icons.skip_previous),
-                                    ),
+                                    if (widget.collectionPlayback ||
+                                        widget.onPrevious != null)
+                                      IconButton(
+                                        tooltip: '上一集',
+                                        onPressed: widget.onPrevious,
+                                        color: Colors.white,
+                                        icon: const Icon(Icons.skip_previous),
+                                      ),
                                     StreamBuilder<bool>(
                                       stream: widget.player.stream.playing,
                                       initialData: widget.player.state.playing,
@@ -1002,30 +1023,37 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                                         ),
                                       ),
                                     ),
-                                    IconButton(
-                                      tooltip: '下一集',
-                                      onPressed: widget.onNext,
-                                      color: Colors.white,
-                                      disabledColor: Colors.white38,
-                                      icon: const Icon(Icons.skip_next),
+                                    if (widget.collectionPlayback ||
+                                        widget.onNext != null)
+                                      IconButton(
+                                        tooltip: '下一集',
+                                        onPressed: widget.onNext,
+                                        color: Colors.white,
+                                        icon: const Icon(Icons.skip_next),
+                                      ),
+                                    const Spacer(),
+                                    _button(
+                                      Icons.playlist_play,
+                                      '播放队列',
+                                      () => widget.onQueue?.call(),
                                     ),
-                                    Expanded(
-                                      child: Text(
-                                        '${formatDuration(position.round())} / ${duration > 0 ? formatDuration(duration) : "--:--"}',
-                                        maxLines: 1,
-                                        textAlign: TextAlign.right,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12,
+                                    if (viewport.maxWidth >= 384)
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          fixedSize: const Size(48, 48),
+                                          minimumSize: const Size(48, 48),
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                        onPressed: () => unawaited(_speed()),
+                                        child: FittedBox(
+                                          child: Text(
+                                            '${widget.player.state.rate}×',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                            ),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
                                     Tooltip(
                                       message: '播放线路：${widget.routeLabel}',
                                       child: IconButton(
@@ -1045,29 +1073,12 @@ class _PlayerSurfaceState extends State<PlayerSurface>
                                         ),
                                       ),
                                     ),
-                                    IconButton(
-                                      tooltip: '播放队列',
-                                      onPressed: widget.onQueue,
-                                      color: Colors.white,
-                                      icon: const Icon(Icons.playlist_play),
-                                    ),
-                                    IconButton(
-                                      tooltip: '横屏 / 竖屏',
-                                      onPressed: widget.onOrientation,
-                                      color: Colors.white,
-                                      icon: const Icon(Icons.screen_rotation),
-                                    ),
                                     _button(
                                       widget.fullscreen
                                           ? Icons.fullscreen_exit
                                           : Icons.fullscreen,
                                       widget.fullscreen ? '退出全屏' : '全屏',
                                       widget.onFullscreen,
-                                    ),
-                                    _button(
-                                      Icons.tune,
-                                      '播放设置',
-                                      () => unawaited(_settings()),
                                     ),
                                   ],
                                 ),
@@ -1086,7 +1097,7 @@ class _PlayerSurfaceState extends State<PlayerSurface>
               !_locked &&
               (_zoom > 1.01 || _panX != 0 || _panY != 0))
             Positioned(
-              bottom: 164,
+              bottom: widget.fullscreen ? 156 : 120,
               left: 0,
               right: 0,
               child: Center(

@@ -18,6 +18,59 @@ void main() {
         .setMockMethodCallHandler(workerChannel, (_) async => null);
   });
   tearDown(() => store.close());
+  test(
+    'successful retry reawakens partial parent without committing its move',
+    () {
+      store.put({
+        'id': 'batch',
+        'kind': 'file',
+        'status': 'partial_failed',
+        'move': true,
+        'error': 'old failure',
+        'failed_children': 1,
+      });
+      store.put({
+        'id': 'child',
+        'file_parent': 'batch',
+        'status': 'registered',
+        'organization_status': 'completed',
+      });
+      worker.reconcileParents();
+      final parent = store.get('batch')!;
+      expect(parent['status'], 'queued');
+      expect(parent['failed_children'], 0);
+      expect(parent.containsKey('error'), false);
+      expect(parent['file_group_completed'], isNot(true));
+      for (final state in ['paused', 'cancelled', 'deleting']) {
+        store.put({...parent, 'status': state});
+        worker.reconcileParents();
+        expect(store.get('batch')!['status'], state);
+      }
+    },
+  );
+  test(
+    'partial group history cannot clear while children run or await registration',
+    () {
+      store.put({'id': 'batch', 'kind': 'file', 'status': 'partial_failed'});
+      store.put({'id': 'bad', 'file_parent': 'batch', 'status': 'failed'});
+      store.put({
+        'id': 'good',
+        'file_parent': 'batch',
+        'status': 'registered',
+        'organization_status': 'pending',
+      });
+      expect(worker.clearableHistoryGroup(store.get('batch')!), false);
+      store.put({
+        'id': 'good',
+        'file_parent': 'batch',
+        'status': 'registered',
+        'organization_status': 'completed',
+      });
+      expect(worker.clearableHistoryGroup(store.get('batch')!), true);
+      store.put({'id': 'good', 'file_parent': 'batch', 'status': 'uploading'});
+      expect(worker.clearableHistoryGroup(store.get('batch')!), false);
+    },
+  );
   Map<String, dynamic> row(String id, String status, {String kind = 'local'}) =>
       {
         'id': id,

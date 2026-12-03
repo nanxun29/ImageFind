@@ -10,7 +10,7 @@ for(const width of [390,1024,1440])for(const portrait of [false,true])test(`rota
  await expect(stage).toHaveCSS('aspect-ratio','16 / 9');
  await video.evaluate(v=>v.pause());
  await expect.poll(async()=>stage.evaluate(el=>{const r=el.getBoundingClientRect();return r.width/r.height})).toBeCloseTo(16/9,2);
- if(width<=720)await page.getByRole('button',{name:'更多播放设置',exact:true}).click();
+ await page.getByRole('button',{name:'更多播放设置',exact:true}).click();
  await page.getByRole('button',{name:'画面设置',exact:true}).click();
  const panel=page.getByRole('dialog',{name:'画面设置',exact:true});
  for(let turn=0;turn<4;turn++){
@@ -26,7 +26,7 @@ for(const width of [390,1024,1440])for(const portrait of [false,true])test(`rota
  await panel.locator('.player-options-body').evaluate(el=>el.scrollTop=0);
  if(process.env.CAPTURE_UI)await page.screenshot({path:`../dist/rotation-layout/player-${width}-${portrait?'portrait':'landscape'}.png`});
  await panel.getByRole('button',{name:'关闭播放设置',exact:true}).click();await expect(panel).toHaveCount(0);
- await page.getByRole('button',{name:'更多：视频与播放信息',exact:true}).click();
+ await page.getByRole('button',{name:'更多播放设置',exact:true}).click();await page.getByRole('button',{name:'播放信息',exact:true}).click();
  await expect(page.getByRole('region',{name:'视频与播放信息'})).toBeVisible();
  await page.getByRole('button',{name:'关闭视频信息'}).click();
  const fullscreen=page.getByRole('button',{name:'全屏',exact:true});

@@ -20,9 +20,14 @@ class TransferCover extends StatefulWidget {
     this.localPath,
     this.uploadId,
     this.taskKey,
+    this.masked = false,
+    this.offlineOnly = false,
+    this.resolveLocalPath,
   });
   final ImageFindApi api;
+  final bool masked, offlineOnly;
   final String? url, videoId, localPath, uploadId, taskKey;
+  final Future<String?> Function()? resolveLocalPath;
   @override
   State<TransferCover> createState() => _TransferCoverState();
 }
@@ -48,7 +53,9 @@ class _TransferCoverState extends State<TransferCover> {
   @override
   void didUpdateWidget(TransferCover old) {
     super.didUpdateWidget(old);
-    if (old.url != widget.url ||
+    if (old.masked != widget.masked ||
+        old.offlineOnly != widget.offlineOnly ||
+        old.url != widget.url ||
         old.localPath != widget.localPath ||
         old.videoId != widget.videoId ||
         old.api != widget.api ||
@@ -58,10 +65,15 @@ class _TransferCoverState extends State<TransferCover> {
   }
 
   void _load() {
+    _retry?.cancel();
+    if (widget.masked) {
+      _image = Future.value(null);
+      return;
+    }
     final id = sha256
         .convert(
           utf8.encode(
-            '${widget.api.serverRoot}|${widget.videoId}|${widget.url}|${widget.localPath}|${widget.uploadId}|${widget.taskKey}',
+            '${widget.offlineOnly}|${widget.api.serverRoot}|${widget.videoId}|${widget.url}|${widget.localPath}|${widget.uploadId}|${widget.taskKey}',
           ),
         )
         .toString();
@@ -96,17 +108,19 @@ class _TransferCoverState extends State<TransferCover> {
       final target = File('${cache.path}/$id.jpg');
       if (await target.exists()) return target;
       Uint8List? bytes;
-      final local = widget.localPath;
+      final local = widget.localPath ?? await widget.resolveLocalPath?.call();
       if (local != null &&
           local.isNotEmpty &&
           (Platform.isAndroid || Platform.isIOS)) {
         try {
           bytes = await _channel.invokeMethod<Uint8List>('extract', {
-            'path': local,
+            'path': Uri.tryParse(local)?.scheme == 'file'
+                ? Uri.parse(local).toFilePath()
+                : local,
           });
         } catch (_) {}
       }
-      if (bytes == null) {
+      if (bytes == null && !widget.offlineOnly) {
         var url = widget.url;
         if ((url == null || url.isEmpty) &&
             widget.videoId?.isNotEmpty == true) {
@@ -155,7 +169,7 @@ class _TransferCoverState extends State<TransferCover> {
           future: _image,
           builder: (context, snapshot) {
             final file = snapshot.data;
-            if (file != null)
+            if (!widget.masked && file != null)
               return Image.file(
                 file,
                 fit: BoxFit.cover,

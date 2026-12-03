@@ -1831,7 +1831,8 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                     context.push('/manage/jobs');
                   },
                 ),
-                if (row.videoId?.isNotEmpty == true)
+                if (row.videoId?.isNotEmpty == true ||
+                    row.localPath?.isNotEmpty == true)
                   AppListTile(
                     icon: Icons.play_circle_outline_rounded,
                     title: row.deduplicated ? '打开已有视频' : '打开视频',
@@ -1906,8 +1907,42 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
       ),
     );
     if (action == null || !mounted) return;
-    if (action == 'open_video' && row.videoId?.isNotEmpty == true) {
-      context.push('/player/${row.videoId}');
+    if (action == 'open_video') {
+      final sources = <String, String>{};
+      final queue = _visibleUploads
+          .where(
+            (r) =>
+                r.videoId?.isNotEmpty == true ||
+                (r.localPath?.isNotEmpty ?? false),
+          )
+          .map((r) {
+            final id = r.videoId?.isNotEmpty == true
+                ? r.videoId!
+                : 'upload:${r.key}';
+            if (r.localPath?.isNotEmpty == true) sources[id] = r.localPath!;
+            return VideoRecord(
+              id: id,
+              title: r.title.isEmpty ? r.filename : r.title,
+              durationMs: 0,
+              thumbnailUrl: r.thumbnailUrl,
+            );
+          })
+          .toList();
+      final id = row.videoId?.isNotEmpty == true
+          ? row.videoId!
+          : 'upload:${row.key}';
+      final video =
+          queue.where((r) => r.id == id).firstOrNull ??
+          VideoRecord(id: id, title: row.filename, durationMs: 0);
+      context.push(
+        '/player/${Uri.encodeComponent(video.id)}',
+        extra: PlaybackListEntry(
+          video,
+          queue,
+          origin: 'uploads',
+          localSources: sources,
+        ),
+      );
       return;
     }
     if (action == 'reselect') {
@@ -2560,12 +2595,38 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
   }
 
   void _playOffline(Map<String, dynamic> row) {
-    final video = VideoRecord(
-      id: '${row['video_id']}',
-      title: '${row['name'] ?? '离线视频'}',
-      durationMs: 0,
+    final items = _visibleDownloads
+        .where((r) => r['local_path'] is String && r['video_id'] != null)
+        .toList();
+    final queue = items
+        .map(
+          (r) => VideoRecord(
+            id: '${r['video_id']}',
+            title: '${r['name'] ?? '离线视频'}',
+            durationMs: 0,
+            thumbnailUrl: r['thumbnail_url'] as String?,
+          ),
+        )
+        .toList();
+    final video =
+        queue.where((v) => v.id == '${row['video_id']}').firstOrNull ??
+        VideoRecord(
+          id: '${row['video_id']}',
+          title: '${row['name'] ?? '离线视频'}',
+          durationMs: 0,
+        );
+    context.push(
+      '/offline/player/${Uri.encodeComponent(video.id)}',
+      extra: PlaybackListEntry(
+        video,
+        queue,
+        origin: 'downloads',
+        localSources: {
+          for (final item in items)
+            '${item['video_id']}': '${item['local_path']}',
+        },
+      ),
     );
-    context.push('/player/${video.id}', extra: video);
   }
 }
 

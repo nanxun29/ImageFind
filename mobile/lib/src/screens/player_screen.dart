@@ -1,3 +1,4 @@
+import '../transfer_cover.dart';
 import '../seek_coordinator.dart';
 import '../playback_preferences.dart';
 import '../playback_preparation.dart';
@@ -40,6 +41,8 @@ class PlayerScreen extends ConsumerStatefulWidget {
     required this.videoId,
     this.initialVideo,
     this.queue = const [],
+    this.localSources = const {},
+    this.queueOrigin = 'single',
     this.startMs,
     this.collectionId,
     this.collectionLevel = false,
@@ -52,6 +55,8 @@ class PlayerScreen extends ConsumerStatefulWidget {
   final String videoId;
   final VideoRecord? initialVideo;
   final List<VideoRecord> queue;
+  final Map<String, String> localSources;
+  final String queueOrigin;
   final int? startMs;
   final String? collectionId;
   final bool collectionLevel, collectionDescending;
@@ -125,6 +130,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   Future<void> _orientFullscreen() async {
+    if (!mounted) return;
     await SystemChrome.setPreferredOrientations(
       !_fullscreen
           ? DeviceOrientation.values
@@ -205,14 +211,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           ).showSnackBar(const SnackBar(content: Text('离线存储暂不可用，正在尝试在线播放')));
         }
       }
+      final providedPath = widget.localSources[_videoId];
+      final hasProvided =
+          providedPath != null &&
+          (providedPath.startsWith('content://') ||
+              await File(
+                Uri.tryParse(providedPath)?.scheme == 'file'
+                    ? Uri.parse(providedPath).toFilePath()
+                    : providedPath,
+              ).exists());
       final useOffline =
+          hasProvided ||
           offline?.status == 'completed' &&
-          offline != null &&
-          await File(
-            Uri.tryParse(offline.localPath)?.scheme == 'file'
-                ? Uri.parse(offline.localPath).toFilePath()
-                : offline.localPath,
-          ).exists();
+              offline != null &&
+              await File(
+                Uri.tryParse(offline.localPath)?.scheme == 'file'
+                    ? Uri.parse(offline.localPath).toFilePath()
+                    : offline.localPath,
+              ).exists();
       if (!mounted) return;
       if (widget.offlineOnly && !useOffline) {
         throw StateError('本机缓存不可用，请联网后重新下载');
@@ -237,6 +253,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           rethrow;
         }
       }
+      if (!useOffline &&
+          widget.collectionId == null &&
+          !{'uploads', 'downloads'}.contains(widget.queueOrigin) &&
+          widget.queue.length <= 1 &&
+          _video?.collectionId != null)
+        unawaited(_loadEpisodes());
       if (!mounted) return;
       Map<String, dynamic>? cachedProgress, pendingProgress;
       if (api.offlineNamespace != null) {
@@ -308,9 +330,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       );
       final start = Duration(milliseconds: resumeMs);
       if (useOffline) {
-        final path = Uri.tryParse(offline.localPath)?.scheme == 'file'
-            ? Uri.parse(offline.localPath).toFilePath()
-            : offline.localPath;
+        final localPath = hasProvided ? providedPath : offline!.localPath;
+        final path = Uri.tryParse(localPath)?.scheme == 'file'
+            ? Uri.parse(localPath).toFilePath()
+            : localPath;
         // Legacy downloads may have no cached duration. Probe before restoring.
         await _openMedia(
           Media(path, start: _video!.durationMs > 0 ? start : Duration.zero),
@@ -354,7 +377,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           final page = await ref
               .read(apiProvider)
               .getMap(
-                'collections/${widget.collectionId}/directory',
+                'collections/${widget.collectionId ?? _video?.collectionId}/directory',
                 query: {
                   'parent_id': widget.collectionParentId?.isNotEmpty == true
                       ? widget.collectionParentId
@@ -392,7 +415,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             .videosPage(
               cursor: cursor,
               query: {
-                'collection_id': widget.collectionId,
+                'collection_id': widget.collectionId ?? _video?.collectionId,
                 'sort': 'collection',
               },
             );
@@ -425,7 +448,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _preparation.cancel();
     _prepareTimer?.cancel();
     try {
-      if (_offlinePlayback) {
+      if (widget.offlineOnly && !widget.localSources.containsKey(video.id)) {
         final local = await ref
             .read(offlineDatabaseProvider)
             .downloadFor(video.id);
@@ -513,14 +536,39 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final scroll = ScrollController(
       initialScrollOffset: (index * 72.0 - 72).clamp(0, double.infinity),
     );
-    return showAppBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      builder: (sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * .65,
+    final sidePanel =
+        _fullscreen &&
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    Future<void> present(WidgetBuilder builder) => sidePanel
+        ? showDialog<void>(
+            context: context,
+            builder: (dialogContext) => Align(
+              alignment: Alignment.centerRight,
+              child: SizedBox(
+                width: MediaQuery.sizeOf(
+                  dialogContext,
+                ).width.clamp(0, 420).toDouble(),
+                child: Material(child: builder(dialogContext)),
+              ),
+            ),
+          )
+        : showAppBottomSheet<void>(
+            context: context,
+            useSafeArea: true,
+            builder: builder,
+          );
+    return present(
+      (sheetContext) => SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * (sidePanel ? 1 : .65),
         child: Column(
           children: [
-            const ListTile(title: Text('播放队列')),
+            ListTile(
+              title: Text(switch (widget.queueOrigin) {
+                'uploads' => '上传队列',
+                'downloads' => '下载队列',
+                _ => '播放队列',
+              }),
+            ),
             Expanded(
               child: ListView.builder(
                 controller: scroll,
@@ -529,10 +577,23 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 itemBuilder: (_, i) {
                   final item = items[i];
                   return ListTile(
-                    leading: Icon(
-                      item.id == _videoId
-                          ? Icons.equalizer
-                          : Icons.play_arrow_outlined,
+                    leading: SizedBox(
+                      width: 64,
+                      height: 40,
+                      child: TransferCover(
+                        api: ref.read(apiProvider),
+                        videoId: item.id.startsWith('upload:') ? null : item.id,
+                        url: item.thumbnailUrl,
+                        localPath: widget.localSources[item.id],
+                        resolveLocalPath: () async =>
+                            (await ref
+                                    .read(offlineDatabaseProvider)
+                                    .downloadFor(item.id))
+                                ?.localPath,
+                        masked:
+                            ref.watch(maskCoversProvider).valueOrNull ?? true,
+                        offlineOnly: _offlinePlayback,
+                      ),
                     ),
                     selected: item.id == _videoId,
                     title: Text(
@@ -557,12 +618,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     ).whenComplete(scroll.dispose);
   }
 
-  Future<void> _toggleOrientation() async {
-    _orientationLandscape =
-        !(MediaQuery.orientationOf(context) == Orientation.landscape);
-    if (!_fullscreen) await _toggleFullscreen();
-    await _orientFullscreen();
-  }
+  Future<void> _orientationChange = Future.value();
+  Future<void> _toggleOrientation() => _orientationChange = _orientationChange
+      .catchError((_) {})
+      .then((_) async {
+        if (!mounted) return;
+        _orientationLandscape =
+            !(_orientationLandscape ?? (_displayAspect >= 1));
+        if (!_fullscreen)
+          await _setFullscreen(true);
+        else
+          await _orientFullscreen();
+      });
 
   Stopwatch? _seekRecoveryWatch;
   LatestSeekCoordinator? _seekCoordinator;
@@ -952,8 +1019,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
   }
 
-  Future<void> _toggleFullscreen() async {
-    final next = !_fullscreen;
+  Future<void> _toggleFullscreen() => _orientationChange = _orientationChange
+      .catchError((_) {})
+      .then((_) async {
+        if (mounted) await _setFullscreen(!_fullscreen);
+      });
+
+  Future<void> _setFullscreen(bool next) async {
     setState(() => _fullscreen = next);
     await SystemChrome.setEnabledSystemUIMode(
       next ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
@@ -1915,49 +1987,44 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              if (_fullscreen) return player;
-              final details = SingleChildScrollView(child: detail);
-              if (constraints.maxWidth >= 840) {
-                return Row(
-                  children: [
-                    Expanded(
-                      flex: 6,
-                      child: Center(
-                        child: LayoutBuilder(
-                          builder: (context, pane) {
-                            final height = (pane.maxWidth / _displayAspect)
-                                .clamp(0.0, pane.maxHeight);
-                            return SizedBox(
-                              height: height,
-                              width: (height * _displayAspect).clamp(
-                                pane.maxWidth < 280 ? pane.maxWidth : 280.0,
-                                pane.maxWidth,
-                              ),
-                              child: player,
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                    Expanded(flex: 5, child: details),
-                  ],
-                );
-              }
-              final aspect = _displayAspect;
-              final height = (constraints.maxWidth / aspect).clamp(
-                0.0,
-                constraints.maxHeight * .6,
-              );
-              return Column(
+              final wide = constraints.maxWidth >= 840;
+              final width = _fullscreen || !wide
+                  ? constraints.maxWidth
+                  : constraints.maxWidth * 6 / 11;
+              final height = _fullscreen
+                  ? constraints.maxHeight
+                  : (width / _displayAspect).clamp(
+                      0.0,
+                      wide ? constraints.maxHeight : constraints.maxHeight * .6,
+                    );
+              // Stable parentage keeps the native video output attached.
+              return Stack(
+                fit: StackFit.expand,
                 children: [
-                  Center(
-                    child: SizedBox(
-                      height: height,
-                      width: constraints.maxWidth,
-                      child: player,
-                    ),
+                  Positioned(
+                    left: 0,
+                    top: !_fullscreen && wide
+                        ? (constraints.maxHeight - height) / 2
+                        : 0,
+                    width: width,
+                    height: height,
+                    child: player,
                   ),
-                  Expanded(child: details),
+                  if (!_fullscreen)
+                    Positioned(
+                      left: wide ? width : 0,
+                      top: wide ? 0 : height,
+                      width: wide
+                          ? constraints.maxWidth - width
+                          : constraints.maxWidth,
+                      height: wide
+                          ? constraints.maxHeight
+                          : (constraints.maxHeight - height).clamp(
+                              0.0,
+                              double.infinity,
+                            ),
+                      child: SingleChildScrollView(child: detail),
+                    ),
                 ],
               );
             },

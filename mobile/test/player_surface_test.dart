@@ -93,7 +93,7 @@ void main() {
       );
       expect(find.byTooltip('还原画面'), findsNothing);
       await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
     },
   );
   testWidgets(
@@ -317,7 +317,7 @@ void main() {
       expect(bounds.contains(play.center), isTrue);
       await tester.tap(find.byTooltip('全屏'));
       expect(full, isTrue);
-      await tester.tap(find.byTooltip('播放设置'));
+      await tester.tap(find.byTooltip('更多播放设置'));
       await tester.pumpAndSettle();
       expect(find.text('画面设置'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -430,8 +430,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 150));
       expect(find.text('正在缓冲'), findsOneWidget);
       expect(find.text('缓冲 99%'), findsNothing);
-      await tester.tap(find.byTooltip('播放信息'));
+      await tester.tap(find.byTooltip('更多播放设置'));
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.text('播放信息'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('视频与播放信息'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
       expect(tester.takeException(), isNull);
@@ -523,7 +527,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(route, 'proxy');
       expect(find.text('1:30 / 2:00'), findsOneWidget);
-      await tester.tap(find.byTooltip('播放设置'));
+      await tester.tap(find.byTooltip('更多播放设置'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('画质'));
       await tester.pumpAndSettle();
@@ -533,7 +537,7 @@ void main() {
       tester.widget<Slider>(find.byType(Slider).first).onChangeEnd!(110000);
       await tester.pump();
       expect(seek, const Duration(seconds: 110));
-      await tester.tap(find.byTooltip('播放信息'));
+      await tester.tap(find.byTooltip('更多播放设置'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('画面设置'));
       await tester.tap(find.text('画面设置'));

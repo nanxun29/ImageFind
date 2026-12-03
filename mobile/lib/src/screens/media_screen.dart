@@ -13,6 +13,8 @@ class MediaScreen extends ConsumerStatefulWidget {
     required this.videoId,
     this.initialVideo,
     this.queue = const [],
+    this.localSources = const {},
+    this.queueOrigin = 'single',
     this.startMs,
     this.collectionId,
     this.collectionLevel = false,
@@ -23,6 +25,8 @@ class MediaScreen extends ConsumerStatefulWidget {
   final String videoId;
   final VideoRecord? initialVideo;
   final List<VideoRecord> queue;
+  final Map<String, String> localSources;
+  final String queueOrigin;
   final int? startMs;
   final String? collectionId;
   final bool collectionLevel, collectionDescending;
@@ -42,6 +46,9 @@ class _MediaScreenState extends ConsumerState<MediaScreen> {
 
   Future<VideoRecord> _resolve() async {
     final api = ref.read(apiProvider);
+    if (widget.localSources.containsKey(widget.videoId) &&
+        widget.initialVideo != null)
+      return widget.initialVideo!;
     if (widget.initialVideo?.isImage == true) return widget.initialVideo!;
     if (api.isConfigured) {
       try {
@@ -88,6 +95,8 @@ class _MediaScreenState extends ConsumerState<MediaScreen> {
         return PlayerScreen(
           videoId: widget.videoId,
           initialVideo: record,
+          localSources: widget.localSources,
+          queueOrigin: widget.queueOrigin,
           queue: widget.queue.where((item) => !item.isImage).toList(),
           startMs: widget.startMs,
           collectionId: widget.collectionId,

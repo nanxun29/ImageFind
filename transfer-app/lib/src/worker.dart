@@ -449,18 +449,26 @@ class TransferWorker {
           }
         }
       }
-      if (action == 'retryFailed') {
-        final id = args['key'];
+      if (action == 'retryFailed' || action == 'retryFailedAll') {
+        final keys =
+            (args['keys'] as List?)?.whereType<String>().toSet() ??
+            {if (args['key'] is String) args['key'] as String};
+        final all = action == 'retryFailedAll' && args['keys'] == null;
         for (final row in store.all().where(
           (r) =>
-              r['id'] == id ||
-              r['file_parent'] == id ||
-              r['archive_parent'] == id,
+              all ||
+              keys.contains(r['id']) ||
+              keys.contains(r['file_parent']) ||
+              keys.contains(r['archive_parent']),
         )) {
+          if (row['cleanup_local_failed'] == true) continue;
           if (row['status'] == 'failed')
             await resumeTask('${row['id']}', retryFailed: true);
-          if (row['status'] == 'partial_failed') {
+          if (row['status'] == 'partial_failed' &&
+              ownershipIssue(row) == null) {
             row['status'] = 'queued';
+            row.remove('error');
+            row.remove('retry_at');
             store.put(row);
           }
         }
@@ -502,14 +510,33 @@ class TransferWorker {
           store.put(row);
         }
       } else if (action == 'clearHistory' || action == 'deleteTasks') {
+        reconcileParents();
         var cleared = 0;
         final failed = <String>[];
-        for (final id
-            in (args['keys'] as List? ?? []).whereType<String>().toSet()) {
+        final scope = args['scope'] as String?;
+        final keys =
+            args['keys'] as List? ??
+            (scope == null
+                ? []
+                : store
+                      .all()
+                      .where(
+                        (r) =>
+                            r['file_parent'] == null &&
+                            r['archive_parent'] == null,
+                      )
+                      .map((r) => r['id'])
+                      .toList());
+        for (final id in keys.whereType<String>().toSet()) {
           final row = store.get(id);
           if (row == null) continue;
-          if (action == 'clearHistory' && !clearableTransferHistory(row))
+          if (scope == 'success' &&
+              !successfulTransferStates.contains(row['status']))
             continue;
+          if (scope == 'failed' &&
+              !{'failed', 'partial_failed'}.contains(row['status']))
+            continue;
+          if (action == 'clearHistory' && !clearableHistoryGroup(row)) continue;
           row['delete_local'] =
               action == 'deleteTasks' && args['delete_local'] == true;
           try {
@@ -697,6 +724,7 @@ class TransferWorker {
     ticking = true;
     try {
       await migrateCleanup();
+      reconcileParents();
       for (final row in store.all().reversed) {
         if (!pendingTask(row) || running.containsKey(row['id'])) continue;
         if (!fileImportChildRunnable(row)) continue;
@@ -815,6 +843,7 @@ class TransferWorker {
   }
 
   Future<void> publish() async {
+    reconcileParents();
     if (closed) return;
     final rows = store.all();
     final pending = rows.where((r) => owned(r) && pendingTask(r)).toList();
@@ -860,6 +889,7 @@ class TransferWorker {
       'totalProgress': summarizeTransfers(current),
       'parallelFiles': parallelFiles,
       'networkEpoch': epoch,
+      'previewNetwork': '$connected:$wifi:$visible',
       'active': running.length,
       'maintenanceActive': maintenanceActive ? 1 : 0,
       'runnable': pending.where((r) => blocked(r) == null).length,
@@ -873,6 +903,68 @@ class TransferWorker {
       'uploadProgress': summary('upload'),
       'downloadProgress': summary('download'),
     });
+  }
+
+  /// Reawaken coordinators after a child succeeds or is retried. The coordinator
+  /// still owns commit/move verification; aggregation must never delete sources.
+  void reconcileParents() {
+    final rows = store.all();
+    final groups = <String, List<Map<String, dynamic>>>{};
+    for (final child in rows) {
+      final parent = child['file_parent'] ?? child['archive_parent'];
+      if (parent is String) (groups[parent] ??= []).add(child);
+    }
+    for (final parent in rows) {
+      final children = groups[parent['id']];
+      if (children == null ||
+          children.isEmpty ||
+          parent['status'] == 'deleting')
+        continue;
+      final failed = children
+          .where(
+            (c) => c['status'] == 'failed' || c['status'] == 'partial_failed',
+          )
+          .length;
+      var changed = parent['failed_children'] != failed;
+      parent['failed_children'] = failed;
+      if (parent['status'] == 'partial_failed' &&
+          failed == 0 &&
+          !children.any((c) => c['status'] == 'cancelled')) {
+        parent['status'] = 'queued';
+        parent.remove('retry_at');
+        parent.remove('error');
+        changed = true;
+      }
+      if (successfulTransferStates.contains(parent['status']) && failed == 0) {
+        changed = changed || parent.containsKey('error');
+        clearSuccessfulTransferError(parent);
+      }
+      if (changed) store.put(parent);
+    }
+  }
+
+  bool clearableHistoryGroup(Map<String, dynamic> row) {
+    if (row['status'] != 'partial_failed' && !clearableTransferHistory(row))
+      return false;
+    if (row['history_hidden'] == true || running.containsKey(row['id']))
+      return false;
+    final children = store.all().where(
+      (c) => c['file_parent'] == row['id'] || c['archive_parent'] == row['id'],
+    );
+    return (children.isEmpty && row['status'] != 'partial_failed') ||
+        children.isNotEmpty &&
+            children.every(
+              (c) =>
+                  !running.containsKey(c['id']) &&
+                  {
+                    'failed',
+                    'cancelled',
+                    ...successfulTransferStates,
+                  }.contains(c['status']) &&
+                  !(c['status'] == 'failed' && c['promoted'] == true) &&
+                  (!{'registered', 'deduplicated'}.contains(c['status']) ||
+                      c['organization_status'] == 'completed'),
+            );
   }
 
   void save(Map<String, dynamic> row, {String? status}) {

@@ -41,7 +41,7 @@ for(const width of [390,1440])test(`player information reports the current route
   });
   await fixtures(page);await page.goto('/');
   await page.locator('.video-card:visible').first().click();
-  await page.getByRole('button',{name:'更多：视频与播放信息',exact:true}).click();
+  await page.getByRole('button',{name:'更多播放设置',exact:true}).click();await page.getByRole('button',{name:'播放信息',exact:true}).click();
   const info=page.getByRole('region',{name:'视频与播放信息'});
   await expect(info).toBeVisible();await expect(info).toContainText('1920 × 1080');await expect(info).toContainText('https://media.example.test/clip.mp4');
   await info.getByRole('button',{name:/复制.*地址/}).first().click();

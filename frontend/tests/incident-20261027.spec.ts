@@ -17,14 +17,16 @@ for(const width of [390,1440])for(const theme of ['light','dark'] as const){
   expect(Math.abs(box!.width-parent!.width)).toBeLessThan(2);
   await page.screenshot({path:`../dist/bug-20261027/person-${width}-${theme}.png`});release();
   await page.goto('/#/home');await page.locator('.video-card:visible').first().click();
-  await expect(page.getByRole('button',{name:'更多：视频与播放信息',exact:true})).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  await expect(page.getByRole('button',{name:'更多播放设置',exact:true})).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
   await page.locator('video').evaluate(video=>{video.pause();video.play=()=>Promise.reject(new Error('模拟直连初始化失败：'+ 'LongDiagnostic'.repeat(30)))});
   await page.locator('.player-control-row').getByRole('button',{name:'播放',exact:true}).click();
   const error=page.locator('.player-center-status.error');await expect(error).toBeVisible();
   const stage=await page.locator('.custom-player').boundingBox(),err=await error.boundingBox();
   expect(err!.x).toBeGreaterThanOrEqual(stage!.x);expect(err!.x+err!.width).toBeLessThanOrEqual(stage!.x+stage!.width);
   expect(err!.y).toBeGreaterThanOrEqual(stage!.y);expect(err!.y+err!.height).toBeLessThanOrEqual(stage!.y+stage!.height);
-  await page.getByText('查看错误详情',{exact:true}).click();
+  await page.getByRole('button',{name:'更多播放设置',exact:true}).click();
+  await page.getByRole('button',{name:'播放信息',exact:true}).click();
+  await expect(page.getByRole('region',{name:'视频与播放信息'})).toContainText('LongDiagnostic');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   await page.screenshot({path:`../dist/bug-20261027/player-${width}-${theme}.png`});
  });

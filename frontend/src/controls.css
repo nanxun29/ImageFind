@@ -606,7 +606,7 @@ textarea:focus-visible{border-color:var(--muted)!important}
 .player-lock-shield{-webkit-user-select:none;user-select:none}
 
 /* Loading is centered on the video, independently of unequal control rows. */
-.custom-player .player-center-controls:has(> .player-center-status){position:absolute;inset:0;grid-area:auto;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.custom-player .player-center-controls:has(> .player-center-status){position:absolute;inset:48px 0 106px;grid-area:auto;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .custom-player .player-center-status{pointer-events:auto}
 .custom-player .player-center-status:not(.error){background:transparent!important;box-shadow:none;backdrop-filter:none}
 @container video-player (max-width:360px){
@@ -736,3 +736,42 @@ textarea:focus-visible{border-color:var(--muted)!important}
 .custom-player .player-more-toggle svg { width:24px; height:24px; }
 .custom-player .player-information-trigger { min-width:44px; min-height:44px; }
 .custom-player .player-information-trigger svg { width:24px; height:24px; }
+
+.custom-player .player-time-row { display:flex; align-items:center; justify-content:space-between; min-height:28px; font-size:13px; font-variant-numeric:tabular-nums; }
+.custom-player .player-time-row button { width:44px; height:44px; }
+.custom-player .player-quick-marker { position:absolute; right:12px; top:calc((100% - 58px)/2); transform:translateY(-50%); width:44px; height:44px; color:white; background:transparent; border:0; }
+.custom-player .player-controls > .player-lock-toggle { top:calc((100% - 58px)/2); }
+.custom-player .player-center-status { max-height:100%; }
+.custom-player.player-expanded { position:fixed; inset:0; width:100vw; height:100dvh; max-width:none; max-height:none; border-radius:0; z-index:10000; }
+.custom-player.player-portrait-layout:not(:fullscreen):not(.player-expanded) { max-width:480px; margin-inline:auto; }
+.custom-player .player-queue-drawer .queue-thumbnail { display:block; position:relative; width:72px; height:44px; flex:none; overflow:hidden; border-radius:4px; }
+.custom-player .player-queue-drawer .queue-thumbnail img { width:100%; height:100%; object-fit:cover; }
+.custom-player .queue-thumbnail > .thumb-media { position:absolute; inset:0; }
+.custom-player .queue-thumbnail .thumb-placeholder small { display:none; }
+.custom-player .player-queue-drawer .player-directory-tree > button { display:flex; align-items:center; gap:12px; width:100%; min-height:68px; }
+.custom-player .player-queue-drawer .player-directory-tree > button > span:last-child { min-width:0; }
+.custom-player .player-queue-drawer { inset:0 0 0 auto; max-height:100%; border-radius:0; }
+.playback-queue-items { display:grid; gap:4px; }
+.playback-queue-items > button { display:flex; align-items:center; gap:12px; min-height:68px; padding:8px; border-radius:6px; text-align:left; color:inherit; background:transparent; cursor:pointer; }
+.playback-queue-items > button.active { background:var(--brand-soft); color:var(--brand); }
+.playback-queue-items > button > span:last-child { flex:1; min-width:0; }
+.playback-queue-items strong { display:block; font-size:14px; line-height:1.4; overflow-wrap:anywhere; }
+.playback-queue-items small { display:block; margin-top:4px; opacity:.7; }
+.playback-queue-items .queue-thumbnail { display:block; position:relative; width:72px; height:44px; flex:none; overflow:hidden; border-radius:4px; }
+.playback-queue-items .queue-thumbnail > .thumb-media { position:absolute; inset:0; }
+.playback-queue-items .queue-thumbnail img { width:100%; height:100%; object-fit:cover; }
+.playback-queue-items .thumb-placeholder small { display:none; }
+.custom-player .player-queue-drawer strong { overflow-wrap:anywhere; }
+.app-shell .player-title h1 { font-size:22px; line-height:1.4; overflow-wrap:anywhere; }
+@media(max-width:720px) {
+ .mobile-playing > .mobile-top { display:none; }
+ .app-shell.mobile-page-player .player-page { padding:0 0 24px; }
+ .app-shell.mobile-page-player .player-stage { border-radius:0; }
+ .app-shell.mobile-page-player .player-details { padding:18px 16px 24px; }
+ .app-shell.mobile-page-player .player-title h1 { font-size:18px; }
+ .custom-player .player-control-row { gap:0; }
+ .custom-player .player-control-row > button,.custom-player .player-rate > button { min-width:40px; width:40px; padding:8px; }
+ .custom-player .player-volume { display:none; }
+ .custom-player .player-controls footer { padding-inline:8px; }
+ .custom-player .player-back-link { display:none; }
+}

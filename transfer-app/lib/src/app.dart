@@ -3,6 +3,7 @@ import 'media_types.dart';
 import 'worker.dart'
     show
         clearableTransferHistory,
+        successfulTransferStates,
         isNetworkPayloadTask,
         resumeBlockLabels,
         terminalStates;
@@ -13,6 +14,7 @@ import 'shared_video_inbox.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'file_preview.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -137,6 +139,7 @@ class _TransferHomeState extends State<TransferHome> {
   bool get canBindLibrary =>
       canChooseCloudDirectory && cloudRootName != '尚未选择目录';
   Timer? polling;
+  String previewNetwork = '';
   @override
   void initState() {
     super.initState();
@@ -144,6 +147,7 @@ class _TransferHomeState extends State<TransferHome> {
       if (!mounted) return;
       if (call.method == 'progress') {
         final snap = Map<String, dynamic>.from(call.arguments as Map);
+        previewNetwork = '${snap['previewNetwork'] ?? ''}';
         totalProgress = Map<String, dynamic>.from(
           snap['totalProgress'] as Map? ?? {},
         );
@@ -944,27 +948,10 @@ class _TransferHomeState extends State<TransferHome> {
 
   Future<void> queueAction(String action, {List<String>? keys}) async {
     Map<String, dynamic>? result;
-    if (action == 'retryFailed') {
-      for (final key
-          in keys ??
-              tasks
-                  .where(
-                    (t) =>
-                        t['status'] == 'failed' ||
-                        t['status'] == 'partial_failed',
-                  )
-                  .map((t) => '${t['id']}')) {
-        await host.invokeMapMethod<String, dynamic>('command', {
-          'action': action,
-          'key': key,
-        });
-      }
-    } else {
-      result = await host.invokeMapMethod<String, dynamic>('command', {
-        'action': action,
-        'keys': ?keys,
-      });
-    }
+    result = await host.invokeMapMethod<String, dynamic>('command', {
+      'action': action == 'retryFailed' ? 'retryFailedAll' : action,
+      'keys': ?keys,
+    });
     await host.invokeMethod<void>(
       'schedule',
       {'resumeAll', 'retryFailed'}.contains(action) &&
@@ -1114,6 +1101,8 @@ class _TransferHomeState extends State<TransferHome> {
                     children: [
                       DualPaneBrowser(
                         key: paneKey,
+                        previewPolicy: cellular,
+                        previewNetwork: previewNetwork,
                         api: api,
                         sourceId: '${binding['source_id'] ?? ''}',
                         setupMessage: librarySetupMessage,
@@ -1520,11 +1509,17 @@ class _TransferHomeState extends State<TransferHome> {
       });
   }
 
-  Future<void> clearHistory(List<String> keys) async {
+  Future<void> clearHistory(List<String> keys, {String? scope}) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('清空 ${keys.length} 条传输历史'),
+        title: Text(
+          scope == 'success'
+              ? '清除成功记录'
+              : scope == 'failed'
+              ? '清除失败记录'
+              : '清空 ${keys.length} 条传输历史',
+        ),
         content: const Text('保留仍需处理的任务、下载好的本地文件和云盘视频。'),
         actions: [
           TextButton(
@@ -1543,6 +1538,7 @@ class _TransferHomeState extends State<TransferHome> {
       final result = await host.invokeMapMethod<String, dynamic>('command', {
         'action': 'clearHistory',
         'keys': keys,
+        'scope': ?scope,
       });
       if (mounted) {
         final failed = (result?['failed'] as List? ?? []).length;
@@ -1692,7 +1688,7 @@ class _TransferHomeState extends State<TransferHome> {
               ] else ...[
                 queueButton('pauseAll', '全部暂停', Icons.pause),
                 queueButton('resumeAll', '全部继续', Icons.play_arrow),
-                queueButton('retryFailed', '重试失败', Icons.refresh),
+                queueButton('retryFailed', '重试全部失败任务', Icons.replay),
                 PopupMenuButton<String>(
                   tooltip: '传输操作',
                   onSelected: (action) {
@@ -1700,10 +1696,44 @@ class _TransferHomeState extends State<TransferHome> {
                       setState(() => selectingTasks = true);
                     } else if (action == 'clear') {
                       unawaited(clearHistory(history));
+                    } else if (action == 'success' || action == 'failed') {
+                      final keys = roots
+                          .where(
+                            (t) => action == 'success'
+                                ? successfulTransferStates.contains(t['status'])
+                                : {
+                                    'failed',
+                                    'partial_failed',
+                                  }.contains(t['status']),
+                          )
+                          .map((t) => '${t['id']}')
+                          .toList();
+                      unawaited(clearHistory(keys, scope: action));
                     }
                   },
                   itemBuilder: (_) => [
                     const PopupMenuItem(value: 'select', child: Text('选择任务')),
+                    PopupMenuItem(
+                      value: 'success',
+                      enabled: roots.any(
+                        (t) => successfulTransferStates.contains(t['status']),
+                      ),
+                      child: const ListTile(
+                        leading: Icon(Icons.task_alt),
+                        title: Text('清除成功记录'),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'failed',
+                      enabled: roots.any(
+                        (t) =>
+                            {'failed', 'partial_failed'}.contains(t['status']),
+                      ),
+                      child: const ListTile(
+                        leading: Icon(Icons.error_outline),
+                        title: Text('清除失败记录'),
+                      ),
+                    ),
                     if (history.isNotEmpty)
                       const PopupMenuItem(value: 'clear', child: Text('清空历史')),
                   ],
@@ -2175,7 +2205,7 @@ class _TransferHomeState extends State<TransferHome> {
 
             const Divider(),
             settingsEntry(Icons.tune, '传输偏好', '网络、同时传输数量与屏幕常亮'),
-            settingsEntry(Icons.storage_outlined, '存储管理', '压缩包缓存与本地文件'),
+            settingsEntry(Icons.storage_outlined, '存储管理', '预览缓存与本地文件'),
             settingsEntry(Icons.info_outline, '关于', 'ImageFind 传输 · 版本与开源许可'),
           ]
         : switch (settingsSection) {
@@ -2476,16 +2506,17 @@ class _TransferHomeState extends State<TransferHome> {
                             key: 'archive_password:$id',
                           );
                         }
-                      }, success: '已清理压缩包预览及已完成任务缓存，待处理任务保留'),
+                        await FilePreview.clearCache();
+                      }, success: '已清理预览及已完成任务缓存，待处理任务保留'),
                 icon: const Icon(Icons.cleaning_services_outlined),
-                label: const Text('清理压缩包缓存'),
+                label: const Text('清理预览缓存'),
               ),
             ],
             _ => [
               ListTile(
                 title: const Text('ImageFind 传输'),
                 subtitle: Text(
-                  '${appInfo['versionName'] ?? '0.1.13'} · ${appInfo['versionCode'] ?? '开发构建'}',
+                  '${appInfo['versionName'] ?? '0.1.14'} · ${appInfo['versionCode'] ?? '开发构建'}',
                 ),
               ),
               if ('${appInfo['sourceCommit'] ?? ''}'.isNotEmpty)

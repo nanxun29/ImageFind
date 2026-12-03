@@ -72,7 +72,7 @@ void main() {
         await tester.pumpAndSettle();
         await capture('native-transfer-settings');
         final info = await host.invokeMapMethod<String, dynamic>('settings');
-        expect(info?['versionName'], '0.1.13');
+        expect(info?['versionName'], '0.1.14');
         expect((info?['versionCode'] as num?)?.toInt(), greaterThan(10801));
         await tester.tap(find.text('连接媒体库').last);
         await tester.pumpAndSettle();

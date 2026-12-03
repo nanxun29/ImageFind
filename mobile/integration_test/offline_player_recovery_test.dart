@@ -42,13 +42,20 @@ void main() {
   testWidgets(
     'complete offline player seeks, retries and keeps recovery local',
     (tester) async {
-      final client = HttpClient();
-      final response = await (await client.getUrl(Uri.parse(sample))).close();
       final file = File(
         '${(await getTemporaryDirectory()).path}/offline-recovery.mp4',
       );
-      await response.pipe(file.openWrite());
-      client.close(force: true);
+      if (!await file.exists()) {
+        final client = HttpClient();
+        try {
+          final response = await (await client.getUrl(
+            Uri.parse(sample),
+          )).close();
+          await response.pipe(file.openWrite());
+        } finally {
+          client.close(force: true);
+        }
+      }
       final db = OfflineDatabase(), api = NoNetworkApi();
       api.debugConfigure('http://127.0.0.1:1');
       const video = VideoRecord(
@@ -215,6 +222,47 @@ void main() {
         await surface().player.pause();
         expect(api.requests, isEmpty);
         debugPrint('OFFLINE_QUEUE_AUTOPLAY_PASS api_requests=0');
+        final controller = surface().controller;
+        final positionBeforeRotation = engine.state.position;
+        surface().onFullscreen();
+        await until(() => surface().fullscreen, 'enter full screen');
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 2)),
+        );
+        await tester.pump();
+        debugPrint('CAPTURE_FULLSCREEN_LANDSCAPE');
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 3)),
+        );
+        surface().onOrientation!();
+        await until(
+          () =>
+              tester.view.physicalSize.height > tester.view.physicalSize.width,
+          'switch to portrait fullscreen',
+        );
+        expect(identical(controller, surface().controller), isTrue);
+        expect(identical(engine, surface().player), isTrue);
+        expect(
+          (engine.state.position - positionBeforeRotation).inMilliseconds.abs(),
+          lessThan(1500),
+        );
+        debugPrint('CAPTURE_FULLSCREEN_PORTRAIT');
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(seconds: 3)),
+        );
+        surface().onOrientation!();
+        await until(
+          () =>
+              tester.view.physicalSize.width > tester.view.physicalSize.height,
+          'switch back to landscape fullscreen',
+        );
+        expect(identical(controller, surface().controller), isTrue);
+        surface().onFullscreen();
+        await until(() => !surface().fullscreen, 'leave full screen');
+        expect(api.requests, isEmpty);
+        debugPrint(
+          'OFFLINE_ROTATION_PASS retained_engine=true retained_controller=true',
+        );
         if (const bool.fromEnvironment('SMOKE_CAPTURE_UI')) {
           if (find.byTooltip('播放队列').evaluate().isEmpty) {
             final picture = tester.getRect(
@@ -229,6 +277,29 @@ void main() {
           );
           surface().onQueue!();
           await tester.pumpAndSettle();
+          await until(
+            () => find.byType(Image).evaluate().length >= 2,
+            'offline queue thumbnails resolve locally',
+          );
+          final covers = tester
+              .widgetList<Image>(find.byType(Image))
+              .map((image) => image.image)
+              .toList();
+          final queueContext = tester.element(find.byType(PlayerSurface));
+          await tester.runAsync(
+            () => Future.wait(
+              covers.map((cover) => precacheImage(cover, queueContext)),
+            ),
+          );
+          await tester.pump();
+          expect(
+            tester
+                .widgetList<RawImage>(find.byType(RawImage))
+                .where((image) => image.image != null)
+                .length,
+            greaterThanOrEqualTo(2),
+          );
+          expect(api.requests, isEmpty);
           debugPrint('CAPTURE_QUEUE_READY');
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(seconds: 5)),

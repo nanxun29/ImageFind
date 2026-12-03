@@ -88,6 +88,8 @@ object TransferHost {
     private val availableNetworks = linkedMapOf<Network, NetworkCapabilities>()
     private var defaultNetwork: Network? = null
     private var lastRoute = ""
+    private var previewConnected = false
+    private var previewWifi = false
     private val records = mutableMapOf(false to TransferScheduleRecord(), true to TransferScheduleRecord())
     private val replies = mutableListOf<MethodChannel.Result>()
     private var scheduling = false
@@ -173,6 +175,7 @@ object TransferHost {
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "previewAllowed" -> result.success(visible && previewConnected && (previewWifi || preferences().getBoolean("cellular", false)))
                     "settings" -> {
                         @Suppress("DEPRECATION")
                         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -550,6 +553,8 @@ object TransferHost {
         // network: that network may not carry this tunnel.
         val vpnWifi = wifiCaps(activeCaps)
         val route = transferRoute(vpn, activeCaps != null, vpnWifi, lan != null)
+        previewConnected = route.connected
+        previewWifi = route.wifi
         val state = "connected=${route.connected} wifi=${route.wifi} vpn=$vpn"
         if (debugDiagnostics && state != lastRoute) recordEvent("network", state)
         lastRoute = state

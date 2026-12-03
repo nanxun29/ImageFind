@@ -1,3 +1,4 @@
+import '../models.dart';
 import '../external_media.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -65,6 +66,26 @@ class OfflineScreen extends ConsumerWidget {
                     }
                     context.push(
                       '/offline/player/${Uri.encodeComponent(row.videoId)}',
+                      extra: PlaybackListEntry(
+                        VideoRecord(
+                          id: row.videoId,
+                          title: row.title,
+                          durationMs: 0,
+                        ),
+                        rows
+                            .map(
+                              (r) => VideoRecord(
+                                id: r.videoId,
+                                title: r.title,
+                                durationMs: 0,
+                              ),
+                            )
+                            .toList(),
+                        origin: 'downloads',
+                        localSources: {
+                          for (final item in rows) item.videoId: item.localPath,
+                        },
+                      ),
                     );
                   },
                 );
