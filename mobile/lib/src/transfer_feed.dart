@@ -380,7 +380,10 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
 
   @override
   void dispose() {
+    _foreground = false;
+    _queued = false;
     _timer?.cancel();
+    _timer = null;
     _lifecycle?.dispose();
     super.dispose();
   }
@@ -392,6 +395,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   /// Called when the device engine reports new local progress.
   Object? _deviceStructure;
   void onDeviceChanged(List<DeviceUploadTask> tasks) {
+    if (!mounted) return;
     checkScope();
     final structure = [
       for (final t in tasks)
@@ -433,6 +437,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   void refreshNow() => unawaited(refresh());
 
   Future<void> refresh() async {
+    if (!mounted) return;
     if (_refreshing) {
       _queued = true;
       return;
@@ -441,18 +446,22 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     final scope = checkScope();
     try {
       _localKeys = await localKeys?.call();
+      if (!mounted) return;
       if (checkScope() != scope) {
         _queued = true;
         return;
       }
+      final idsOnDevice = await localIds?.call();
+      if (!mounted) return;
       _knownIds = {
-        ...?await localIds?.call(),
+        ...?idsOnDevice,
         ..._deviceTasks()
             .where((t) => _localKeys == null || _localKeys!.contains(t.key))
             .map((t) => t.uploadId)
             .whereType<String>(),
       };
       final cached = await cachedItems?.call() ?? [];
+      if (!mounted) return;
       final byId = <String, UploadTaskRecord>{
         for (final value in cached)
           if (_knownIds.contains(value['id']))
@@ -473,9 +482,9 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
         await Future.wait(
           ids.skip(offset).take(4).map((id) async {
             try {
-              if (checkScope() != scope) return;
+              if (!mounted || checkScope() != scope) return;
               final item = await _api().uploadTask(id);
-              if (checkScope() != scope) return;
+              if (!mounted || checkScope() != scope) return;
               byId[id] = item;
               await cacheItem?.call({
                 'id': item.id,
@@ -501,6 +510,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
           }),
         );
       }
+      if (!mounted) return;
       if (checkScope() != scope) {
         _queued = true;
         return;
@@ -521,15 +531,15 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
         engineError: _engineError?.call(),
       );
     } on ApiException catch (error) {
-      state = state.copyWith(loading: false, error: error.message);
+      if (mounted) state = state.copyWith(loading: false, error: error.message);
     } on Object catch (error) {
-      state = state.copyWith(loading: false, error: '$error');
+      if (mounted) state = state.copyWith(loading: false, error: '$error');
     } finally {
       _refreshing = false;
-      if (_queued) {
+      if (mounted && _queued) {
         _queued = false;
         unawaited(refresh());
-      } else {
+      } else if (mounted) {
         _reschedule();
       }
     }
@@ -589,6 +599,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   Duration? _scheduledInterval;
 
   void _reschedule() {
+    if (!mounted) return;
     final interval =
         state.uploads.any(
           (row) => !row.isDevice && (row.active || row.received),
@@ -621,6 +632,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   }
 
   void _onLifecycle(AppLifecycleState value) {
+    if (!mounted) return;
     switch (value) {
       case AppLifecycleState.paused:
       case AppLifecycleState.inactive:

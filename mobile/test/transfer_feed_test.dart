@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imagefind_mobile/src/api.dart';
 import 'package:imagefind_mobile/src/transfer_feed.dart';
@@ -6,7 +7,73 @@ import 'package:imagefind_mobile/src/upload_engine.dart';
 
 import 'upload_test_support.dart';
 
+class DeferredUploadApi extends FakeUploadApi {
+  final response = Completer<UploadTaskRecord>();
+  bool requested = false;
+  @override
+  Future<UploadTaskRecord> uploadTask(String id) {
+    requested = true;
+    return response.future;
+  }
+}
+
 void main() {
+  test(
+    'disposed feed ignores pending local lookup and late device progress',
+    () async {
+      final ids = Completer<List<String>>();
+      var deviceReads = 0;
+      final controller = TransferFeedController(
+        api: () => FakeUploadApi(),
+        localIds: () => ids.future,
+        deviceTasks: () {
+          deviceReads++;
+          return [];
+        },
+        onHandedOff: (_) {},
+        observeLifecycle: false,
+      );
+      final refresh = controller.refresh();
+      await Future<void>.delayed(Duration.zero);
+      controller.dispose();
+      ids.complete(['server']);
+      await refresh;
+      controller.onDeviceChanged([]);
+      expect(deviceReads, 0);
+    },
+  );
+  test(
+    'disposed feed ignores pending server response without caching or repolling',
+    () async {
+      final api = DeferredUploadApi();
+      var cached = 0;
+      final controller = TransferFeedController(
+        api: () => api,
+        localIds: () async => ['server'],
+        deviceTasks: () => [],
+        onHandedOff: (_) {},
+        cacheItem: (_) async {
+          cached++;
+        },
+        observeLifecycle: false,
+      );
+      final refresh = controller.refresh();
+      await waitFor(() => api.requested);
+      await controller.refresh();
+      controller.dispose();
+      api.response.complete(
+        UploadTaskRecord.fromJson({
+          'id': 'server',
+          'filename': 'server.mp4',
+          'status': 'transferring',
+          'size_bytes': 100,
+        }),
+      );
+      await refresh;
+      expect(cached, 0);
+      await controller.refresh();
+    },
+  );
   test('terminal uploads do not retain an in-progress cloud-copy label', () {
     for (final status in ['completed', 'failed', 'cancelled', 'transferring']) {
       final row = mergeTransferRows(
