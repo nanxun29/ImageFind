@@ -160,7 +160,10 @@ class _TransferHomeState extends State<TransferHome> {
     });
     unawaited(restore());
     polling = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (binding.isNotEmpty) unawaited(command('refresh'));
+      if (binding.isNotEmpty &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        unawaited(command('refresh'));
+      }
     });
   }
 

@@ -20,6 +20,8 @@ background scheduling fixes into main without importing unrelated mobile changes
   while the application is visible. This preserves navigation and prevents
   secure-storage requests from losing their plugin during resource changes.
   Background job leases still end as soon as their payload work is idle.
+  UI refresh polling runs only while the application is resumed, so the retained
+  interface cannot repeatedly wake the worker after the user leaves.
 - Clearing finished history or deleting a task commits locally without requiring
   network access or starting a payload transfer lease. Downloaded output and
   original user files remain protected unless the corresponding local deletion

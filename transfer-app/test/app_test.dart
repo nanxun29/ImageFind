@@ -107,6 +107,35 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  testWidgets('retained UI polls only while resumed', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'transfer_binding': jsonEncode({'binding_id': 'binding'}),
+    });
+    var refreshes = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('imagefind/transfers'), (
+          call,
+        ) async {
+          if (call.method == 'settings') return {'cellular': false};
+          if (call.method == 'snapshot') return {'tasks': []};
+          if (call.method == 'command' &&
+              (call.arguments as Map)['action'] == 'refresh')
+            refreshes++;
+          return null;
+        });
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(const TransferApp());
+    await tester.pumpAndSettle();
+    final before = refreshes;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 16));
+    expect(refreshes, before);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 16));
+    expect(refreshes, before + 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('offline validation preserves saved session, binding and tasks', (
     tester,
   ) async {
