@@ -59,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [mobile, transfer-app]
+        app: [mobile]
     defaults:
       run:
         working-directory: ${{ matrix.app }}
@@ -155,7 +155,7 @@ jobs:
   publish:
     name: Publish Releases and OpenList
     needs: apk
-    if: ${{ always() && !cancelled() && !inputs.skip_publication }}
+    if: ${{ false }}
     permissions:
       contents: write
       actions: read
