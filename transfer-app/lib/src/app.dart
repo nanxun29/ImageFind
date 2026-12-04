@@ -10,6 +10,7 @@ import 'worker.dart'
 import 'dual_pane.dart';
 import 'task_order.dart';
 import 'transfer_awake.dart';
+import 'transfer_standby.dart';
 import 'shared_video_inbox.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -120,6 +121,37 @@ class _TransferHomeState extends State<TransferHome> {
     settingsSection = '连接媒体库';
   });
   Map<String, dynamic> totalProgress = {};
+  final standbySnapshot = ValueNotifier<Map<String, dynamic>>({});
+  bool standbyOpen = false;
+
+  Future<void> openStandby() async {
+    if (standbyOpen) return;
+    standbyOpen = true;
+    try {
+      final result = await Navigator.of(context).push<bool>(
+        PageRouteBuilder(
+          pageBuilder: (_, _, _) => TransferStandby(snapshot: standbySnapshot),
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+        ),
+      );
+      if (result == false && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法进入黑屏挂机，请重试')));
+      }
+    } finally {
+      standbyOpen = false;
+      try {
+        await const MethodChannel(
+          'imagefind/transfer_awake',
+        ).invokeMethod<void>('exitProtection');
+      } catch (_) {
+        /* The native Activity also restores on stop/destroy. */
+      }
+    }
+  }
+
   bool busy = false, loadingFiles = false, cellular = false;
   String? notice, fileError;
   String cloudAccount = '';
@@ -147,6 +179,7 @@ class _TransferHomeState extends State<TransferHome> {
       if (!mounted) return;
       if (call.method == 'progress') {
         final snap = Map<String, dynamic>.from(call.arguments as Map);
+        standbySnapshot.value = snap;
         previewNetwork = '${snap['previewNetwork'] ?? ''}';
         totalProgress = Map<String, dynamic>.from(
           snap['totalProgress'] as Map? ?? {},
@@ -175,6 +208,7 @@ class _TransferHomeState extends State<TransferHome> {
   void dispose() {
     polling?.cancel();
     searchTimer?.cancel();
+    standbySnapshot.dispose();
     host.setMethodCallHandler(null);
     server.dispose();
     password.dispose();
@@ -227,6 +261,8 @@ class _TransferHomeState extends State<TransferHome> {
     }
     try {
       final snapshot = await host.invokeMapMethod<String, dynamic>('snapshot');
+      if (!mounted) return;
+      standbySnapshot.value = snapshot ?? {};
       totalProgress = Map<String, dynamic>.from(
         snapshot?['totalProgress'] as Map? ?? {},
       );
@@ -1022,6 +1058,12 @@ class _TransferHomeState extends State<TransferHome> {
               : ['文件', '传输', '设置'][tab],
         ),
         actions: [
+          if (tab == 1)
+            IconButton(
+              tooltip: '黑屏挂机',
+              icon: const Icon(Icons.brightness_low_outlined),
+              onPressed: openStandby,
+            ),
           if (tab == 0 && binding.isNotEmpty)
             IconButton(
               tooltip: '上传媒体',
@@ -2516,7 +2558,7 @@ class _TransferHomeState extends State<TransferHome> {
               ListTile(
                 title: const Text('ImageFind 传输'),
                 subtitle: Text(
-                  '${appInfo['versionName'] ?? '0.1.14'} · ${appInfo['versionCode'] ?? '开发构建'}',
+                  '${appInfo['versionName'] ?? '0.1.15'} · ${appInfo['versionCode'] ?? '开发构建'}',
                 ),
               ),
               if ('${appInfo['sourceCommit'] ?? ''}'.isNotEmpty)

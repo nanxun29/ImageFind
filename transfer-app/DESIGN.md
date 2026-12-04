@@ -37,6 +37,10 @@ Illustrative screenshot task names contain 演示. Do not turn demonstration pro
 
 ## Finish evidence and limits
 
+### 黑屏挂机
+
+传输页标题栏提供低亮度图标入口。挂机界面使用纯黑背景和低亮度灰色文字，仅保留上传/下载速度、剩余文件数、整体进度和必要状态。信息块每 30 秒换位置；未知大小显示进度未知。单击短暂提示双击退出，双击或系统返回恢复原页面。挂机模式独立保持前台亮屏，即使暂停、断网或任务结束也不自动退出。仅调整当前窗口亮度和系统栏，切后台释放窗口效果，返回恢复挂机，退出恢复原亮度及常亮规则，不改系统亮度或用户常亮设置。
+
 Reviewed Flutter-rendered screenshots: `../dist/transfer-app-ui/{files,transfers,settings}-{320,390,840}.png`.
 
 | Material finding | Final verdict | Visible evidence |

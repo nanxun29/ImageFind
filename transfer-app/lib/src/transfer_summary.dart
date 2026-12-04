@@ -38,6 +38,10 @@ Map<String, dynamic> summarizeTransfers(
     'completed': leaves.where(complete).length,
     'pending': pending,
     'failed': leaves.where((r) => r['status'] == 'failed').length,
+    'statusCounts': <String, int>{
+      for (final status in leaves.map((r) => '${r['status']}').toSet())
+        status: leaves.where((r) => '${r['status']}' == status).length,
+    },
     'totalBytes': total,
     'doneBytes': done,
     'bytesPerSecond': leaves.fold<double>(

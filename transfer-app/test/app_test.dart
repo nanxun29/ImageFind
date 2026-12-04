@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:imagefind_transfer/src/app.dart';
+import 'package:imagefind_transfer/src/transfer_standby.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -73,6 +74,36 @@ void main() {
           return null;
         });
   });
+  testWidgets(
+    'standby entry belongs to transfers and preserves the selected page',
+    (tester) async {
+      final displayCalls = <String>[];
+      const display = MethodChannel('imagefind/transfer_awake');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(display, (call) async {
+            displayCalls.add(call.method);
+            return call.method == 'get' ? false : null;
+          });
+      await tester.pumpWidget(const TransferApp());
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('黑屏挂机'), findsNothing);
+      await tester.tap(find.text('传输').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('黑屏挂机'));
+      await tester.pumpAndSettle();
+      expect(find.byType(TransferStandby), findsOneWidget);
+      expect(displayCalls, contains('enterProtection'));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(TransferStandby), findsNothing);
+      expect(find.byTooltip('黑屏挂机'), findsOneWidget);
+      expect(find.text('演示视频.mp4'), findsWidgets);
+      expect(displayCalls.last, 'exitProtection');
+      await tester.pumpWidget(const SizedBox());
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(display, null);
+    },
+  );
   testWidgets(
     'saved system password and cloud authorization restore masked after restart',
     (tester) async {
