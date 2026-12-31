@@ -1416,3 +1416,172 @@ def test_folder_upload_preserves_nested_directory_without_date_hash_layout(tmp_p
             assert (media / "目标/Trip/a/clip.mp4").read_bytes() == payload
 
     asyncio.run(scenario())
+
+
+def test_stream_chunk_admission_and_retry(tmp_path: Path):
+    app, _, source, headers = _app(tmp_path)
+    services = app.state.services
+    _, token = services.auth.create_api_token("relay", ["uploads:read", "uploads:write"])
+    headers = {"Authorization": f"Bearer {token}"}
+    runtime = services.upload_runtime
+    base = "/api/v1/uploads"
+    payload = b"abc"
+    digest = hashlib.sha256(payload).hexdigest()
+
+    async def scenario():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client:
+            assert (await client.get(base + "/capabilities")).json()["stream_upload"]
+            body = dict(upload_mode="stream", source_id=source, filename="a.mp4", size_bytes=3)
+            assert (await client.post(base, json=body)).status_code == 400
+            body["client_task_id"] = "stable"
+            uid = (await client.post(base, json=body)).json()["id"]
+            assert (await client.post(base, json=body)).json()["id"] == uid
+            url = f"{base}/{uid}/chunks/0"
+
+            async def unread():
+                raise AssertionError("request consumed before admission")
+                yield b""
+
+            with runtime.reserve(uid), runtime.reserve(uid):
+                busy = await client.put(url, content=unread())
+                assert busy.status_code == 429 and busy.headers["Retry-After"] == "1"
+            with runtime.reserve("another") as allocate:
+                allocate(runtime.budget)
+                assert (await client.put(url, content=unread())).status_code == 429
+            assert (await client.put(url, content=payload)).status_code == 400
+
+            async def oversized():
+                yield b"abc"
+                yield b"x"
+
+            assert (await client.put(url, content=oversized())).status_code == 413
+            assert runtime.used == 0 and not runtime.active
+
+            async def put(data):
+                return await client.put(url, content=data, headers={"X-Chunk-Sha256": hashlib.sha256(data).hexdigest()})
+
+            replies = await asyncio.gather(put(payload), put(payload))
+            assert sorted(r.json()["duplicate"] for r in replies) == [False, True]
+            assert all(r.json()["persisted"] for r in replies)
+            assert (await put(b"xyz")).status_code == 409
+            record = services.uploads._get(uid)
+            assert record["bytes_received"] == 3 and Path(record["temp_path"]).read_bytes() == payload
+            complete = f"{base}/{uid}/complete"
+            assert (await client.post(complete, json={"sha256": digest})).json()["completed"]
+            assert services.uploads._get(uid)["content_sha256"] == digest
+            assert (await client.post(complete, json={"sha256": "0" * 64})).status_code == 409
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_upload_keeps_reservation_until_worker_exits():
+    from imagefind.upload_runtime import UploadRuntime
+
+    runtime = UploadRuntime(Settings())
+    started = threading.Event()
+    release = threading.Event()
+
+    def write():
+        started.set()
+        release.wait(5)
+
+    async def send():
+        with runtime.reserve("task") as allocate:
+            allocate(123)
+            await runtime.run(write)
+
+    async def scenario():
+        task = asyncio.create_task(send())
+        assert await asyncio.to_thread(started.wait, 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert runtime.used == 123
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not runtime.used and not runtime.active
+
+    asyncio.run(scenario())
+    runtime.pool.shutdown()
+
+
+def test_stream_example_without_range(tmp_path: Path):
+    from runpy import run_path
+
+    from fastapi.testclient import TestClient
+
+    example = run_path(str(Path(__file__).parents[1] / "scripts/stream_upload.py"))
+    app, _, source_id, headers = _app(tmp_path)
+    data = b"x" * (1024**2 + 123)
+    source = httpx.Response(
+        200,
+        stream=httpx.ByteStream(data),
+        headers={"Content-Length": str(len(data))},
+        request=httpx.Request("GET", "https://example.org/file"),
+    )
+    args = SimpleNamespace(task="relay", filename="sample.mp4", directory="", source_id=source_id)
+    api = TestClient(app, base_url="http://test/api/v1/uploads/", headers=headers)
+    example["preflight"](api)
+    example["relay"](api, source, args)
+    with app.state.services.db.read() as conn:
+        row = conn.execute("SELECT * FROM uploads WHERE client_task_id='relay'").fetchone()
+        assert row["content_sha256"] == hashlib.sha256(data).hexdigest()
+        assert Path(row["temp_path"]).read_bytes() == data
+        assert row["status"] == "queued"
+    api.close()
+
+
+def test_upload_saturation_with_blocked_workers():
+    from fastapi import HTTPException
+    from imagefind.upload_runtime import UploadRuntime
+
+    runtime = UploadRuntime(
+        Settings(upload_workers=2, upload_max_inflight=4, upload_chunk_mb=1, upload_memory_budget_mb=4)
+    )
+    release = threading.Event()
+    admitted = asyncio.Event()
+
+    async def send(key):
+        with runtime.reserve(key) as allocate:
+            allocate(1024**2)
+            if runtime.active.total() == 4:
+                admitted.set()
+            await runtime.run(release.wait, 5)
+
+    async def scenario():
+        tasks = [asyncio.create_task(send(str(i))) for i in range(4)]
+        try:
+            await asyncio.wait_for(admitted.wait(), 2)
+            assert runtime.feedback()["load_level"] == "overloaded"
+            for i in range(100):
+                with pytest.raises(HTTPException) as exc:
+                    await send(f"overflow-{i}")
+                assert exc.value.status_code == 429
+            assert runtime.used == 4 * 1024**2
+        finally:
+            release.set()
+            await asyncio.gather(*tasks)
+        assert runtime.used == 0 and not runtime.active
+
+    asyncio.run(scenario())
+    runtime.pool.shutdown()
+
+
+def test_concurrent_upload_creation_exceeds_pool_size(tmp_path: Path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv("IMAGEFIND_DB_POOL_MAX", "8")
+    app, _, source_id, _ = _app(tmp_path)
+    uploads = app.state.services.uploads
+    start = threading.Barrier(10)
+
+    def create(index):
+        start.wait(timeout=10)
+        return uploads.create(
+            source_id, "", f"clip-{index}.mp4", 1024, origin="stream", client_task_id=f"stream-{index}"
+        )["id"]
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        assert len(set(pool.map(create, range(10)))) == 10

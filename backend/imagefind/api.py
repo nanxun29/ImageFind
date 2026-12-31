@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from .server_identity import server_identity
-
 import asyncio
 import hashlib
 import inspect as _media_inspect
@@ -68,7 +66,9 @@ from .pagination import decode_cursor, encode_cursor
 from .recognition import recognition_config
 from .remote import safe_relative_path
 from .security import LoginRateLimitError
+from .server_identity import server_identity
 from .tls import TLSInitializationError
+from .uploads import ChunkConflict
 
 router = APIRouter(prefix="/api", route_class=AutomationRoute)
 API_READ_DEADLINE_SECONDS = 2.0
@@ -322,7 +322,12 @@ class SourceCapacityOverrideBody(BaseModel):
     available_bytes: int | None = Field(default=None, ge=0, le=10 * 1024**6)
 
 
+class UploadCompleteBody(BaseModel):
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")
+
+
 class UploadCreateBody(BaseModel):
+    upload_mode: Literal["standard", "stream"] = "standard"
     preserve_structure: bool = False
     client_task_id: str | None = Field(default=None, min_length=1, max_length=128)
     source_id: str
@@ -3567,6 +3572,24 @@ async def list_uploads(
     return await _background_api_with_fallback(app.uploads.list, app.uploads.cached_list, limit)
 
 
+@router.get("/v1/uploads/capabilities")
+def upload_capabilities(app: Annotated[Services, Depends(services)], _: Annotated[dict, Depends(require_auth)]):
+    runtime = app.upload_runtime
+    feedback = runtime.feedback()
+    return dict(
+        protocol_version=2,
+        stream_upload=True,
+        deferred_sha256=True,
+        persistent_chunk_ack=True,
+        idempotent_chunks=True,
+        chunk_size=runtime.chunk_size,
+        max_file_size=200 * 1024**3,
+        max_parallel_chunks=runtime.per_task,
+        accepting_uploads=feedback["load_level"] != "overloaded",
+        **feedback,
+    )
+
+
 @router.get("/v1/uploads/{upload_id}")
 def get_upload(
     upload_id: str,
@@ -3590,6 +3613,11 @@ def create_upload(
     if body.tag_ids:
         require_scopes(_, "tags:write")
     try:
+        if body.upload_mode == "stream":
+            if not body.client_task_id or not body.client_task_id.strip():
+                raise ValueError("流式上传需要 client_task_id")
+            if app.upload_runtime.feedback()["load_level"] == "overloaded":
+                app.upload_runtime.busy()
         return app.uploads.create(
             body.source_id,
             body.relative_path,
@@ -3600,6 +3628,7 @@ def create_upload(
             body.collection_id,
             body.collection_parent_id,
             body.tag_ids,
+            origin="stream" if body.upload_mode == "stream" else "browser",
             content_sha256=body.sha256,
             client_task_id=body.client_task_id,
             preserve_structure=body.preserve_structure,
@@ -3641,14 +3670,27 @@ async def upload_chunk(
     x_chunk_sha256: Annotated[str | None, Header()] = None,
 ):
     try:
-        data = await request.body()
-        expected = await asyncio.to_thread(app.uploads.expected_chunk_size, upload_id, index)
-        declared_length = request.headers.get("content-length")
-        if declared_length is not None and int(declared_length) != expected:
-            raise ValueError(f"分块大小错误，应为 {expected} 字节")
-        if len(data) != expected:
-            raise ValueError(f"分块大小错误，应为 {expected} 字节")
-        return await asyncio.to_thread(app.uploads.receive_chunk, upload_id, index, data, x_chunk_sha256)
+        runtime = app.upload_runtime
+        with runtime.reserve(upload_id) as allocate:
+            expected = await runtime.run(app.uploads.expected_chunk_size, upload_id, index)
+            length = request.headers.get("content-length")
+            if length is not None and int(length) != expected:
+                raise ValueError(f"分块大小错误，应为 {expected} 字节")
+            allocate(expected)
+            data = bytearray(expected)
+            offset = 0
+            async for part in request.stream():
+                end = offset + len(part)
+                if end > expected:
+                    raise HTTPException(413, "分块超出预期大小")
+                data[offset:end] = part
+                offset = end
+            if offset != expected:
+                raise ValueError(f"分块大小错误，应为 {expected} 字节")
+            result = await runtime.run(app.uploads.receive_chunk, upload_id, index, data, x_chunk_sha256)
+        return {**result, "flow_control": runtime.feedback()}
+    except ChunkConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(404, "上传任务不存在") from exc
     except ValueError as exc:
@@ -3660,9 +3702,12 @@ def complete_upload(
     upload_id: str,
     app: Annotated[Services, Depends(services)],
     _: Annotated[dict, Depends(require_auth)],
+    body: UploadCompleteBody | None = None,
 ):
     try:
-        return app.uploads.complete(upload_id)
+        return app.uploads.complete(upload_id, body.sha256 if body else None)
+    except ChunkConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(404, "上传任务不存在") from exc
     except ValueError as exc:

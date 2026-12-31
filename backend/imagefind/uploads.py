@@ -41,6 +41,10 @@ UPLOAD_PHASE_LABELS = {
 }
 
 
+class ChunkConflict(ValueError):
+    pass
+
+
 class UploadService:
     def __init__(
         self,
@@ -57,6 +61,9 @@ class UploadService:
         self.storage = storage
         self.openlist_native = openlist_native
         self._locks_guard = threading.Lock()
+        # ID reservation holds a DB connection while storage checks use another.
+        # Queue creators before taking a connection, never inside the pool.
+        self._creation_guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._progress_guard = threading.Lock()
         self._progress_state: dict[str, tuple[float, int]] = {}
@@ -407,12 +414,14 @@ class UploadService:
             return self._create(*args, **kwargs)
         # Transaction-scoped advisory locks work across API processes, including
         # the response-lost retry window. The identifier is committed with the row.
-        with self.db.transaction() as conn:
+        with self._creation_guard, self.db.transaction() as conn:
             lock_key = int.from_bytes(hashlib.sha256(client_task_id.encode()).digest()[:8], "big", signed=True)
             conn.execute("SELECT pg_advisory_xact_lock(?)", (lock_key,))
             row = conn.execute("SELECT id FROM uploads WHERE client_task_id=?", (client_task_id,)).fetchone()
             if row:
                 upload = self._get(row["id"])
+                if (upload["origin"] == "stream") != (kwargs.get("origin") == "stream"):
+                    raise ValueError("客户端任务标识对应的上传模式不同")
                 source_id = args[0] if args else kwargs.get("source_id")
                 filename = args[2] if len(args) > 2 else kwargs.get("filename")
                 size = args[3] if len(args) > 3 else kwargs.get("size_bytes")
@@ -460,7 +469,7 @@ class UploadService:
         title = (title.strip() or None) if title is not None else None
         if title and len(title) > 500:
             raise ValueError("视频标题不能超过 500 个字符")
-        if origin not in {"browser", "webdav", "server"}:
+        if origin not in {"browser", "webdav", "server", "stream"}:
             raise ValueError("无效的上传来源")
         webdav_path = safe_relative_path(webdav_path, allow_empty=False) if webdav_path else None
         if origin != "webdav" and webdav_path:
@@ -762,8 +771,13 @@ class UploadService:
         return self._public_one(upload_id)
 
     def receive_chunk(self, upload_id: str, index: int, data: bytes, digest: str | None = None) -> dict:
-        with self._lock(upload_id):
-            upload = self._get(upload_id)
+        with self._lock(upload_id), self.db.transaction() as conn:
+            row = conn.execute("SELECT * FROM uploads WHERE id=? FOR UPDATE", (upload_id,)).fetchone()
+            if not row:
+                raise KeyError(upload_id)
+            upload = self._decode(dict(row))
+            if upload["origin"] == "stream" and not digest:
+                raise ValueError("流式上传必须提供 X-Chunk-Sha256")
             if upload["status"] != "receiving":
                 raise ValueError("上传任务不再接收分块")
             if index < 0 or index >= upload["total_chunks"]:
@@ -775,31 +789,55 @@ class UploadService:
             if digest and digest.lower() != actual_digest:
                 raise ValueError("分块 SHA-256 校验失败")
             path = Path(upload["temp_path"])
+            if index in upload["received_chunks"]:
+                saved = conn.execute(
+                    "SELECT sha256 FROM upload_chunk_digests WHERE upload_id=? AND chunk_index=?",
+                    (upload_id, index),
+                ).fetchone()
+                if saved:
+                    previous = saved[0]
+                else:
+                    with path.open("rb") as handle:
+                        handle.seek(index * upload["chunk_size"])
+                        legacy = hashlib.sha256()
+                        remaining = expected
+                        while remaining:
+                            block = handle.read(min(remaining, 65536))
+                            if not block:
+                                raise ChunkConflict("暂存分块不完整")
+                            legacy.update(block)
+                            remaining -= len(block)
+                        previous = legacy.hexdigest()
+                    conn.execute("INSERT INTO upload_chunk_digests VALUES(?,?,?)", (upload_id, index, previous))
+                if previous != actual_digest:
+                    raise ChunkConflict("已确认的分块内容不同")
+                return dict(
+                    index=index, sha256=actual_digest, progress=upload["progress"], duplicate=True, persisted=True
+                )
             with path.open("r+b") as handle:
                 handle.seek(index * upload["chunk_size"])
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
             received = set(upload["received_chunks"])
-            was_new = index not in received
             received.add(index)
-            bytes_received = upload["bytes_received"] + (len(data) if was_new else 0)
+            bytes_received = upload["bytes_received"] + len(data)
             progress = bytes_received / upload["size_bytes"]
             metrics = self._rates.sample(upload_id, "receiving", bytes_received, upload["size_bytes"])
-            with self.db.transaction() as conn:
-                conn.execute("UPDATE uploads SET transfer_metrics_json=? WHERE id=?", (metrics, upload_id))
-                conn.execute(
-                    "UPDATE uploads SET received_json=?,bytes_received=?,progress=?,message=?,updated_at=? WHERE id=?",
-                    (
-                        json.dumps(sorted(received)),
-                        bytes_received,
-                        progress,
-                        f"已接收 {len(received)}/{upload['total_chunks']} 个分块",
-                        utcnow(),
-                        upload_id,
-                    ),
-                )
-        return {"index": index, "sha256": actual_digest, "progress": progress}
+            conn.execute("INSERT INTO upload_chunk_digests VALUES(?,?,?)", (upload_id, index, actual_digest))
+            conn.execute("UPDATE uploads SET transfer_metrics_json=? WHERE id=?", (metrics, upload_id))
+            conn.execute(
+                "UPDATE uploads SET received_json=?,bytes_received=?,progress=?,message=?,updated_at=? WHERE id=?",
+                (
+                    json.dumps(sorted(received)),
+                    bytes_received,
+                    progress,
+                    f"已接收 {len(received)}/{upload['total_chunks']} 个分块",
+                    utcnow(),
+                    upload_id,
+                ),
+            )
+        return dict(index=index, sha256=actual_digest, progress=progress, persisted=True, duplicate=False)
 
     def expected_chunk_size(self, upload_id: str, index: int) -> int:
         upload = self._get(upload_id)
@@ -809,9 +847,15 @@ class UploadService:
             raise ValueError("分块编号越界")
         return min(upload["chunk_size"], upload["size_bytes"] - index * upload["chunk_size"])
 
-    def complete(self, upload_id: str) -> dict:
+    def complete(self, upload_id: str, sha256: str | None = None) -> dict:
         with self._lock(upload_id):
             upload = self._get(upload_id)
+            if sha256:
+                sha256 = sha256.lower()
+                if upload.get("content_sha256") not in (None, sha256):
+                    raise ChunkConflict("整文件摘要冲突")
+                if upload["status"] != "receiving" and not upload.get("content_sha256"):
+                    raise ChunkConflict("任务已提交，无法追加摘要")
             if upload["status"] in {"queued", "transferring", "indexing", "completed"}:
                 return {
                     "completed": True,
@@ -825,6 +869,11 @@ class UploadService:
                 return {"completed": False, "missing_chunks": missing}
 
             def queue_transfer(conn):
+                current = conn.execute("SELECT status FROM uploads WHERE id=? FOR UPDATE", (upload_id,)).fetchone()
+                if current[0] != "receiving":
+                    raise ChunkConflict("任务状态已变化，请重新查询")
+                if sha256:
+                    conn.execute("UPDATE uploads SET content_sha256=? WHERE id=?", (sha256, upload_id))
                 job_id = self.jobs.enqueue(
                     "transfer_upload",
                     {"upload_id": upload_id},

@@ -10,8 +10,32 @@
 - 附带标签、演员或合集的复合写入需要相应权限。例如编辑视频资料中的 `tag_ids` 同时需要 `catalog:write` 和 `tags:write`。加入合集时可传 `unassigned_only: true`，遇到已有归属返回 `409`。解散合集会解除成员关系并保留原件。
 - 回收站查询、移入及恢复各按读取或写入权限授权。永久清理另需 `trash:purge`。已有部分批量接口逐项执行并返回结果，客户端应按响应重试失败项。
 - 搜索提交、合集创建与成员加入、合集复制或移动、时间点创建、来源扫描、服务端目录入库和标签分析接受 `Idempotency-Key`。键为 8–128 个 ASCII 字母、数字、下划线或连字符。相同令牌用同一键重试同一请求时返回已保存响应，改用其他请求返回 `409`。成功回执保留 24 小时。
-- 分块上传使用固定 `client_task_id` 和整文件 `sha256` 创建任务。恢复时查询 `GET /api/v1/uploads/{id}`，跳过 `received_chunks` 中的编号，用 `PUT` 发送剩余块，每块附 `X-Chunk-Sha256`。完成后调用 `POST /api/v1/uploads/{id}/complete`，再查询上传及索引任务。
+- 分块上传建议使用固定 `client_task_id`。已知整文件 `sha256` 时可在创建任务时提供。恢复时查询 `GET /api/v1/uploads/{id}`，跳过 `received_chunks` 中的编号，用 `PUT` 发送剩余块，每块附 `X-Chunk-Sha256`。完成后调用 `POST /api/v1/uploads/{id}/complete`，再查询上传及索引任务。
 - 自动化 Token 可读取允许的缩略图和封面。下载视频原件需要单独勾选 `media:download`，默认关闭。播放流、云盘直连、WebDAV、下载队列以及运维接口继续使用原有凭据。业务任务查询和批量操作仅涉及已开放的任务类型。来源列表返回 ID、名称、类型、状态和是否可写。
+
+## 流式上传已知大小的视频
+
+使用具备 `uploads:read` 和 `uploads:write` 的专用令牌。下载器在客户端访问源站，ImageFind 只接收视频字节。客户端无需缓存完整文件，NAS 仍需足够的暂存空间。
+
+1. 查询 `GET /api/v1/uploads/capabilities`。检查 `accepting_uploads`、`chunk_size` 和 `recommended_parallel`。这是当前进程的负载快照，不预留容量。
+2. 调用 `POST /api/v1/uploads`，例如 `{"upload_mode":"stream","client_task_id":"download-0001","source_id":"目标来源ID","filename":"movie.mp4","size_bytes":104857600}`。同一任务重试时保持 ID、文件名、大小、目录、来源和模式一致。省略模式时沿用标准上传。
+3. 采用创建响应中的 `chunk_size`，从编号 0 开始向 `PUT /api/v1/uploads/{id}/chunks/{index}` 发送原始二进制，每块必须附带 `X-Chunk-Sha256`。末块可以更短。只有收到 `persisted=true` 且摘要匹配才释放内存。接收期间重传相同数据返回 `duplicate=true`，不同数据返回 409。按响应的 `flow_control` 调整后续并发。
+4. 遇到 429 时保留未确认块，遵循 `Retry-After` 后重试。超时或 503 可退避重试。缓冲满时停止读取上游。409 时停止并核对文件版本。源站不支持 Range 时可以从头重新读取并逐块重传校验。一次性链接断开且无法重新获取时，缺失数据无法恢复。
+5. 调用 `POST /api/v1/uploads/{id}/complete`，可选 JSON 请求体 `{"sha256":"整文件的64位十六进制摘要"}`。返回 `missing_chunks` 时补传缺块。提交成功仅表示已排队，后续整文件校验、转存和索引请通过上传状态及任务接口查询。
+
+### Python 示例
+
+安装 httpx，设置 `IMAGEFIND_URL` 和 `IMAGEFIND_TOKEN` 后在项目根目录运行：
+
+```bash
+python scripts/stream_upload.py 'https://example.org/movie.mp4' SOURCE_ID movie.mp4 --directory 下载
+```
+
+示例串行中转带 Content-Length 的 HTTP 直链，使用输出的 `--task ID` 可重试同一文件。示例不处理网页登录、未知长度或多段合并。避免在命令行中使用带秘密参数的链接。
+
+### 服务端调优
+
+每个 API 进程默认使用 4 个专用线程、8 个并发请求名额、每任务 2 个名额和 128 MiB 分块预算。对应配置为 `IMAGEFIND_UPLOAD_WORKERS`、`IMAGEFIND_UPLOAD_MAX_INFLIGHT`、`IMAGEFIND_UPLOAD_MAX_INFLIGHT_PER_TASK`、`IMAGEFIND_UPLOAD_MEMORY_BUDGET_MB`。预算至少应容纳一个配置分块。多进程部署需合计所有进程的预算，并另计网络、反向代理和框架缓冲。检查代理是否启用了请求体预缓存。
 
 ## 示例
 
@@ -199,6 +223,7 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 ### uploads:read
 
+- `GET /v1/uploads/capabilities`
 - `GET /v1/files`
 - `GET /v1/sources`
 - `GET /v1/uploads`

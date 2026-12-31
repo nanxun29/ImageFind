@@ -151,6 +151,7 @@ ROUTES_BY_SCOPE = {
         "GET /v1/files",
         "GET /v1/sources",
         "GET /v1/uploads",
+        "GET /v1/uploads/capabilities",
         "GET /v1/uploads/server-directory/batches",
         "GET /v1/uploads/server-directory/browse",
         "GET /v1/uploads/server-directory/{batch_id}",

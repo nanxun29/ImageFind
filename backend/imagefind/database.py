@@ -807,6 +807,9 @@ class Database:
                 "collection_items(collection_id,video_id) WHERE video_id IS NOT NULL"
             )
             conn.execute("ALTER TABLE uploads ADD COLUMN IF NOT EXISTS client_task_id TEXT")
+            conn.execute("CREATE TABLE IF NOT EXISTS upload_chunk_digests ("
+                         "upload_id TEXT REFERENCES uploads(id) ON DELETE CASCADE, chunk_index INTEGER, "
+                         "sha256 TEXT NOT NULL, PRIMARY KEY(upload_id,chunk_index))")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_uploads_client_task ON "
                 "uploads(client_task_id) WHERE client_task_id IS NOT NULL"

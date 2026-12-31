@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     job_poll_seconds: float = 1.0
     max_upload_mb: int = 20
     upload_chunk_mb: int = 16
+    upload_workers: int = Field(default=4, ge=1, le=64)
+    upload_max_inflight: int = Field(default=8, ge=1)
+    upload_max_inflight_per_task: int = Field(default=2, ge=1)
+    upload_memory_budget_mb: int = Field(default=128, ge=1)
     upload_staging_gb: float = 100.0
     upload_reserve_gb: float = 5.0
     upload_incomplete_days: int = 7

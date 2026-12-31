@@ -49,6 +49,7 @@ from .sources import SourceService
 from .storage import StorageService
 from .storage_locations import StorageGate, StorageLocations
 from .tags import TagSuggestionService
+from .upload_runtime import UploadRuntime
 from .uploads import UploadService
 from .usage import StorageUsageService
 from .vectors import make_vector_store
@@ -95,6 +96,7 @@ class Services:
         self.events = EventBroker()
         self.jobs = JobQueue(self.db, settings.job_poll_seconds, self.resources, self.events, settings=settings)
         self.backups = BackupService(self.db, settings, self.secrets, self.jobs)
+        self.upload_runtime = UploadRuntime(settings)
         self.uploads = UploadService(self.db, settings, self.jobs, self.storage, self.openlist_native)
         self.downloads = DownloadService(self.db, settings, self.jobs, self.storage, self.secrets)
         self.server_uploads = ServerUploads(self)
@@ -423,6 +425,7 @@ class Services:
         ]
 
     async def stop(self) -> None:
+        await asyncio.to_thread(self.upload_runtime.pool.shutdown)
         self._stop.set()
         self.jobs.stop()
         for task in self._background:
