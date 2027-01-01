@@ -11,7 +11,7 @@ from pathlib import Path
 from .accelerator import GPU_MODES
 from .config import Settings
 from .database import Database
-from .jobs import JOB_LANES
+from .jobs import JOB_LANES, LANE_KINDS
 
 IO_PROFILES = {
     "quiet": {
@@ -77,9 +77,9 @@ class ResourceGovernor:
         self._last_sample_at = 0.0
         self._last_sample: dict[str, float | int] | None = None
         self._sample_generation = 0
-        self._lane_sample_generation = {lane: -1 for lane in ("ai", "transfer", "download", "scan")}
-        self._high_samples = {lane: 0 for lane in ("ai", "transfer", "download", "scan")}
-        self._pressure_reasons: dict[str, str | None] = {lane: None for lane in ("ai", "transfer", "download", "scan")}
+        self._lane_sample_generation = {lane: -1 for lane in LANE_KINDS}
+        self._high_samples = {lane: 0 for lane in LANE_KINDS}
+        self._pressure_reasons: dict[str, str | None] = {lane: None for lane in LANE_KINDS}
         self._io_state = "normal"
         self._io_high_samples = 0
         self._io_emergency_samples = 0
@@ -562,7 +562,7 @@ class ResourceGovernor:
                 "paused": 0,
                 "pressure_reason": None,
             }
-            for lane in ("ai", "transfer", "download", "scan", "cover")
+            for lane in LANE_KINDS
         }
         for row in rows:
             lane = JOB_LANES.get(row["kind"], "ai")

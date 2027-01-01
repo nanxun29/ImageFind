@@ -3062,8 +3062,11 @@ def thumbnail(
     _: Annotated[dict, Depends(require_media_auth)],
 ):
     with app.db.read() as conn:
-        row = conn.execute("SELECT thumbnail_path FROM frames WHERE id=?", (frame_id,)).fetchone()
-    if not row or not Path(row["thumbnail_path"]).is_file():
+        row = conn.execute("SELECT id,video_id,timestamp_ms,thumbnail_path FROM frames WHERE id=?", (frame_id,)).fetchone()
+    if row and not Path(row["thumbnail_path"]).is_file():
+        app.thumbnail_repair.request(row)
+        raise HTTPException(503, "Thumbnail pending", headers={"Retry-After": "2", "Cache-Control": "no-store"})
+    if not row:
         raise HTTPException(404, "缩略图不存在")
     content = Path(row["thumbnail_path"]).read_bytes()
     return Response(content=content, media_type="image/webp")
@@ -3165,6 +3168,14 @@ async def _remote_response(
         access.close()
         app.remote_semaphore.release()
         raise
+    token = request.headers.get("x-thumbnail-read")
+    if token and not app.thumbnail_repair.allow_range(
+        token, forwarded.get("range", ""), upstream.status_code, upstream.headers.get("content-range", "")
+    ):
+        await upstream.aclose()
+        access.close()
+        app.remote_semaphore.release()
+        raise HTTPException(502, "Remote range unavailable")
     if upstream.status_code >= 400:
         await upstream.aclose()
         access.close()
@@ -3205,6 +3216,8 @@ async def _remote_response(
     async def stream():
         try:
             async for chunk in upstream.aiter_bytes():
+                if token and not app.thumbnail_repair.consume(token, len(chunk)):
+                    break
                 yield chunk
         finally:
             await upstream.aclose()

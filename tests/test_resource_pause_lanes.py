@@ -16,7 +16,13 @@ class MemorySettings:
 
     @contextmanager
     def read(self):
-        yield SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchall=lambda: []))
+        def execute(query):
+            rows = (
+                [{"kind": "search_request", "status": "queued", "count": 3}] if "GROUP BY kind,status" in query else []
+            )
+            return SimpleNamespace(fetchall=lambda: rows)
+
+        yield SimpleNamespace(execute=execute)
 
     def status(self):
         return {}
@@ -42,6 +48,8 @@ def test_existing_pause_only_blocks_ai_and_scan(monkeypatch, tmp_path):
 
     assert governor.pressure_reason(lane="download") is None
     status = governor.set_manual_transfer_pause(True)
+    assert status["lanes"]["search"]["queued"] == 3
+    assert status["lanes"]["search"]["pressure_reason"] is None
     assert status["manual_transfer_pause"] is True
     assert "传输" in status["lanes"]["transfer"]["pressure_reason"]
     assert "AI" in status["lanes"]["scan"]["pressure_reason"]
@@ -69,7 +77,7 @@ def test_resource_configuration_accepts_independent_transfer_pause(monkeypatch, 
     )
     app = SimpleNamespace(
         resources=governor,
-        accelerator=SimpleNamespace(gpu_profile=lambda: {}),
+        accelerator=SimpleNamespace(gpu_profile=lambda: {}, status=lambda: {}),
         remote_cache=SimpleNamespace(status=lambda: {}),
         sources=SimpleNamespace(rclone=SimpleNamespace(status=lambda: {})),
     )

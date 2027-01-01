@@ -1212,13 +1212,23 @@ class JobQueue:
                 except TimeoutError:
                     pass
                 continue
+            except Exception:
+                logger.exception("Unexpected claim failure in lane %s", lane)
+                await asyncio.sleep(5)
+                continue
             if not claimed:
                 try:
                     await asyncio.wait_for(self._stopping.wait(), timeout=self.poll_seconds)
                 except TimeoutError:
                     pass
                 continue
-            await self._execute_claimed(*claimed)
+            try:
+                await self._execute_claimed(*claimed)
+            except Exception:
+                # Leave unresolved leases to recover_lost_heartbeats. Never
+                # overwrite a result committed before notification failed.
+                logger.exception("Worker %s failed after claiming %s", lane, claimed[0])
+                await asyncio.sleep(5)
 
     def stop(self) -> None:
         self._stopping.set()

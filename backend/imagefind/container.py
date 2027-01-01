@@ -129,6 +129,8 @@ class Services:
         self.media = MediaService(settings, self.runtime_tools, self.remote_cache)
         self.duplicates = DuplicateSuggestions(self.db, self.jobs)
         self.jobs.register("suggest_duplicates", self.duplicates.handle)
+        from .thumbnail_repair import ThumbnailRepair
+        self.thumbnail_repair = ThumbnailRepair(self)
         self.covers = CoverService(self.db, self.jobs, self.media, settings)
         self.jobs.register("set_video_cover", self.covers.handle)
         self.jobs.cover_cancelled = self.covers.cancel_queued
@@ -417,6 +419,7 @@ class Services:
             asyncio.create_task(self.jobs.run(lane="scan"), name="imagefind-scan-worker"),
             asyncio.create_task(self.jobs.run(lane="cover"), name="imagefind-cover-worker"),
             asyncio.create_task(self.jobs.run(lane="search"), name="imagefind-search-worker"),
+            asyncio.create_task(self.thumbnail_repair.run(), name="thumbnail-repair"),
             asyncio.create_task(self._recover_uploads(), name="imagefind-upload-recovery"),
             asyncio.create_task(self._scheduled_scans(), name="imagefind-periodic-scanner"),
             asyncio.create_task(self._watch_manager(), name="imagefind-watch-manager"),
