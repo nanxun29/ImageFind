@@ -375,7 +375,7 @@ void main() {
                 .toImage();
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         await File(
-          '/tmp/imagefind-editor-${width.toInt()}.png',
+          '${Directory.systemTemp.path}/imagefind-editor-${width.toInt()}.png',
         ).writeAsBytes(bytes!.buffer.asUint8List());
         image.dispose();
       });

@@ -13,6 +13,7 @@ import '../api.dart';
 import '../saf_documents.dart';
 import '../state.dart';
 import '../upload_engine.dart';
+import '../import_progress.dart';
 import '../widgets.dart';
 import '../scroll_to_top.dart';
 
@@ -364,9 +365,17 @@ Future<void> _startFolderUpload(BuildContext context, WidgetRef ref) async {
   final target = await _resolveUploadTarget(context, ref);
   if (target == null || !context.mounted) return;
   try {
-    final result = await ref
-        .read(deviceUploadProvider.notifier)
-        .enqueueFolder(sourceId: target.sourceId, conflict: target.conflict);
+    final result = await withImportProgress(
+      context,
+      (progress, cancelled) => ref
+          .read(deviceUploadProvider.notifier)
+          .enqueueFolder(
+            sourceId: target.sourceId,
+            conflict: target.conflict,
+            onProgress: progress,
+            isCancelled: cancelled,
+          ),
+    );
     if (!context.mounted) return;
     if (result.cancelled) return;
     showMessage(

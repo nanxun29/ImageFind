@@ -18,7 +18,8 @@ bool importUploadStarted(Map<String, dynamic> child) =>
 
 bool importUploadComplete(Map<String, dynamic> child) =>
     {'registered', 'deduplicated'}.contains(child['status']) &&
-    child['organization_status'] == 'completed';
+    child['organization_status'] == 'completed' &&
+    child['receipt_needs_verification'] != true;
 
 /// One journal per batch. A cut never removes an unverified or skipped source.
 class FileTaskRunner {
@@ -205,7 +206,7 @@ class FileTaskRunner {
               sink.add(bytes);
               _payload(source, 'Download', bytes.length);
               size += bytes.length;
-              if (DateTime.now().difference(sample).inMilliseconds > 750) {
+              if (DateTime.now().difference(sample).inMilliseconds >= 1000) {
                 row['preparation_done'] = size;
                 save(row, 'preparing');
                 sample = DateTime.now();
@@ -356,9 +357,7 @@ class FileTaskRunner {
           .fold<num>(0, (total, e) => total + (e['size'] as num? ?? 0));
       save(row, 'preparing');
     }
-    final entries = (row['file_import_entries'] as List)
-        .map((e) => Map<String, dynamic>.from(e as Map))
-        .toList();
+    final entries = row['file_import_entries'] as List;
     if (entries.isEmpty) throw StateError('没有可导入的图片或视频');
     if (row['file_import_directories'] == null) {
       final response = await api.map(
@@ -374,7 +373,14 @@ class FileTaskRunner {
       row['file_import_directories'] = response['directories'];
       save(row, 'preparing');
     }
-    final children = await reconcileImportManifest(row, token);
+    final children =
+        row['file_import_manifest_ready'] == true &&
+            row['file_import_incremental'] == true
+        ? store.children('${row['id']}')
+        : await reconcileImportManifest(row, token);
+    for (final child in children.where(importUploadComplete)) {
+      await discardImportPayload(child);
+    }
     row['done'] = children.fold<num>(
       0,
       (n, c) =>
@@ -546,6 +552,8 @@ class FileTaskRunner {
       if (importUploadComplete(child)) await discardImportPayload(child);
       children.add(child);
     }
+    row['file_import_manifest_ready'] = true;
+    store.put(row);
     return children;
   }
 
@@ -660,9 +668,14 @@ class FileTaskRunner {
 
   Future<void> cleanup(Map<String, dynamic> row) async {
     final target = Map<String, dynamic>.from(row['file_target'] as Map? ?? {});
-    final pending = (row['file_plan'] as List? ?? []).where((raw) =>
-      (raw as Map)['committed'] != true && raw['temporary'] != null).toList();
-    if (pending.isNotEmpty && (target['connection_id'] != null || target['local'] == true)) {
+    final pending = (row['file_plan'] as List? ?? [])
+        .where(
+          (raw) =>
+              (raw as Map)['committed'] != true && raw['temporary'] != null,
+        )
+        .toList();
+    if (pending.isNotEmpty &&
+        (target['connection_id'] != null || target['local'] == true)) {
       final provider = await openProvider(target);
       try {
         for (final raw in pending) {

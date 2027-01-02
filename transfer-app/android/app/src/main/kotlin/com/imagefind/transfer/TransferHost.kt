@@ -125,7 +125,7 @@ object TransferHost {
             val saved = preferences().getString("schedule_$cellular", null) ?: continue
             runCatching {
                 val json = JSONObject(saved)
-                record.state = json.optString("state", "waiting_system")
+                record.state = json.optString("state", "waiting_system").let { if (it == "running") "waiting_system" else it }
                 record.requestedAt = json.optLong("requestedAt")
                 record.startedAt = json.optLong("startedAt")
                 record.stoppedAt = json.optLong("stoppedAt")
@@ -141,6 +141,9 @@ object TransferHost {
                 val row = saved.getJSONObject(i)
                 diagnosticEvents.addLast(mapOf("at" to row.optLong("at"), "event" to row.optString("event"), "detail" to row.optString("detail")))
             }
+        }
+        exitHistory().forEach { previous ->
+            recordEvent("process-exit", "reason=${previous["reason"]};status=${previous["status"]};pssKb=${previous["pssKb"]};rssKb=${previous["rssKb"]}")
         }
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
@@ -176,6 +179,7 @@ object TransferHost {
             try {
                 when (call.method) {
                     "previewAllowed" -> result.success(visible && previewConnected && (previewWifi || preferences().getBoolean("cellular", false)))
+                    "exitHistory" -> result.success(exitHistory())
                     "settings" -> {
                         @Suppress("DEPRECATION")
                         val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -220,6 +224,23 @@ object TransferHost {
     }
 
     fun detach(channel: MethodChannel) { clients.remove(channel) }
+    private var lastMemorySample = 0L
+    private fun samplePerformance() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastMemorySample < 30_000) return
+        lastMemorySample = now
+        val memory = android.os.Debug.MemoryInfo()
+        android.os.Debug.getMemoryInfo(memory)
+        recordEvent("performance", "pssKb=${memory.totalPss};pendingCommands=$pendingCommands")
+    }
+
+    private fun exitHistory(): List<Map<String, Any>> = if (Build.VERSION.SDK_INT < 30) emptyList() else runCatching {
+        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 5).map {
+            mapOf<String, Any>("at" to it.timestamp, "reason" to it.reason, "status" to it.status,
+                "pssKb" to it.pss, "rssKb" to it.rss)
+        }
+    }.getOrDefault(emptyList())
+
     private fun preferences() = context.getSharedPreferences("transfer_host", Context.MODE_PRIVATE)
 
     private fun ensureEngine() {
@@ -256,6 +277,8 @@ object TransferHost {
                             payloadTotals[key] = (payloadBase[key] ?: 0L) + number("${key}Transferred")
                         }
                         TransferAwake.active((snapshot["active"] as? Number)?.toInt()?.let { it > 0 } == true)
+                        ensureBackgroundHandoff()
+                        samplePerformance()
                         broadcast()
                         updateNotification()
                         result.success(null)
@@ -337,56 +360,78 @@ object TransferHost {
         return network.build()
     }
 
+    private var lastSubmissionAttempt = 0L
+    private fun submitKnownWork(maySubmit: Boolean): String? {
+        var failure: String? = null
+        for ((cellular, count) in listOf(false to number("wifiPending"), true to number("cellularPending"))) {
+            if (count == 0L || held(cellular)) continue
+            val record = records.getValue(cellular)
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    val jobId = if (cellular) ANY_JOB else WIFI_JOB
+                    val scheduler = context.getSystemService(JobScheduler::class.java)
+                    if (leases.containsKey("fallback:$cellular") || cellular in fallbackPending) continue
+                    if (leases.containsKey("job:$jobId") || scheduler.getPendingJob(jobId) != null) {
+                        // Never replace a queued/running UIDT on resume or repeated taps.
+                        if (!leases.containsKey("job:$jobId")) {
+                            record.state = "waiting_system"
+                            record.detail = "系统任务已存在，等待网络或执行配额"
+                            watchStart(cellular)
+                        }
+                        continue
+                    }
+                    if (!maySubmit) continue
+                    submit(cellular)
+                } else if (maySubmit) {
+                    record.requested(System.currentTimeMillis())
+                    enqueueLegacy(cellular)
+                }
+            } catch (_: IllegalStateException) {
+                if (!startFallback(cellular, maySubmit)) {
+                    failure = "系统未接受后台传输任务，请在前台手动继续"
+                    record.failed(failure)
+                }
+            } catch (_: SecurityException) {
+                if (!startFallback(cellular, maySubmit)) {
+                    failure = "系统拒绝后台传输任务，请在前台手动继续"
+                    record.failed(failure)
+                }
+            }
+        }
+        return failure
+    }
+
+    private fun ensureBackgroundHandoff() {
+        if (!visible || !initialized || System.currentTimeMillis() - lastSubmissionAttempt < 5000L) return
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        val missing = listOf(false to WIFI_JOB, true to ANY_JOB).any { (cellular, id) ->
+            backgroundHandoffNeeded(visible, number(if (cellular) "cellularPending" else "wifiPending"), held(cellular),
+                leases.values.any { it.cellular == cellular } || cellular in fallbackPending,
+                Build.VERSION.SDK_INT >= 34 && scheduler.getPendingJob(id) != null)
+        }
+        if (!missing) return
+        lastSubmissionAttempt = System.currentTimeMillis()
+        // Submit while the Activity is still visible. Waiting for worker refresh
+        // first can lose Android's foreground submission window on Home/lock.
+        submitKnownWork(true)?.let { recordEvent("handoff-failed", it) }
+        saveSchedules()
+    }
+
     fun schedule(result: MethodChannel.Result? = null, userInitiated: Boolean = false) {
         if (!initialized) { result?.error("not-ready", "后台传输尚未初始化", null); return }
         if (userInitiated && visible) {
             allowSubmission = true
             preferences().edit().remove("hold_false").remove("hold_true").apply()
         }
+        ensureBackgroundHandoff()
         result?.let { replies.add(it) }
         if (scheduling) { scheduleAgain = true; return }
         scheduling = true
         val refreshResult = object : MethodChannel.Result {
             override fun success(value: Any?) {
-                var failure: String? = null
                 val maySubmit = visible && allowSubmission
                 allowSubmission = false
-                for ((cellular, count) in listOf(false to number("wifiPending"), true to number("cellularPending"))) {
-                    if (count == 0L) continue
-                    val record = records.getValue(cellular)
-                    try {
-                        if (Build.VERSION.SDK_INT >= 34) {
-                            val jobId = if (cellular) ANY_JOB else WIFI_JOB
-                            val scheduler = context.getSystemService(JobScheduler::class.java)
-                            if (leases.containsKey("fallback:$cellular") || cellular in fallbackPending) continue
-                            if (leases.containsKey("job:$jobId") || scheduler.getPendingJob(jobId) != null) {
-                                // Never replace a queued/running UIDT on resume or repeated taps.
-                                if (!leases.containsKey("job:$jobId")) {
-                                    record.state = "waiting_system"
-                                    record.detail = "系统任务已存在，等待网络或执行配额"
-                                    watchStart(cellular)
-                                }
-                                continue
-                            }
-                            if (!maySubmit) continue
-                            submit(cellular)
-                        } else if (maySubmit) {
-                            record.requested(System.currentTimeMillis())
-                            enqueueLegacy(cellular)
-                        }
-                    } catch (_: IllegalStateException) {
-                        if (!startFallback(cellular, maySubmit)) {
-                            failure = "系统未接受后台传输任务，请在前台手动继续"
-                            record.failed(failure)
-                        }
-                    } catch (_: SecurityException) {
-                        if (!startFallback(cellular, maySubmit)) {
-                            failure = "系统拒绝后台传输任务，请在前台手动继续"
-                            record.failed(failure)
-                        }
-                    }
-                }
-                complete(failure)
+                complete(submitKnownWork(maySubmit))
             }
             override fun error(code: String, message: String?, details: Any?) = complete(message ?: code)
             override fun notImplemented() = complete("后台执行器不支持刷新任务")

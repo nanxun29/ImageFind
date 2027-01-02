@@ -68,3 +68,7 @@ flutter build apk --release --target-platform android-arm64,android-arm,android-
 ```
 
 Flutter 3.41 在集成测试后使用 `--no-pub` 可能沿用包含测试插件的注册文件；发布构建保留默认依赖/平台文件生成步骤。三个 APK 的 SHA-256 记录在 `dist/imagefind-android-1.0.0-build2-checksums.json`。
+
+## 2026-12-08 大队列优化验收
+
+本轮结果、安装包、自动化数据与未完成项目见 [大队列优化验收记录](../docs/releases/android-queue-performance-20261208.md)。本轮未连接 Android 设备，旧记录中的模拟器/发布验收不代表此次万级任务实测；仍需执行真实设备验收。

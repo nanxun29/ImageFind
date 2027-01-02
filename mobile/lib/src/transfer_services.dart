@@ -16,6 +16,7 @@ import 'state.dart';
 import 'upload_api.dart';
 import 'transfer_host.dart';
 import 'transfer_progress.dart';
+import 'update_coalescing.dart';
 
 /// Downloads a library video into the app's offline cache with Range resume.
 ///
@@ -517,26 +518,89 @@ final offlineDownloadControllerProvider =
 final offlineDownloadsProvider = StreamProvider<List<OfflineEntry>>((ref) {
   final database = ref.watch(offlineDatabaseProvider);
   final server = ref.watch(apiProvider).serverRoot;
-  Future<List<OfflineEntry>> owned(List<OfflineEntry> rows) async {
-    final result = <OfflineEntry>[];
-    for (final row in rows) {
-      final context = await database.transferContext('download', row.videoId);
-      if (context?['server'] == server && server != null) result.add(row);
-    }
-    return result;
-  }
-
+  Future<List<OfflineEntry>> owned(List<OfflineEntry> _) =>
+      database.ownedDownloads(server);
   if (!AndroidTransferHost.supported)
     return database.watchDownloads().asyncMap(owned);
   // Drift watchers are isolate-local; the headless engine owns all writes.
   Stream<List<OfflineEntry>> pollLocalDownloads() async* {
-    yield await owned(await database.watchDownloads().first);
-    yield* Stream.periodic(
-      const Duration(seconds: 1),
-    ).asyncMap((_) async => owned(await database.watchDownloads().first));
+    final host = AndroidTransferHost.instance;
+    await host.initialize();
+    yield await database.ownedDownloads(server);
+    Object? version = [host.snapshot['epoch'], host.snapshot['taskRevision']];
+    await for (final snapshot in host.changes.stream) {
+      final next = [snapshot['epoch'], snapshot['taskRevision']];
+      if (sameSnapshot(version, next)) continue;
+      version = next;
+      yield await database.ownedDownloads(server);
+    }
   }
 
   return pollLocalDownloads();
+});
+
+class TransferDownloadPage {
+  const TransferDownloadPage(this.items, this.total);
+  final List<OfflineEntry> items;
+  final int total;
+  bool get hasMore => total > items.length;
+}
+
+final transferDownloadLimitProvider = StateProvider<int>((_) => 100);
+final transferDownloadFilterProvider = StateProvider<String>((_) => 'all');
+final transferDownloadPageProvider = StreamProvider<TransferDownloadPage>((
+  ref,
+) {
+  final limit = ref.watch(transferDownloadLimitProvider);
+  final filter = ref.watch(transferDownloadFilterProvider);
+  ref.watch(apiProvider.select((api) => api.serverRoot));
+  if (!AndroidTransferHost.supported) {
+    final value = ref.watch(offlineDownloadsProvider);
+    return Stream.value(
+      TransferDownloadPage(
+        value.valueOrNull ?? const [],
+        value.valueOrNull?.length ?? 0,
+      ),
+    );
+  }
+  Stream<TransferDownloadPage> pages() async* {
+    final host = AndroidTransferHost.instance;
+    await host.initialize();
+    Future<TransferDownloadPage> load() async {
+      final items = <OfflineEntry>[];
+      int offset = 0, total = 0;
+      do {
+        final page = await host.queryTasks(
+          kind: 'download',
+          filter: filter,
+          offset: offset,
+        );
+        if (!page.containsKey('items'))
+          return const TransferDownloadPage([], 0);
+        items.addAll(
+          (page['items'] as List).map(
+            (r) => OfflineEntry.fromJson(Map<String, dynamic>.from(r as Map)),
+          ),
+        );
+        total = (page['total'] as num?)?.toInt() ?? items.length;
+        final next = page['next'] as int?;
+        if (next == null) break;
+        offset = next;
+      } while (items.length < limit);
+      return TransferDownloadPage(items, total);
+    }
+
+    var version = [host.snapshot['epoch'], host.snapshot['taskRevision']];
+    yield await load();
+    await for (final snapshot in host.changes.stream) {
+      final next = [snapshot['epoch'], snapshot['taskRevision']];
+      if (sameSnapshot(version, next)) continue;
+      version = next;
+      yield await load();
+    }
+  }
+
+  return pages();
 });
 
 final hiddenDownloadHistoryProvider = StreamProvider<Set<String>>(

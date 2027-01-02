@@ -1,5 +1,7 @@
 package com.imagefind.mobile
 
+import android.app.ActivityManager
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -132,6 +134,9 @@ object TransferHost {
                 diagnosticEvents.addLast(mapOf("at" to row.optLong("at"), "event" to row.optString("event"), "detail" to row.optString("detail")))
             }
         }
+        exitHistory().forEach { previous ->
+            recordEvent("process-exit", "reason=${previous["reason"]};status=${previous["status"]};pssKb=${previous["pssKb"]};rssKb=${previous["rssKb"]}")
+        }
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             NotificationChannel(NOTICE_CHANNEL, "上传与下载", NotificationManager.IMPORTANCE_LOW)
@@ -162,6 +167,7 @@ object TransferHost {
         channel.setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
+                    "exitHistory" -> result.success(exitHistory())
                     "settings" -> {
                         result.success(mapOf("cellular" to preferences().getBoolean("cellular", false),
                             "openTransfers" to openTransfers))
@@ -209,6 +215,23 @@ object TransferHost {
         clients.remove(channel)
         if (playing.remove(channel) != null) sendNetwork()
     }
+    private var lastMemorySample = 0L
+    private fun samplePerformance() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastMemorySample < 30_000) return
+        lastMemorySample = now
+        val memory = android.os.Debug.MemoryInfo()
+        android.os.Debug.getMemoryInfo(memory)
+        recordEvent("performance", "pssKb=${memory.totalPss};pendingCommands=$pendingCommands")
+    }
+
+    private fun exitHistory(): List<Map<String, Any>> = if (Build.VERSION.SDK_INT < 30) emptyList() else runCatching {
+        context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 5).map {
+            mapOf<String, Any>("at" to it.timestamp, "reason" to it.reason, "status" to it.status,
+                "pssKb" to it.pss, "rssKb" to it.rss)
+        }
+    }.getOrDefault(emptyList())
+
     private fun preferences() = context.getSharedPreferences("transfer_host", Context.MODE_PRIVATE)
 
     private fun ensureEngine() {
@@ -239,6 +262,7 @@ object TransferHost {
                         @Suppress("UNCHECKED_CAST")
                         snapshot = call.arguments as? Map<String, Any?> ?: emptyMap()
                         TransferAwake.active((snapshot["active"] as? Number)?.toInt()?.let { it > 0 } == true)
+                        samplePerformance()
                         broadcast()
                         updateNotification()
                         result.success(null)

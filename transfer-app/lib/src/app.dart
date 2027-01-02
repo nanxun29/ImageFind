@@ -5,8 +5,7 @@ import 'worker.dart'
         clearableTransferHistory,
         successfulTransferStates,
         isNetworkPayloadTask,
-        resumeBlockLabels,
-        terminalStates;
+        resumeBlockLabels;
 import 'dual_pane.dart';
 import 'task_order.dart';
 import 'transfer_awake.dart';
@@ -16,6 +15,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'file_preview.dart';
+import 'import_progress.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -186,12 +186,7 @@ class _TransferHomeState extends State<TransferHome> {
         );
         parallelFiles =
             (snap['parallelFiles'] as num?)?.toInt() ?? parallelFiles;
-        setState(
-          () => tasks = (snap['tasks'] as List? ?? [])
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList(),
-        );
-        paneKey.currentState?.reconcileClipboard(tasks);
+        acceptTaskChanges(snap);
       } else if (call.method == 'openTransfers')
         setState(() => tab = 1);
     });
@@ -207,6 +202,11 @@ class _TransferHomeState extends State<TransferHome> {
   @override
   void dispose() {
     polling?.cancel();
+    taskReloadTimer?.cancel();
+    taskSummary.dispose();
+    for (final row in taskRows.values) {
+      row.dispose();
+    }
     searchTimer?.cancel();
     standbySnapshot.dispose();
     host.setMethodCallHandler(null);
@@ -214,6 +214,200 @@ class _TransferHomeState extends State<TransferHome> {
     password.dispose();
     authorization.dispose();
     super.dispose();
+  }
+
+  final taskRows = <String, ValueNotifier<Map<String, dynamic>>>{};
+  final taskSummary = ValueNotifier<Map<String, dynamic>>({});
+  Map<String, int> taskCounts = {};
+  int? taskNext;
+  final childNext = <String, int?>{};
+  final childPages = <String, List<Map<String, dynamic>>>{};
+  String? taskEpoch;
+  int taskRevision = 0, taskLoadGeneration = 0, taskStructureRevision = -1;
+  bool loadingTasks = false, taskReloadPending = false;
+  Timer? taskReloadTimer;
+
+  Future<Map<String, dynamic>> taskQuery([
+    Map<String, dynamic> args = const {},
+  ]) async =>
+      await host.invokeMapMethod<String, dynamic>('command', {
+        'action': 'queryTasks',
+        'filter': taskFilter,
+        ...args,
+      }) ??
+      {};
+
+  bool taskEligible(Map<String, dynamic> task, String? action) =>
+      task['cleanup_local_failed'] != true &&
+      switch (action) {
+        'pauseAll' => !{
+          'completed',
+          'registered',
+          'deduplicated',
+          'cancelled',
+          'deleting',
+          'paused',
+          'failed',
+        }.contains(task['status']),
+        'resumeAll' => task['status'] == 'paused',
+        'retryFailed' =>
+          {'failed', 'partial_failed'}.contains(task['status']) ||
+              (task['failed_children'] as num? ?? 0) > 0,
+        _ => true,
+      };
+  Future<List<String>> matchingTaskKeys([String? operation]) async {
+    final result = await taskQuery({'keysOnly': true, 'operation': operation});
+    return result['keys'] is List
+        ? List<String>.from(result['keys'] as List)
+        : tasks
+              .where((r) => taskEligible(r, operation))
+              .map((r) => '${r['id']}')
+              .toList();
+  }
+
+  void requestTaskReload() {
+    taskReloadPending = true;
+    taskReloadTimer ??= Timer(const Duration(milliseconds: 200), () {
+      taskReloadTimer = null;
+      if (mounted && !loadingTasks) unawaited(loadTaskPage());
+    });
+  }
+
+  void acceptTaskChanges(Map<String, dynamic> snap) {
+    final epoch = snap['epoch'] as String?;
+    if (epoch == null && snap['tasks'] is List) {
+      setState(
+        () => tasks = (snap['tasks'] as List)
+            .map((r) => Map<String, dynamic>.from(r as Map))
+            .toList(),
+      );
+      taskSummary.value = totalProgress;
+      return;
+    }
+    var structural =
+        (snap['structureRevision'] as num?)?.toInt() != taskStructureRevision ||
+        epoch != taskEpoch ||
+        snap['invalidate'] == true ||
+        (snap['fromRevision'] as num? ?? 0) > taskRevision;
+    for (final raw in snap['updates'] as List? ?? []) {
+      final row = Map<String, dynamic>.from(raw as Map);
+      final notifier = taskRows['${row['id']}'];
+      if (notifier == null) {
+        continue;
+      }
+      final old = notifier.value;
+      for (final field in [
+        'status',
+        'file_parent',
+        'archive_parent',
+        'history_hidden',
+        'organization_error',
+      ]) {
+        if (old[field] != row[field]) structural = true;
+      }
+      notifier.value = {...old, ...row};
+    }
+    if ((snap['deleted'] as List? ?? []).isNotEmpty) structural = true;
+    taskStructureRevision = (snap['structureRevision'] as num?)?.toInt() ?? -1;
+    taskEpoch = epoch;
+    taskRevision = (snap['revision'] as num?)?.toInt() ?? taskRevision;
+    if (structural) requestTaskReload();
+    taskSummary.value = totalProgress;
+    unawaited(reconcileClipboardTask());
+  }
+
+  Future<void> reconcileClipboardTask() async {
+    final pane = paneKey.currentState;
+    final id = pane?.clipboardTaskId;
+    if (id == null) return;
+    final task = await host.invokeMapMethod<String, dynamic>('command', {
+      'action': 'clipboardProgress',
+      'key': id,
+    });
+    if (mounted && task != null) pane?.reconcileClipboard([task]);
+  }
+
+  Future<void> loadTaskPage({bool more = false, String? parent}) async {
+    if (loadingTasks || !mounted) {
+      taskReloadPending = true;
+      return;
+    }
+    loadingTasks = true;
+    taskReloadPending = false;
+    final generation = taskLoadGeneration;
+    final filter = taskFilter;
+    try {
+      final old = parent == null
+          ? tasks.where((r) => parentTask(r) == null).toList()
+          : childPages[parent] ?? [];
+      final target = more ? 100 : (old.length < 100 ? 100 : old.length);
+      var offset = more
+          ? (parent == null ? taskNext : childNext[parent]) ?? 0
+          : 0;
+      final loaded = <Map<String, dynamic>>[];
+      Map<String, dynamic> result = {};
+      do {
+        result = await taskQuery({'offset': offset, 'parent': ?parent});
+        if (!result.containsKey('items')) return;
+        if (!mounted ||
+            generation != taskLoadGeneration ||
+            filter != taskFilter)
+          return;
+        loaded.addAll(
+          (result['items'] as List? ?? []).map(
+            (r) => Map<String, dynamic>.from(r as Map),
+          ),
+        );
+        offset = (result['next'] as num?)?.toInt() ?? 0;
+      } while (result['next'] != null && loaded.length < target);
+      if (taskEpoch == result['epoch'] &&
+          taskRevision > (result['revision'] as num? ?? 0))
+        taskReloadPending = true;
+      taskEpoch = result['epoch'] as String?;
+      taskRevision = (result['revision'] as num?)?.toInt() ?? taskRevision;
+      for (final row in loaded) {
+        final id = '${row['id']}';
+        (taskRows[id] ??= ValueNotifier(row)).value = row;
+      }
+      setState(() {
+        if (parent == null) {
+          final roots = more ? [...old, ...loaded] : loaded;
+          tasks = {
+            for (final r in [...roots, ...childPages.values.expand((r) => r)])
+              '${r['id']}': r,
+          }.values.toList();
+          taskNext = result['next'] as int?;
+          taskCounts = {
+            for (final e in (result['counts'] as Map? ?? {}).entries)
+              '${e.key}': (e.value as num).toInt(),
+          };
+        } else {
+          childPages[parent] = more ? [...old, ...loaded] : loaded;
+          childNext[parent] = result['next'] as int?;
+          tasks = {
+            for (final r in [
+              ...tasks.where((r) => parentTask(r) != parent),
+              ...childPages[parent]!,
+            ])
+              '${r['id']}': r,
+          }.values.toList();
+        }
+      });
+      if (!more && parent == null) {
+        for (final id in expandedTaskGroups.toList()) {
+          loadingTasks = false;
+          await loadTaskPage(parent: id);
+          loadingTasks = true;
+        }
+      }
+    } on MissingPluginException {
+      // Hosts without the Android bridge do not have a worker queue.
+    } catch (error) {
+      if (mounted) setState(() => notice = '任务读取失败，请重试');
+    } finally {
+      loadingTasks = false;
+      if (mounted && taskReloadPending) requestTaskReload();
+    }
   }
 
   Future<void> restore() async {
@@ -267,9 +461,8 @@ class _TransferHomeState extends State<TransferHome> {
         snapshot?['totalProgress'] as Map? ?? {},
       );
       parallelFiles = (snapshot?['parallelFiles'] as num?)?.toInt() ?? 2;
-      tasks = (snapshot?['tasks'] as List? ?? [])
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      if (snapshot != null) acceptTaskChanges(snapshot);
+      await loadTaskPage();
     } catch (e) {
       notice = '任务恢复失败，可重试';
     }
@@ -349,7 +542,27 @@ class _TransferHomeState extends State<TransferHome> {
   Future<void> command(
     String action, {
     Map<String, dynamic> extra = const {},
-  }) => host.invokeMethod<void>('command', {'action': action, ...extra});
+  }) async {
+    final rows = extra['tasks'];
+    if (action != 'add' || rows is! List || rows.length <= 200) {
+      await host.invokeMethod<void>('command', {'action': action, ...extra});
+      return;
+    }
+    await withImportProgress(context, (progress, cancelled) async {
+      for (var offset = 0; offset < rows.length; offset += 200) {
+        if (cancelled()) break;
+        final chunk = rows.skip(offset).take(200).toList();
+        await host.invokeMethod<void>('command', {
+          'action': action,
+          ...extra,
+          'tasks': chunk,
+        });
+        progress('已加入 ${offset + chunk.length} / ${rows.length} 项，停止后保留已加入任务');
+        await Future<void>.delayed(Duration.zero);
+      }
+    });
+  }
+
   Future<void> perform(Future<void> Function() work, {String? success}) async {
     if (busy) return;
     setState(() {
@@ -576,7 +789,18 @@ class _TransferHomeState extends State<TransferHome> {
             'imagefind/saf',
           ).invokeMethod<String>('directoryName', {'treeUri': tree}) ??
           '导入视频';
-      videos = await documents.listVideos(tree);
+      if (!mounted) return;
+      var stopped = false;
+      final scanned = await withImportProgress(
+        context,
+        (progress, cancelled) => documents.listVideos(
+          tree,
+          onProgress: (n) => progress('已读取 $n 个媒体'),
+          isCancelled: () => stopped = cancelled(),
+        ),
+      );
+      if (stopped) return;
+      videos = scanned;
     } else
       videos = await documents.pickVideos(
         fromFiles: fromFiles,
@@ -983,18 +1207,26 @@ class _TransferHomeState extends State<TransferHome> {
   }
 
   Future<void> queueAction(String action, {List<String>? keys}) async {
+    keys ??= await matchingTaskKeys(action);
+    if (taskEpoch == null) {
+      final allowed = tasks
+          .where((r) => taskEligible(r, action))
+          .map((r) => r['id'])
+          .toSet();
+      keys = keys.where(allowed.contains).toList();
+    }
+    final selection = List<String>.of(keys);
     Map<String, dynamic>? result;
     result = await host.invokeMapMethod<String, dynamic>('command', {
       'action': action == 'retryFailed' ? 'retryFailedAll' : action,
-      'keys': ?keys,
+      'keys': selection,
     });
     await host.invokeMethod<void>(
       'schedule',
       {'resumeAll', 'retryFailed'}.contains(action) &&
           tasks.any(
             (task) =>
-                (keys == null || keys.contains(task['id'])) &&
-                isNetworkPayloadTask(task),
+                selection.contains(task['id']) && isNetworkPayloadTask(task),
           ),
     );
     if (mounted && (result?['skipped'] as num? ?? 0) > 0) {
@@ -1552,6 +1784,11 @@ class _TransferHomeState extends State<TransferHome> {
   }
 
   Future<void> clearHistory(List<String> keys, {String? scope}) async {
+    if (taskEpoch != null) {
+      final result = await taskQuery({'keysOnly': true, 'filter': 'all'});
+      keys = List<String>.from(result['keys'] as List? ?? []);
+      if (!mounted) return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -1624,12 +1861,19 @@ class _TransferHomeState extends State<TransferHome> {
     final all = orderedTasks(tasks);
     final ids = all.map((t) => t['id']).toSet();
     final roots = all.where((t) => !ids.contains(parentTask(t))).toList();
+    final grouped = <String, List<Map<String, dynamic>>>{};
+    for (final row in all) {
+      final parent = parentTask(row);
+      if (parent != null) (grouped[parent] ??= []).add(row);
+    }
     List<Map<String, dynamic>> children(Map<String, dynamic> t) =>
-        all.where((c) => parentTask(c) == t['id']).toList();
+        grouped[t['id']] ?? const [];
     bool visible(Map<String, dynamic> t, String filter) =>
         matchesTask(t, filter) ||
         children(t).any((c) => matchesTask(c, filter));
-    final filtered = roots.where((t) => visible(t, taskFilter)).toList();
+    final filtered = taskEpoch == null
+        ? roots.where((t) => visible(t, taskFilter)).toList()
+        : roots;
     final history = all
         .where(clearableTransferHistory)
         .map((t) => '${t['id']}')
@@ -1637,64 +1881,63 @@ class _TransferHomeState extends State<TransferHome> {
     final actionRows = selectingTasks
         ? all.where((t) => selectedTasks.contains('${t['id']}')).toList()
         : all;
-    bool eligible(Map<String, dynamic> task, String action) =>
-        task['cleanup_local_failed'] != true &&
-        switch (action) {
-          'resumeAll' => task['status'] == 'paused',
-          'retryFailed' =>
-            {'failed', 'partial_failed'}.contains(task['status']) ||
-                (task['failed_children'] as num? ?? 0) > 0,
-          _ =>
-            !terminalStates.contains(task['status']) &&
-                !{'paused', 'failed'}.contains(task['status']),
-        };
     Widget queueButton(String action, String label, IconData icon) =>
         IconButton(
           tooltip: label,
           icon: Icon(icon),
-          onPressed: busy || !actionRows.any((t) => eligible(t, action))
+          onPressed:
+              busy ||
+                  (selectingTasks
+                      ? !actionRows.any((r) => taskEligible(r, action)) &&
+                            !selectedTasks.any((id) => !ids.contains(id))
+                      : (taskCounts[taskFilter] ?? actionRows.length) == 0)
               ? null
               : () => perform(
                   () => queueAction(
                     action,
-                    keys: actionRows
-                        .where((t) => eligible(t, action))
-                        .map((t) => '${t['id']}')
-                        .toList(),
+                    keys: selectingTasks ? selectedTasks.toList() : null,
                   ),
                 ),
         );
     final visibleRows = <Map<String, dynamic>>[];
     for (final root in filtered) {
       visibleRows.add(root);
-      if (expandedTaskGroups.contains(root['id']))
+      if (expandedTaskGroups.contains(root['id'])) {
         visibleRows.addAll(children(root));
+        if (childNext['${root['id']}'] != null)
+          visibleRows.add({'loadParent': '${root['id']}'});
+      }
     }
     return Column(
       children: [
-        if ((totalProgress['count'] as num? ?? 0) > 0)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '本轮传输 · ${totalProgress['completed'] ?? 0}/${totalProgress['count']} 个文件 · ${totalProgress['failed'] ?? 0} 个失败',
+        ValueListenableBuilder<Map<String, dynamic>>(
+          valueListenable: taskSummary,
+          builder: (_, totalProgress, _) =>
+              (totalProgress['count'] as num? ?? 0) <= 0
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '本轮传输 · ${totalProgress['completed'] ?? 0}/${totalProgress['count']} 个文件 · ${totalProgress['failed'] ?? 0} 个失败',
+                      ),
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: totalProgress['indeterminate'] == true
+                            ? null
+                            : (totalProgress['percent'] as num? ?? 0) / 100,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${transferByteLabel(totalProgress['doneBytes'] as num? ?? 0, totalProgress['indeterminate'] == true ? null : totalProgress['totalBytes'] as num?)} · ${transferSpeedLabel(totalProgress['bytesPerSecond'] as num?)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 8),
-                LinearProgressIndicator(
-                  value: totalProgress['indeterminate'] == true
-                      ? null
-                      : (totalProgress['percent'] as num? ?? 0) / 100,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '${transferByteLabel(totalProgress['doneBytes'] as num? ?? 0, totalProgress['indeterminate'] == true ? null : totalProgress['totalBytes'] as num?)} · ${transferSpeedLabel(totalProgress['bytesPerSecond'] as num?)}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
+        ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Row(
@@ -1703,7 +1946,7 @@ class _TransferHomeState extends State<TransferHome> {
                 child: Text(
                   selectingTasks
                       ? '已选 ${selectedTasks.length} 项'
-                      : '${filtered.length} 项任务',
+                      : '${taskCounts[taskFilter] ?? filtered.length} 项任务',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -1711,13 +1954,10 @@ class _TransferHomeState extends State<TransferHome> {
                 IconButton(
                   tooltip: '全选',
                   icon: const Icon(Icons.select_all),
-                  onPressed: () => setState(
-                    () => selectedTasks.addAll(
-                      visibleRows
-                          .where((t) => t['status'] != 'deleting')
-                          .map((t) => '${t['id']}'),
-                    ),
-                  ),
+                  onPressed: () async {
+                    final keys = await matchingTaskKeys();
+                    if (mounted) setState(() => selectedTasks.addAll(keys));
+                  },
                 ),
                 IconButton(
                   tooltip: '退出选择',
@@ -1813,13 +2053,22 @@ class _TransferHomeState extends State<TransferHome> {
                       child: ChoiceChip(
                         showCheckmark: false,
                         label: Text(
-                          '${entry.value} ${roots.where((t) => visible(t, entry.key)).length}',
+                          '${entry.value} ${taskCounts[entry.key] ?? roots.where((t) => visible(t, entry.key)).length}',
                         ),
                         selected: taskFilter == entry.key,
-                        onSelected: (_) => setState(() {
-                          taskFilter = entry.key;
-                          selectedTasks.clear();
-                        }),
+                        onSelected: (_) {
+                          setState(() {
+                            taskFilter = entry.key;
+                            selectedTasks.clear();
+                            taskLoadGeneration++;
+                            if (taskEpoch != null) {
+                              childPages.clear();
+                              expandedTaskGroups.clear();
+                              tasks = [];
+                            }
+                          });
+                          if (taskEpoch != null) requestTaskReload();
+                        },
                       ),
                     ),
                 ],
@@ -1831,19 +2080,38 @@ class _TransferHomeState extends State<TransferHome> {
           child: visibleRows.isEmpty
               ? Center(child: Text(tasks.isEmpty ? '还没有传输任务' : '没有符合条件的任务'))
               : ListView.separated(
-                  itemCount: visibleRows.length,
+                  itemCount: visibleRows.length + (taskNext == null ? 0 : 1),
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (_, i) {
+                    if (i == visibleRows.length)
+                      return TextButton(
+                        onPressed: () => loadTaskPage(more: true),
+                        child: const Text('加载更多任务'),
+                      );
+                    if (visibleRows[i]['loadParent'] != null)
+                      return TextButton(
+                        onPressed: () => loadTaskPage(
+                          more: true,
+                          parent: '${visibleRows[i]['loadParent']}',
+                        ),
+                        child: const Text('加载更多子任务'),
+                      );
                     final task = visibleRows[i],
                         nested = ids.contains(parentTask(visibleRows[i]));
                     final childRows = children(task);
                     return Padding(
+                      key: ValueKey(task['id']),
                       padding: EdgeInsets.only(left: nested ? 20 : 0),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          taskRow(task),
-                          if (childRows.isNotEmpty)
+                          ValueListenableBuilder<Map<String, dynamic>>(
+                            valueListenable: taskRows['${task['id']}'] ??=
+                                ValueNotifier(task),
+                            builder: (_, value, _) => taskRow(value),
+                          ),
+                          if ((task['childCount'] as num? ?? childRows.length) >
+                              0)
                             Align(
                               alignment: Alignment.centerLeft,
                               child: TextButton.icon(
@@ -1852,11 +2120,26 @@ class _TransferHomeState extends State<TransferHome> {
                                       ? Icons.expand_less
                                       : Icons.expand_more,
                                 ),
-                                label: Text('${childRows.length} 个子任务'),
-                                onPressed: () => setState(() {
-                                  if (!expandedTaskGroups.add('${task['id']}'))
-                                    expandedTaskGroups.remove('${task['id']}');
-                                }),
+                                label: Text(
+                                  '${task['childCount'] ?? childRows.length} 个子任务',
+                                ),
+                                onPressed: () {
+                                  setState(() {
+                                    if (!expandedTaskGroups.add(
+                                      '${task['id']}',
+                                    ))
+                                      expandedTaskGroups.remove(
+                                        '${task['id']}',
+                                      );
+                                  });
+                                  if (taskEpoch != null &&
+                                      expandedTaskGroups.contains(
+                                        '${task['id']}',
+                                      ))
+                                    unawaited(
+                                      loadTaskPage(parent: '${task['id']}'),
+                                    );
+                                },
                               ),
                             ),
                         ],
@@ -2170,9 +2453,9 @@ class _TransferHomeState extends State<TransferHome> {
                 '${bytes(done)} / ${bytes(size)}${{'uploading', 'downloading'}.contains(status) && (task['speed'] as num? ?? 0) > 0 && DateTime.now().millisecondsSinceEpoch - (task['speed_sample_at'] as num? ?? 0) < 3000 ? ' · ${transferSpeedLabel(task['speed'] as num, done, size)}' : ''}',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-            if (task['kind'] == 'collection' && task['operation_result'] is Map)
+            if (task['kind'] == 'collection' && task['operation_counts'] is Map)
               Text(
-                '已完成 ${(task['operation_result']['completed'] as List).length} 项 · 跳过 ${(task['operation_result']['skipped'] as List).length} 项',
+                '已完成 ${task['operation_counts']['completed']} 项 · 跳过 ${task['operation_counts']['skipped']} 项',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             if (task['error'] != null)

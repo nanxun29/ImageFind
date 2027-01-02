@@ -190,6 +190,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     this._api,
     this._database, {
     bool observeLifecycle = true,
+    this.workerMode = false,
     Future<void> Function(bool enabled)? wakeLock,
     int concurrency = defaultUploadConcurrency,
     DocumentStager? documents,
@@ -213,6 +214,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     }
   }
 
+  final bool workerMode;
   final AndroidTransferHost? remote;
   final Future<void Function()> Function(UploadCancellationToken)?
   acquirePermit;
@@ -223,26 +225,92 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   List<DeviceUploadTask> get tasks => state;
   Set<String> get runningKeys => Set.unmodifiable(_running);
   Future<void> refresh() => _reloadRows();
+  int _refreshDeferrals = 0;
+  bool _refreshDeferred = false;
+  Future<T> deferRefresh<T>(Future<T> Function() work) async {
+    _refreshDeferrals++;
+    try {
+      return await work();
+    } finally {
+      _refreshDeferrals--;
+      if (_refreshDeferrals == 0 && _refreshDeferred) {
+        _refreshDeferred = false;
+        await _reloadRows();
+      }
+    }
+  }
+
+  Future<void> bulkCommands(List<Map<String, dynamic>> commands) async {
+    if (remote == null || commands.isEmpty) return;
+    final size =
+        commands.any(
+          (c) => {
+            'cancel',
+            'delete',
+            'clearHistory',
+            'clearServerHistory',
+          }.contains(c['action']),
+        )
+        ? 16
+        : 200;
+    await deferRefresh(() async {
+      _refreshDeferred = true;
+      for (var offset = 0; offset < commands.length; offset += size) {
+        await remote!.command(
+          'bulk',
+          extra: {'commands': commands.skip(offset).take(size).toList()},
+        );
+      }
+      if (commands.any((c) => c['action'] == 'resume'))
+        await remote!.schedule();
+      _refreshDeferred = true;
+    });
+  }
+
+  int pageLimit = 100;
+  int _pageTotal = 0, _historyTotal = 0;
+  String pageFilter = 'all';
+  bool get hasMoreTasks =>
+      remote != null && (_pageTotal > pageLimit || _historyTotal > pageLimit);
+  Future<void> loadMoreTasks() async {
+    pageLimit += 100;
+    await _reloadRows();
+  }
+
+  Future<void> loadAllTasks() async {
+    pageLimit = 1 << 30;
+    await _reloadRows();
+  }
+
+  Future<void> setTaskFilter(String filter) async {
+    if (remote == null || pageFilter == filter) return;
+    pageFilter = filter;
+    pageLimit = 100;
+    await _reloadRows();
+  }
+
   void dispatch() => _pump();
 
   Object? _lastRemoteTasks;
   Object? _lastRemoteStructure;
 
   void _remoteChanged(Map<String, dynamic> snapshot) {
-    final tasks = snapshot['uploads'];
-    if (!mounted || tasks is! List || sameSnapshot(tasks, _lastRemoteTasks))
+    if (_refreshDeferrals > 0) {
+      _refreshDeferred = true;
       return;
-    _lastRemoteTasks = tasks;
-    final structure = [
-      for (final task in tasks)
-        if (task is Map)
-          [task['key'], task['status'], task['uploadId'], task['error']],
-    ];
-    if (!sameSnapshot(structure, _lastRemoteStructure)) {
-      _lastRemoteStructure = structure;
+    }
+    final tasks = snapshot['uploads'];
+    if (!mounted || tasks is! List) return;
+    final revision = [snapshot['epoch'], snapshot['taskRevision']];
+    if (!sameSnapshot(revision, _lastRemoteStructure)) {
+      _lastRemoteStructure = revision;
       unawaited(_reloadRows());
     }
+    if (sameSnapshot(tasks, _lastRemoteTasks)) return;
+    _lastRemoteTasks = tasks;
+    final liveKeys = tasks.whereType<Map>().map((r) => '${r['key']}').toSet();
     state = [
+      ...state.where((t) => !liveKeys.contains(t.key)),
       for (final raw in tasks)
         if (raw is Map)
           DeviceUploadTask(
@@ -346,6 +414,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   String? _batchId;
 
   List<UploadEntry> _rows = const [];
+  Map<String, UploadEntry> _rowsByKey = {};
   Timer? _heartbeat;
   bool _suspended = false;
   bool _authenticated = false;
@@ -447,100 +516,116 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     required String sourceId,
     String conflict = 'rename',
     Map<String, dynamic> target = const {},
+    void Function(int, int)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     if (candidates.isEmpty) return;
     if (remote != null) await remote!.initialize();
     final skipped = <String>[];
     final keys = <String>[];
     final sizes = <String, int>{};
-    for (final candidate in candidates) {
-      int size;
-      try {
-        size = await candidate.length();
-      } catch (error) {
-        final key = UploadStore.newKey();
-        await _store.saveTarget(key, target);
-        await _store.save(
-          UploadEntriesCompanion.insert(
-            key: key,
-            sourceId: sourceId,
-            filename: candidate.filename,
-            sizeBytes: 0,
-            sourcePath: Value(candidate.sourcePath),
-            status: const Value('failed'),
-            error: Value('来源读取失败：${_describe(error)}'),
-          ),
-        );
-        if (remote != null) {
-          await _database.bindTransfer(
-            'upload',
-            key,
-            (_api as ImageFindApi).serverRoot!,
-            cellular: remote!.defaultCellular,
+    for (var offset = 0; offset < candidates.length; offset += 200) {
+      if (isCancelled?.call() == true) break;
+      final progressItems = <Map<String, dynamic>>[];
+      await _database.transaction(() async {
+        for (final candidate in candidates.skip(offset).take(200)) {
+          if (isCancelled?.call() == true) break;
+          onProgress?.call(keys.length, candidates.length);
+          int size;
+          try {
+            size = await candidate.length();
+          } catch (error) {
+            final key = UploadStore.newKey();
+            await _store.saveTarget(key, target);
+            await _store.save(
+              UploadEntriesCompanion.insert(
+                key: key,
+                sourceId: sourceId,
+                filename: candidate.filename,
+                sizeBytes: 0,
+                sourcePath: Value(candidate.sourcePath),
+                status: const Value('failed'),
+                error: Value('来源读取失败：${_describe(error)}'),
+              ),
+            );
+            if (remote != null) {
+              await _database.bindTransfer(
+                'upload',
+                key,
+                (_api as ImageFindApi).serverRoot!,
+                cellular: remote!.defaultCellular,
+              );
+            }
+            keys.add(key);
+            sizes[key] = 0;
+            continue;
+          }
+          final isDocument = candidate.sourcePath.startsWith('content://');
+          // SAF may not report a size for a provider-backed document; the real size
+          // is known once it is copied into staging.
+          if (size <= 0 && !isDocument) {
+            skipped.add(candidate.filename);
+            continue;
+          }
+          final key = UploadStore.newKey();
+          await _store.saveTarget(key, target);
+          if (remote != null) {
+            await _database.bindTransfer(
+              'upload',
+              key,
+              (_api as ImageFindApi).serverRoot!,
+              cellular: remote!.defaultCellular,
+            );
+          }
+          if (candidate.file case final file?) _pendingFiles[key] = file;
+          if (_api is ImageFindApi && _api.serverRoot != null) {
+            progressItems.add({
+              'task_key': key,
+              'size': size,
+              'done': 0,
+              'status': 'queued',
+            });
+          }
+          await _store.save(
+            UploadEntriesCompanion.insert(
+              key: key,
+              sourceId: sourceId,
+              filename: candidate.filename,
+              sizeBytes: size,
+              sourcePath: Value(candidate.sourcePath),
+              conflict: Value(conflict),
+              relativePath: Value(candidate.relativePath),
+              status: const Value('queued'),
+            ),
           );
+          if (remote != null &&
+              candidate.sourcePath.isEmpty &&
+              candidate.file != null) {
+            final staged = await _store.adoptFile(
+              key: key,
+              file: candidate.file!,
+            );
+            await _store.patch(
+              key,
+              localPath: staged.path,
+              sizeBytes: staged.sizeBytes,
+            );
+            _pendingFiles.remove(key);
+          }
+          keys.add(key);
+          sizes[key] = candidate.declaredSize ?? size;
         }
-        keys.add(key);
-        sizes[key] = 0;
-        continue;
-      }
-      final isDocument = candidate.sourcePath.startsWith('content://');
-      // SAF may not report a size for a provider-backed document; the real size
-      // is known once it is copied into staging.
-      if (size <= 0 && !isDocument) {
-        skipped.add(candidate.filename);
-        continue;
-      }
-      final key = UploadStore.newKey();
-      await _store.saveTarget(key, target);
-      if (remote != null) {
-        await _database.bindTransfer(
-          'upload',
-          key,
-          (_api as ImageFindApi).serverRoot!,
-          cellular: remote!.defaultCellular,
-        );
-      }
-      if (candidate.file case final file?) _pendingFiles[key] = file;
-      if (_api is ImageFindApi && _api.serverRoot != null) {
-        await _database.syncProgressBatch(_api.serverRoot!, 'upload', [
-          {'task_key': key, 'size': size, 'done': 0, 'status': 'queued'},
-        ]);
-      }
-      await _store.save(
-        UploadEntriesCompanion.insert(
-          key: key,
-          sourceId: sourceId,
-          filename: candidate.filename,
-          sizeBytes: size,
-          sourcePath: Value(candidate.sourcePath),
-          conflict: Value(conflict),
-          relativePath: Value(candidate.relativePath),
-          status: const Value('queued'),
-        ),
-      );
-      if (remote != null &&
-          candidate.sourcePath.isEmpty &&
-          candidate.file != null) {
-        final staged = await _store.adoptFile(key: key, file: candidate.file!);
-        await _store.patch(
-          key,
-          localPath: staged.path,
-          sizeBytes: staged.sizeBytes,
-        );
-        _pendingFiles.remove(key);
-      }
-      if (_api is ImageFindApi && _api.serverRoot != null) {
-        final saved = await _database.uploadFor(key);
-        await UploadCoverCache.capture(
-          _api.serverRoot!,
-          key,
-          saved?.localPath.isNotEmpty == true
-              ? saved!.localPath
-              : candidate.sourcePath,
-        );
-      }
-      keys.add(key);
-      sizes[key] = candidate.declaredSize ?? size;
+        if (_api is ImageFindApi &&
+            _api.serverRoot != null &&
+            progressItems.isNotEmpty)
+          await _database.syncProgressBatch(
+            _api.serverRoot!,
+            'upload',
+            progressItems,
+          );
+      });
+      onProgress?.call(keys.length, candidates.length);
+      await Future<void>.delayed(Duration.zero);
     }
     await _reloadRows();
     if (keys.isNotEmpty) {
@@ -609,6 +694,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     var pending = 0;
     var bytesTotal = 0;
     var bytesSent = 0;
+    final byKey = _rowsByKey;
     for (final key in _batchKeys) {
       final size = _batchSizes[key] ?? 0;
       bytesTotal += size;
@@ -624,7 +710,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
           cancelled++;
           continue;
       }
-      final row = _rows.where((item) => item.key == key).firstOrNull;
+      final row = byKey[key];
       if (row == null) {
         // Released by a hand-off whose outcome was not recorded yet.
         uploaded++;
@@ -702,9 +788,10 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   ) async {
     if (_batchKeys.isEmpty) return const [];
     final rows = await _store.queue();
+    final batchKeys = _batchKeys.toSet();
     return [
       for (final row in rows)
-        if (_batchKeys.contains(row.key) && test(row)) row.key,
+        if (batchKeys.contains(row.key) && test(row)) row.key,
     ];
   }
 
@@ -715,6 +802,8 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   Future<FolderUploadResult> enqueueFolder({
     required String sourceId,
     String conflict = 'rename',
+    void Function(String)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     if (!await _store.documentsSupported()) {
       throw const ApiException('当前平台暂不支持整文件夹上传，请改用多选文件。');
@@ -723,7 +812,13 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
     if (tree == null || tree.isEmpty) {
       return const FolderUploadResult(total: 0, nested: 0);
     }
-    final videos = await _store.listFolderVideos(tree);
+    final videos = await _store.listFolderVideos(
+      tree,
+      onProgress: (n) => onProgress?.call('已读取 $n 个媒体'),
+      isCancelled: isCancelled,
+    );
+    if (isCancelled?.call() == true)
+      return const FolderUploadResult(total: 0, nested: 0);
     if (videos.isEmpty) {
       throw const ApiException('这个文件夹里没有可上传的视频。');
     }
@@ -739,7 +834,12 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
       ],
       sourceId: sourceId,
       conflict: conflict,
+      onProgress: (n, total) =>
+          onProgress?.call('已加入 $n / $total 项，取消后保留已加入的任务'),
+      isCancelled: isCancelled,
     );
+    if (isCancelled?.call() == true)
+      return const FolderUploadResult(total: 0, nested: 0);
     return FolderUploadResult(
       total: videos.length,
       nested: videos.where((video) => video.relativePath.isNotEmpty).length,
@@ -940,6 +1040,7 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   /// retry state, so a batch advances by [defaultUploadConcurrency] files at a
   /// time and a stalled file cannot hold the rest of the batch hostage.
   void _pump() {
+    if (_refreshDeferrals > 0) return;
     if (!_authenticated || _suspended || !_online) return;
     var started = false;
     while (_running.length < _concurrency) {
@@ -1065,7 +1166,15 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
 
   Future<void> _run(UploadEntry entry, _Runtime runtime) async {
     final key = entry.key;
-    var row = entry;
+    final persisted = await _store.row(entry.key);
+    if (persisted == null) return;
+    var row = persisted;
+    if (_api is ImageFindApi && _api.serverRoot != null)
+      await UploadCoverCache.capture(
+        _api.serverRoot!,
+        key,
+        entry.localPath.isNotEmpty ? entry.localPath : entry.sourcePath,
+      );
 
     if (row.uploadId?.isNotEmpty == true) {
       try {
@@ -1592,6 +1701,10 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   bool _reloadAgain = false;
 
   Future<void> _reloadRows() {
+    if (_refreshDeferrals > 0) {
+      _refreshDeferred = true;
+      return Future.value();
+    }
     if (_reloadPending != null) {
       _reloadAgain = true;
       return _reloadPending!;
@@ -1610,11 +1723,46 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
 
   Future<void> _readRows() async {
     if (!mounted) return;
-    _rows = await _store.queue();
+    if (remote == null) {
+      _rows = await _database.uploadQueue(
+        pendingOnly: workerMode,
+        lightweight: workerMode,
+      );
+    } else {
+      final rows = <UploadEntry>[];
+      var offset = 0;
+      do {
+        final page = await remote!.queryTasks(
+          filter: pageFilter,
+          offset: offset,
+        );
+        if (!mounted) return;
+        if (!page.containsKey('items')) {
+          // Compatibility with an older native host during development.
+          rows.addAll(await _database.uploadQueue(lightweight: true));
+          break;
+        }
+        rows.addAll(
+          (page['items'] as List).map(
+            (r) => UploadEntry.fromJson(Map<String, dynamic>.from(r as Map)),
+          ),
+        );
+        _pageTotal = (page['total'] as num?)?.toInt() ?? rows.length;
+        _historyTotal = (page['historyTotal'] as num?)?.toInt() ?? 0;
+        final next = page['next'] as int?;
+        if (next == null) break;
+        offset = next;
+      } while (rows.length < pageLimit);
+      _rows = rows;
+    }
     if (!mounted) return;
+    _rowsByKey = {for (final row in _rows) row.key: row};
     _pruneReceived();
-    if (remote == null || (remote!.snapshot['active'] as num? ?? 0) == 0)
-      _emit();
+    _emit();
+    if (remote != null) {
+      _lastRemoteTasks = null;
+      _remoteChanged(remote!.snapshot);
+    }
   }
 
   /// Smooth in-chunk progress; list rebuilds are throttled to ~5 per second.
@@ -1645,7 +1793,10 @@ class DeviceUploadController extends StateNotifier<List<DeviceUploadTask>> {
   void _emit() {
     if (!mounted) return;
     final tasks = <DeviceUploadTask>[];
-    for (final row in _rows) {
+    final emitRows = workerMode
+        ? _running.map((key) => _rowsByKey[key]).whereType<UploadEntry>()
+        : _rows;
+    for (final row in emitRows) {
       final runtime = _runtime[row.key];
       final live = runtime != null && runtime.hasProgress;
       tasks.add(

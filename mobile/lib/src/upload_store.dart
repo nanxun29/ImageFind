@@ -322,8 +322,17 @@ class UploadStore {
   Future<String?> pickDirectory() => _documents.pickDirectory();
 
   /// Every video under the picked tree, recursively.
-  Future<List<FolderVideo>> listFolderVideos(String treeUri) =>
-      _documents.listVideos(treeUri);
+  Future<List<FolderVideo>> listFolderVideos(
+    String treeUri, {
+    void Function(int)? onProgress,
+    bool Function()? isCancelled,
+  }) => _documents is PlatformDocumentStager
+      ? _documents.listVideos(
+          treeUri,
+          onProgress: onProgress,
+          isCancelled: isCancelled,
+        )
+      : _documents.listVideos(treeUri);
 
   /// Copies a picked document into staging via the platform bridge.
   ///
@@ -394,14 +403,12 @@ class UploadStore {
     return File('${directory.path}/$key.json');
   }
 
-  Future<void> saveTarget(String key, Map<String, dynamic> target) async {
-    final file = await _contextFile(key);
-    final pending = File('${file.path}.part');
-    await pending.writeAsString(jsonEncode(target), flush: true);
-    await pending.rename(file.path);
-  }
+  Future<void> saveTarget(String key, Map<String, dynamic> target) =>
+      _database.saveUploadTarget(key, target);
 
   Future<Map<String, dynamic>> targetFor(String key) async {
+    final saved = await _database.uploadTarget(key);
+    if (saved != null) return saved;
     final file = await _contextFile(key);
     if (!await file.exists()) return {};
     return Map<String, dynamic>.from(
@@ -535,7 +542,13 @@ class UploadStore {
   /// the process dies between the rename and the row update.
   Future<int> recoverStaged() async {
     var recovered = 0;
-    for (final row in await _database.uploadQueue()) {
+    final directory = await root();
+    if (!await directory.exists()) return 0;
+    await for (final entity in directory.list()) {
+      if (entity is! Directory) continue;
+      final key = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+      final row = await _database.uploadFor(key);
+      if (row == null) continue;
       if (row.localPath.isNotEmpty) continue;
       final file = await stagedFile(row.key);
       if (file == null) continue;

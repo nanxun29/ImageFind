@@ -15,6 +15,7 @@ import '../api.dart';
 import 'backup_download.dart';
 import 'storage_locations.dart';
 import '../models.dart';
+import '../offline_database.dart';
 import '../offline_actions.dart';
 import '../transfer_host.dart';
 import '../transfer_policy.dart';
@@ -1135,9 +1136,9 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     );
     final feed = ref.read(transferFeedProvider);
     ref.watch(
-      offlineDownloadsProvider.select(
+      transferDownloadPageProvider.select(
         (rows) => SnapshotValue([
-          for (final row in rows.valueOrNull ?? const [])
+          for (final row in rows.valueOrNull?.items ?? const [])
             [
               row.videoId,
               row.title,
@@ -1149,37 +1150,9 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
         ]),
       ),
     );
-    final offline = ref.read(offlineDownloadsProvider).valueOrNull ?? const [];
-    final downloadLive = const <String, dynamic>{};
-    final hiddenHistory =
-        ref.watch(hiddenDownloadHistoryProvider).valueOrNull ?? <String>{};
-    final downloads = <Map<String, dynamic>>[
-      for (final item in offline)
-        if (!hiddenHistory.contains(item.videoId))
-          {
-            'id': item.videoId,
-            'video_id': item.videoId,
-            'type': 'offline_download',
-            'name': item.title,
-            'status': item.status,
-            'progress':
-                (downloadLive[item.videoId]?['size'] ?? item.totalBytes ?? 0) <=
-                    0
-                ? 0.0
-                : ((downloadLive[item.videoId]?['done'] ??
-                              item.bytesDownloaded) /
-                          (downloadLive[item.videoId]?['size'] ??
-                              item.totalBytes!))
-                      .clamp(0.0, 1.0),
-            'size_bytes':
-                downloadLive[item.videoId]?['size'] ?? item.totalBytes,
-            'download_speed': downloadLive[item.videoId]?['bytesPerSecond'],
-            'bytes_downloaded':
-                downloadLive[item.videoId]?['done'] ?? item.bytesDownloaded,
-            'error': item.error,
-            'local_path': item.status == 'completed' ? item.localPath : null,
-          },
-    ];
+    final downloadPage = ref.read(transferDownloadPageProvider).valueOrNull;
+    final offline = downloadPage?.items ?? const <OfflineEntry>[];
+    final downloads = offline.map(_offlineDownloadRow).toList();
     _allUploads = List.of(feed.uploads);
     _allDownloads = List.of(downloads);
     _visibleUploads = feed.uploads
@@ -1194,7 +1167,7 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     final count = _tab == 'uploads'
         ? _visibleUploads.length
         : _visibleDownloads.length;
-    final failed = feed.uploads.any((row) => row.failed);
+    final failed = feed.uploads.any((row) => row.failed) || _hasMoreUploads;
     return CustomScrollView(
       slivers: [
         SliverPadding(
@@ -1291,10 +1264,35 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                                 child: ChoiceChip(
                                   label: Text(entry.value),
                                   selected: _filter == entry.key,
-                                  onSelected: (_) => setState(() {
-                                    _filter = entry.key;
-                                    _selected.clear();
-                                  }),
+                                  onSelected: (_) async {
+                                    setState(() {
+                                      _filter = entry.key;
+                                      _selected.clear();
+                                    });
+                                    if (AndroidTransferHost.supported) {
+                                      ref
+                                              .read(
+                                                transferDownloadFilterProvider
+                                                    .notifier,
+                                              )
+                                              .state =
+                                          entry.key;
+                                      ref
+                                              .read(
+                                                transferDownloadLimitProvider
+                                                    .notifier,
+                                              )
+                                              .state =
+                                          100;
+                                      await ref
+                                          .read(deviceUploadProvider.notifier)
+                                          .setTaskFilter(entry.key);
+                                      if (mounted)
+                                        await ref
+                                            .read(transferFeedProvider.notifier)
+                                            .refresh();
+                                    }
+                                  },
                                 ),
                               ),
                           ],
@@ -1343,14 +1341,18 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
                   Row(
                     children: [
                       TextButton(
-                        onPressed: () => setState(() {
-                          _selected.clear();
-                          _selected.addAll(
-                            _tab == 'uploads'
-                                ? _visibleUploads.map((row) => row.key)
-                                : _visibleDownloads.map(_downloadKey),
-                          );
-                        }),
+                        onPressed: () async {
+                          await _loadAllLocalTasks();
+                          if (!mounted) return;
+                          setState(() {
+                            _selected.clear();
+                            _selected.addAll(
+                              _tab == 'uploads'
+                                  ? _visibleUploads.map((row) => row.key)
+                                  : _visibleDownloads.map(_downloadKey),
+                            );
+                          });
+                        },
                         child: const Text('全选'),
                       ),
                       Expanded(child: Text('已选 ${_selected.length} 项')),
@@ -1465,6 +1467,26 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
               itemBuilder: (context, index) => _tab == 'uploads'
                   ? _liveUploadTile(_visibleUploads[index])
                   : _liveDownloadTile(_visibleDownloads[index]),
+            ),
+          ),
+        if (_tab == 'uploads' && _hasMoreUploads)
+          SliverToBoxAdapter(
+            child: TextButton(
+              onPressed: () async {
+                await ref.read(deviceUploadProvider.notifier).loadMoreTasks();
+                if (mounted)
+                  await ref.read(transferFeedProvider.notifier).refresh();
+              },
+              child: const Text('加载更多上传任务'),
+            ),
+          ),
+        if (_tab == 'downloads' && (downloadPage?.hasMore ?? false))
+          SliverToBoxAdapter(
+            child: TextButton(
+              onPressed: () {
+                ref.read(transferDownloadLimitProvider.notifier).state += 100;
+              },
+              child: const Text('加载更多下载任务'),
             ),
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 24)),
@@ -1987,10 +2009,70 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     _ => '·',
   };
 
+  Map<String, dynamic> _offlineDownloadRow(OfflineEntry item) => {
+    'id': item.videoId,
+    'video_id': item.videoId,
+    'type': 'offline_download',
+    'name': item.title,
+    'status': item.status,
+    'progress': (item.totalBytes ?? 0) <= 0
+        ? 0.0
+        : (item.bytesDownloaded / item.totalBytes!).clamp(0.0, 1.0),
+    'size_bytes': item.totalBytes,
+    'bytes_downloaded': item.bytesDownloaded,
+    'error': item.error,
+    'local_path': item.status == 'completed' ? item.localPath : null,
+  };
+  bool get _hasMoreUploads =>
+      AndroidTransferHost.supported &&
+      ref.read(deviceUploadProvider.notifier).hasMoreTasks;
+
+  Future<void> _loadAllLocalTasks({bool all = false}) async {
+    if (!AndroidTransferHost.supported) return;
+    final engine = ref.read(deviceUploadProvider.notifier);
+    if (engine.remote == null) return;
+    if (_tab == 'uploads' || all) {
+      if (all) await engine.setTaskFilter('all');
+      await engine.loadAllTasks();
+      if (!mounted) return;
+      await ref.read(transferFeedProvider.notifier).refresh();
+      if (!mounted) return;
+      _allUploads = List.of(ref.read(transferFeedProvider).uploads);
+      _visibleUploads = _allUploads
+          .where((row) => _matches(row.status))
+          .toList();
+    }
+    if (_tab == 'downloads' || all) {
+      if (all) ref.read(transferDownloadFilterProvider.notifier).state = 'all';
+      ref.read(transferDownloadLimitProvider.notifier).state = 1 << 30;
+      final page = await ref.read(transferDownloadPageProvider.future);
+      if (!mounted) return;
+      _allDownloads = page.items.map(_offlineDownloadRow).toList();
+      _visibleDownloads = _allDownloads
+          .where((r) => _matches('${r['status']}'))
+          .toList();
+    }
+  }
+
   Future<void> _retryFailures(TransferFeedState feed) async {
+    await _loadAllLocalTasks(all: true);
+    if (!mounted) return;
+    feed = ref.read(transferFeedProvider);
     final engine = ref.read(deviceUploadProvider.notifier);
     final errors = <String>[];
+    Set<String> handled;
+    try {
+      handled = await _bulkDeviceUploads(
+        feed.uploads.where((r) => r.failed).toList(),
+        'retry',
+      );
+    } catch (error) {
+      if (mounted) showMessage(context, '批量重试未全部完成：$error', error: true);
+      _reload();
+      return;
+    }
     for (final row in feed.uploads.where((row) => row.failed)) {
+      if (handled.contains(row.key)) continue;
       try {
         if (row.deviceKey != null && !row.requiresReselect) {
           await engine.resume(row.deviceKey!);
@@ -2224,6 +2306,40 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     if (row.canCancel) 'cancel',
     if ({'completed', 'failed', 'cancelled'}.contains(row.status)) 'delete',
   };
+  Future<Set<String>> _bulkDeviceUploads(
+    List<UploadRow> rows,
+    String action,
+  ) async {
+    if (!AndroidTransferHost.supported) return {};
+    final selected = rows
+        .where(
+          (r) =>
+              r.isDevice &&
+              r.deviceKey != null &&
+              _uploadActions(r).contains(action),
+        )
+        .toList();
+    final commands = <Map<String, dynamic>>[];
+    for (final row in selected) {
+      if (action == 'delete' && row.uploadId != null)
+        commands.add({
+          'action': 'clearServerHistory',
+          'uploadId': row.uploadId,
+        });
+      commands.add({
+        'action': action == 'delete'
+            ? 'clearHistory'
+            : action == 'retry'
+            ? 'resume'
+            : action,
+        'kind': 'upload',
+        'key': row.deviceKey,
+      });
+    }
+    await ref.read(deviceUploadProvider.notifier).bulkCommands(commands);
+    return selected.map((r) => r.key).toSet();
+  }
+
   Future<void> _performUpload(UploadRow row, String action) async {
     final engine = ref.read(deviceUploadProvider.notifier);
     final key = row.deviceKey;
@@ -2374,6 +2490,8 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     final errors = <String>[];
     var done = 0;
     try {
+      await _loadAllLocalTasks(all: true);
+      if (!mounted) return;
       // Freeze only this installation's complete local list. Never discover
       // additional work from the global server list during a cleanup action.
       final uploads = List<UploadRow>.from(_allUploads);
@@ -2500,17 +2618,25 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     _ => Icons.more_horiz,
   };
   bool _hasAllAction(String action) => _tab == 'uploads'
-      ? _allUploads.any((row) => _uploadActions(row).contains(action))
-      : _allDownloads.any((row) => _downloadActions(row).contains(action));
+      ? _hasMoreUploads ||
+            _allUploads.any((row) => _uploadActions(row).contains(action))
+      : (ref.read(transferDownloadPageProvider).valueOrNull?.hasMore ??
+                false) ||
+            _allDownloads.any((row) => _downloadActions(row).contains(action));
 
   Future<void> _allAction(String action) async {
     if (_busy) return;
     setState(() => _busy = true);
     final errors = <String>[];
     try {
+      await _loadAllLocalTasks(all: true);
+      if (!mounted) return;
       if (_tab == 'uploads') {
+        final handled = await _bulkDeviceUploads(_allUploads, action);
         for (final row in List<UploadRow>.from(_allUploads)) {
-          if (!_uploadActions(row).contains(action)) continue;
+          if (handled.contains(row.key) ||
+              !_uploadActions(row).contains(action))
+            continue;
           try {
             await _performUpload(row, action);
           } catch (e) {
@@ -2529,6 +2655,8 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
       }
       if (mounted && errors.isNotEmpty)
         showMessage(context, errors.join('；'), error: true);
+    } catch (error) {
+      if (mounted) showMessage(context, '批量操作未全部完成：$error', error: true);
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -2551,7 +2679,10 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
     final errors = <String>[];
     try {
       if (uploadTab) {
+        final handled = await _bulkDeviceUploads(uploads, action);
+        done += handled.length;
         for (final row in uploads) {
+          if (handled.contains(row.key)) continue;
           if (!_uploadActions(row).contains(action)) {
             skipped++;
             continue;
@@ -2583,6 +2714,8 @@ class _TransferCenterState extends ConsumerState<TransferCenter> {
           '已处理 $done 项${skipped > 0 ? "，$skipped 项当前状态不支持此操作" : ""}${errors.isEmpty ? "" : "；${errors.join('；')}"}',
           error: errors.isNotEmpty,
         );
+    } catch (error) {
+      if (mounted) showMessage(context, '批量操作未全部完成：$error', error: true);
     } finally {
       if (mounted) {
         setState(() {

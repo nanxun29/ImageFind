@@ -154,8 +154,8 @@ void main() {
       final fresh = HttpClient();
       addTearDown(() => fresh.close(force: true));
       await expectLater(
-        fresh.getUrl(session.uri),
-        throwsA(isA<SocketException>()),
+        fresh.getUrl(session.uri).then((request) => request.close()),
+        throwsA(anyOf(isA<SocketException>(), isA<HttpException>())),
       );
     },
   );

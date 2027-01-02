@@ -236,9 +236,7 @@ extension CleanupWorker on TransferWorker {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     row = store.get(id) ?? row;
-    for (final child in store.all().where(
-      (c) => c['archive_parent'] == id || c['file_parent'] == id,
-    )) {
+    for (final child in store.children(id)) {
       child['delete_local'] = false;
       await deleteTask(child);
     }
@@ -281,7 +279,7 @@ extension CleanupWorker on TransferWorker {
   }
 
   Future<void> migrateCleanup() async {
-    for (final row in store.all()) {
+    for (final row in store.cleanupPending()) {
       if (running.containsKey(row['id']) ||
           deletingTasks.containsKey(row['id']))
         continue;

@@ -36,4 +36,12 @@ class TransferSchedulingTest {
         assertEquals("waiting_system", record.state)
         assertEquals(40L, record.finishedAt)
     }
+    @Test fun restoredForegroundQueueMustAcquireARealBackgroundJob() {
+        assertTrue(backgroundHandoffNeeded(true, 718, false, false, false))
+        assertFalse(backgroundHandoffNeeded(false, 718, false, false, false))
+        assertFalse(backgroundHandoffNeeded(true, 718, true, false, false))
+        assertFalse(backgroundHandoffNeeded(true, 718, false, true, false))
+        assertFalse(backgroundHandoffNeeded(true, 718, false, false, true))
+        assertFalse(backgroundHandoffNeeded(true, 0, false, false, false))
+    }
 }

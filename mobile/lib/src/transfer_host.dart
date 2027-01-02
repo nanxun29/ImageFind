@@ -66,6 +66,22 @@ class AndroidTransferHost {
     ).invokeMethod<void>('notifications');
   }
 
+  Future<Map<String, dynamic>> queryTasks({
+    String kind = 'upload',
+    String filter = 'all',
+    int offset = 0,
+  }) async {
+    await initialize();
+    return await channel.invokeMapMethod<String, dynamic>('command', {
+          'action': 'queryTasks',
+          'kind': kind,
+          'filter': filter,
+          'offset': offset,
+          'limit': 100,
+        }) ??
+        {};
+  }
+
   Future<void> setDefaultCellular(bool allowed) async {
     await initialize();
     await channel.invokeMethod<void>('setDefaultCellular', allowed);

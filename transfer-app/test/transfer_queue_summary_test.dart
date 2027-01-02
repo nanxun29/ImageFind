@@ -26,6 +26,51 @@ class HeldWorker extends TransferWorker {
 }
 
 void main() {
+  test(
+    'incremental summary agrees with complete recomputation after changes',
+    () {
+      final rows = <String, Map<String, dynamic>>{};
+      final index = TransferSummaryIndex();
+      void put(String id, Map<String, dynamic>? value) {
+        if (value == null) {
+          rows.remove(id);
+        } else {
+          rows[id] = value;
+        }
+        index.update(id, value);
+        for (final kind in [null, 'upload', 'download']) {
+          expect(
+            index.summary(kind),
+            summarizeTransfers(rows.values.toList(), kind: kind),
+          );
+        }
+      }
+
+      put('p', {'id': 'p', 'kind': 'file', 'status': 'queued', 'size': 100});
+      for (var n = 0; n < 500; n++) {
+        final id = 'c${n % 37}';
+        if (n % 9 == 0) {
+          put(id, null);
+          continue;
+        }
+        put(id, {
+          'id': id,
+          'file_parent': n % 5 == 0 ? null : 'p',
+          'kind': n % 2 == 0 ? 'upload' : 'download',
+          'size': 100,
+          'done': n % 100,
+          'speed': 3.5,
+          'status': [
+            'queued',
+            'failed',
+            'completed',
+            'cancelled',
+            'paused',
+          ][n % 5],
+        });
+      }
+    },
+  );
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

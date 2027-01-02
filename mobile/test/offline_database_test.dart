@@ -12,7 +12,7 @@ void main() {
   tearDown(() => database.close());
 
   test('the upload queue table ships with schema version 9', () async {
-    expect(database.schemaVersion, 9);
+    expect(database.schemaVersion, 10);
 
     await database.saveUpload(
       UploadEntriesCompanion.insert(

@@ -66,6 +66,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
 
     private val handles = ConcurrentHashMap<String, ParcelFileDescriptor>()
     private val hashes = UploadHashSessions()
+    private val videoScans = HashMap<String, VideoScan>()
     private val shareFile get() = File(context.filesDir,"shared_imports/pending.json")
     private fun shareBatches(): org.json.JSONArray = if(shareFile.isFile) org.json.JSONArray(shareFile.readText()) else org.json.JSONArray()
     private fun saveShares(batches: org.json.JSONArray) {
@@ -96,7 +97,7 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
         pendingResult?.error("activity-closed", "文件选择已关闭，请重试", null)
         pendingResult = null
         exportSource = null
-        io.execute { handles.values.forEach { it.close() }; handles.clear() }
+        io.execute { handles.values.forEach { it.close() }; handles.clear(); videoScans.values.forEach { it.close() }; videoScans.clear() }
         io.shutdown()
     }
 
@@ -249,6 +250,27 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
                 reply.success(name ?: "导入视频")
             }
             "listVideos" -> background(result) { listVideos(call.argument<String>("treeUri"), it) }
+            "listVideoBatch" -> background(result) { reply ->
+                val requested = call.argument<String>("scanId")
+                val id = requested ?: java.util.UUID.randomUUID().toString()
+                try {
+                    val scan = if (requested == null) {
+                        videoScans.values.forEach { it.close() }; videoScans.clear()
+                        VideoScan(Uri.parse(requireNotNull(call.argument<String>("treeUri")))).also { videoScans[id] = it }
+                    } else requireNotNull(videoScans[id]) { "目录读取已结束，请重新选择" }
+                    val items = scan.next()
+                    val done = scan.finished
+                    if (done) { scan.close(); videoScans.remove(id) }
+                    reply.success(mapOf("scanId" to id, "items" to items, "done" to done))
+                } catch (error: Exception) {
+                    videoScans.remove(id)?.close()
+                    reply.error("list-failed", error.message, null)
+                }
+            }
+            "closeVideoScan" -> background(result) { reply ->
+                videoScans.remove(call.argument<String>("scanId"))?.close()
+                reply.success(null)
+            }
             "stageDocument" -> background(result) { stageDocument(call, it) }
             "cancelStage" -> { call.argument<String>("key")?.let { cancelled.add(it) }; result.success(null) }
             else -> result.notImplemented()
@@ -435,6 +457,47 @@ class SafFolderChannel(context: Context, private val activity: Activity? = conte
             descriptor?.close()
             result.success(null)
         }
+    }
+
+    private inner class VideoScan(tree: Uri) {
+        private val pending = java.util.ArrayDeque<Triple<Uri, String, Int>>()
+        private var cursor: android.database.Cursor? = null
+        private var current: Triple<Uri, String, Int>? = null
+        var finished = false
+            private set
+        init { pending.add(Triple(tree, "", 0)) }
+        fun next(): List<Map<String, Any?>> {
+            val out = ArrayList<Map<String, Any?>>(200)
+            var examined = 0
+            while (out.size < 200 && examined < 1000) {
+                if (cursor == null) {
+                    if (pending.isEmpty()) { finished = true; break }
+                    current = pending.removeFirst()
+                    val (uri, _, _) = current!!
+                    val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri,
+                        if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.getDocumentId(uri) else DocumentsContract.getTreeDocumentId(uri))
+                    cursor = context.contentResolver.query(children, arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE), null, null, null)
+                    if (cursor == null) throw IOException("无法读取所选目录")
+                }
+                val c = cursor!!
+                if (!c.moveToNext()) { c.close(); cursor = null; continue }
+                examined++
+                val (uri, prefix, depth) = current!!
+                val documentId = c.getString(0) ?: continue
+                val name = c.getString(1) ?: continue
+                val document = DocumentsContract.buildDocumentUriUsingTree(uri, documentId)
+                if (c.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                    if (depth < 12) pending.add(Triple(document, if (prefix.isEmpty()) name else "$prefix/$name", depth + 1))
+                } else if (isVideo(name)) {
+                    out.add(mapOf("uri" to document.toString(), "name" to name,
+                        "size" to if(c.isNull(3)) 0L else c.getLong(3), "relativePath" to prefix))
+                }
+            }
+            return out
+        }
+        fun close() { cursor?.close(); cursor = null; pending.clear(); finished = true }
     }
 
     private fun listVideos(treeUri: String?, result: MethodChannel.Result) {

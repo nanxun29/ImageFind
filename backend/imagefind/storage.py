@@ -716,6 +716,42 @@ class StorageService:
         with self._write_lock(source_id):
             self._move(source_id, source_key, destination_key, overwrite=overwrite)
 
+    def _openlist_move(self, client: AlistClient, old: str, new: str, *, overwrite: bool) -> None:
+        """Use the provider control plane and verify an eventually-consistent move.
+
+        Trash and restore preserve basenames. Do not emulate a rename with a
+        copy/delete or weaken Overwrite=F when the destination already exists.
+        """
+        original = client.object_info(old, refresh=True)
+        if original is None:
+            raise FileNotFoundError("OpenList 源对象不存在，请刷新后重试")
+        if not overwrite and client.object_info(new, refresh=True) is not None:
+            raise FileExistsError("OpenList 目标已存在，源文件保持不变")
+        client.ensure_directory(posixpath.dirname(new))
+        failure: Exception | None = None
+        try:
+            client.move_file(old, posixpath.dirname(new), overwrite=overwrite)
+        except Exception as exc:
+            failure = exc
+        # A successful API response can precede the cloud provider committing
+        # its directory metadata. Refresh both paths instead of trusting cache.
+        for attempt in range(12):
+            source_info = client.object_info(old, refresh=True)
+            target = client.object_info(new, refresh=True)
+            if source_info is None and target is not None:
+                if bool(target.get("is_dir")) != bool(original.get("is_dir")):
+                    raise RuntimeError("OpenList 移动后对象类型不一致，请检查回收站")
+                if not original.get("is_dir") and target.get("size") != original.get("size"):
+                    raise RuntimeError("OpenList 移动后文件长度不一致，请检查回收站")
+                return
+            if attempt < 11:
+                time.sleep(0.25)
+        if failure is not None:
+            # Keep client exception text (which can contain signed URLs or
+            # credentials) out of the task journal displayed in all clients.
+            raise RuntimeError("OpenList 移动失败，移动权限或云盘状态未满足；源文件与目标状态未收敛") from failure
+        raise RuntimeError("OpenList 移动未完成，源文件与目标状态未收敛，请检查云盘后重试")
+
     def _move(self, source_id: str, source_key: str, destination_key: str, *, overwrite: bool) -> None:
         source = self.require_writable(source_id)
         old = safe_relative_path(source_key, allow_empty=False)
@@ -729,6 +765,34 @@ class StorageService:
             if new_path.exists() and not overwrite:
                 raise FileExistsError(new)
             os.replace(old_path, new_path)
+            return
+        config = source["config"]
+        encrypted = config.get("driver") == "alist" and config.get("mode") == "encrypted"
+        physical_old, physical_new = old, new
+        control: AlistClient | None = None
+        if encrypted:
+            # The managed rclone playback endpoint is intentionally read-only.
+            # Translate names with its existing crypt key; move the ciphertext
+            # directly with the same configured OpenList account.
+            physical_old = self.sources.rclone.encode_crypt_path(source, old)
+            physical_new = self.sources.rclone.encode_crypt_path(source, new)
+            if posixpath.basename(physical_old) == posixpath.basename(physical_new):
+                control = AlistClient(
+                    config["base_url"], config.get("username", ""), source["secrets"].get("password", ""),
+                    root_path=config.get("openlist_target_path") or config.get("root_path", ""),
+                    verify_tls=config.get("verify_tls", True), timeout=self.settings.remote_timeout_seconds,
+                )
+        elif posixpath.basename(old) == posixpath.basename(new):
+            # Generic /dav/ sources must pass the existing authenticated
+            # same-origin probe before selecting an OpenList control API.
+            control = self._openlist_upload_client(source_id, source)
+        if control is not None:
+            try:
+                self._openlist_move(control, physical_old, physical_new, overwrite=overwrite)
+            finally:
+                control.close()
+                if encrypted:
+                    self.sources.rclone.stop(source_id)
             return
         connector = self.sources.connector(source_id)
         try:

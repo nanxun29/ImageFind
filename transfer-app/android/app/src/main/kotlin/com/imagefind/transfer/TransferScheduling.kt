@@ -82,3 +82,8 @@ fun pendingReasonLabel(reason: Int): String = when (reason) {
 
 /** Only the latest reconciled epoch can decide whether a system job is idle. */
 fun transferSnapshotSettled(snapshotEpoch: Long, networkEpoch: Long): Boolean = snapshotEpoch == networkEpoch
+
+/** Historical running text is deliberately not an input: only live job/lease counts. */
+fun backgroundHandoffNeeded(visible: Boolean, pending: Long, userStopped: Boolean,
+                            leased: Boolean, queued: Boolean): Boolean =
+    visible && pending > 0L && !userStopped && !leased && !queued

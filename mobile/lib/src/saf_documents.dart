@@ -133,13 +133,41 @@ class PlatformDocumentStager implements DocumentStager {
   }
 
   @override
-  Future<List<FolderVideo>> listVideos(String treeUri) async {
+  Future<List<FolderVideo>> listVideos(
+    String treeUri, {
+    void Function(int)? onProgress,
+    bool Function()? isCancelled,
+  }) async {
     if (!isSupported) return const [];
-    final rows = await _channel.invokeListMethod<dynamic>('listVideos', {
-      'treeUri': treeUri,
-    });
+    final rows = <dynamic>[];
+    String? scanId;
+    try {
+      while (true) {
+        if (isCancelled?.call() == true) return [];
+        final batch = await _channel.invokeMapMethod<String, dynamic>(
+          'listVideoBatch',
+          {if (scanId == null) 'treeUri': treeUri, 'scanId': ?scanId},
+        );
+        if (batch == null) throw MissingPluginException();
+        scanId = batch['scanId'] as String?;
+        rows.addAll(batch['items'] as List? ?? []);
+        onProgress?.call(rows.length);
+        if (batch['done'] == true) break;
+        await Future<void>.delayed(Duration.zero);
+      }
+    } on MissingPluginException {
+      rows.addAll(
+        await _channel.invokeListMethod<dynamic>('listVideos', {
+              'treeUri': treeUri,
+            }) ??
+            [],
+      );
+    } finally {
+      if (scanId != null)
+        await _channel.invokeMethod<void>('closeVideoScan', {'scanId': scanId});
+    }
     return [
-      for (final row in rows ?? const [])
+      for (final row in rows)
         if (row is Map)
           FolderVideo(
             uri: '${row['uri'] ?? ''}',

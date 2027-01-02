@@ -71,7 +71,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       );
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -83,6 +83,7 @@ final class OfflineDatabase extends _$OfflineDatabase {
       await _createCatalog();
       await _createCatalogViews();
       await _createDownloadScopes();
+      await _createQueueIndexes();
     },
     onUpgrade: (migrator, from, to) async {
       // Version 1 shipped only the offline download table; existing installs
@@ -95,8 +96,192 @@ final class OfflineDatabase extends _$OfflineDatabase {
       if (from < 7) await _createCatalogViews();
       if (from < 8) await _createHiddenHistory();
       if (from < 9) await _createDownloadScopes();
+      if (from < 10) await _createQueueIndexes();
     },
   );
+
+  Future<void> _createQueueIndexes() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS upload_targets(task_key TEXT PRIMARY KEY,payload TEXT NOT NULL)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS upload_queue_status ON upload_entries(status,created_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS download_queue_status ON offline_entries(status,updated_at)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS transfer_owner ON transfer_contexts(server,kind,task_key)',
+    );
+  }
+
+  /// Metadata only: neither checkpoints nor context payloads enter a summary.
+  Future<List<Map<String, dynamic>>> transferQueueMetadata() async =>
+      (await customSelect('''
+        SELECT 'upload' AS kind,u.key AS task_key,u.status,u.size_bytes AS size,
+          u.bytes_sent AS done,c.server,c.account,c.cellular,c.scheduler_id
+        FROM upload_entries u LEFT JOIN transfer_contexts c ON c.kind='upload' AND c.task_key=u.key
+        UNION ALL
+        SELECT 'download',d.video_id,d.status,COALESCE(d.total_bytes,0),d.bytes_downloaded,
+          c.server,c.account,c.cellular,c.scheduler_id
+        FROM offline_entries d LEFT JOIN transfer_contexts c ON c.kind='download' AND c.task_key=d.video_id
+        LEFT JOIN hidden_download_history h ON h.task_key=d.video_id WHERE h.task_key IS NULL
+      ''').get()).map((r) => r.data).toList();
+
+  Future<void> saveUploadTarget(
+    String key,
+    Map<String, dynamic> value,
+  ) => customStatement(
+    'INSERT INTO upload_targets(task_key,payload) VALUES(?,?) ON CONFLICT(task_key) DO UPDATE SET payload=excluded.payload',
+    [key, jsonEncode(value)],
+  );
+  Future<Map<String, dynamic>?> uploadTarget(String key) async {
+    final row = await customSelect(
+      'SELECT payload FROM upload_targets WHERE task_key=?',
+      variables: [Variable(key)],
+    ).getSingleOrNull();
+    return row == null
+        ? null
+        : Map<String, dynamic>.from(
+            jsonDecode(row.read<String>('payload')) as Map,
+          );
+  }
+
+  Future<Map<String, Map<String, dynamic>>> transferContexts() async => {
+    for (final r in await customSelect(
+      'SELECT kind,task_key,server,account,cellular,scheduler_id FROM transfer_contexts',
+    ).get())
+      '${r.data['kind']}:${r.data['task_key']}': r.data,
+  };
+
+  Future<void> prepareSchedulerContexts(
+    String server, {
+    required bool uidt,
+  }) => transaction(() async {
+    await customStatement(
+      "INSERT OR IGNORE INTO transfer_contexts(kind,task_key,server) SELECT 'upload',key,? FROM upload_entries WHERE status NOT IN ('received','completed','cancelled','paused','failed')",
+      [server],
+    );
+    await customStatement(
+      "INSERT OR IGNORE INTO transfer_contexts(kind,task_key,server) SELECT 'download',video_id,? FROM offline_entries WHERE status NOT IN ('completed','cancelled','paused','failed','missing')",
+      [server],
+    );
+    final wifi = uidt ? 'uidt:4816' : 'work:transfer_wifi';
+    final cellular = uidt ? 'uidt:4817' : 'work:transfer_cellular';
+    await customStatement(
+      'UPDATE transfer_contexts SET scheduler_id=CASE WHEN cellular=1 THEN ? ELSE ? END WHERE scheduler_id IS NOT CASE WHEN cellular=1 THEN ? ELSE ? END',
+      [cellular, wifi, cellular, wifi],
+    );
+  });
+
+  Future<void> applyTransferStatuses(
+    List<(String, String, String, String?)> changes,
+  ) => transaction(() async {
+    // Group homogeneous updates; each chunk has a fixed upper bound and notifies
+    // Drift once at commit instead of once per row during a network transition.
+    final groups = <(String, String, String?), List<String>>{};
+    for (final (kind, key, status, error) in changes) {
+      (groups[(kind, status, error)] ??= []).add(key);
+    }
+    for (final entry in groups.entries) {
+      final (kind, status, error) = entry.key;
+      final table = kind == 'upload' ? 'upload_entries' : 'offline_entries';
+      final keyColumn = kind == 'upload' ? 'key' : 'video_id';
+      for (var offset = 0; offset < entry.value.length; offset += 200) {
+        final keys = entry.value.skip(offset).take(200).toList();
+        final placeholders = List.filled(keys.length, '?').join(',');
+        await customUpdate(
+          'UPDATE $table SET status=?,error=?,updated_at=? WHERE $keyColumn IN ($placeholders)',
+          variables: [
+            Variable(status),
+            Variable<String>(error),
+            Variable(DateTime.now().millisecondsSinceEpoch ~/ 1000),
+            ...keys.map(Variable.new),
+          ],
+          updates: {if (kind == 'upload') uploadEntries else offlineEntries},
+        );
+        await customStatement(
+          'UPDATE transfer_contexts SET interruption=? WHERE kind=? AND task_key IN ($placeholders)',
+          [status == 'queued' ? null : status, kind, ...keys],
+        );
+      }
+    }
+  });
+
+  Future<List<OfflineEntry>> ownedDownloads(String? server) async {
+    if (server == null) return [];
+    final rows = await customSelect(
+      "SELECT d.* FROM offline_entries d JOIN transfer_contexts c ON c.kind='download' AND c.task_key=d.video_id WHERE c.server=? ORDER BY d.updated_at DESC,d.video_id",
+      variables: [Variable(server)],
+      readsFrom: {offlineEntries},
+    ).get();
+    return rows.map((r) => offlineEntries.map(r.data)).toList();
+  }
+
+  /// A stable metadata page. The worker supplies its epoch/revision so clients
+  /// can restart a cursor after queue changes without losing any durable rows.
+  Future<Map<String, dynamic>> taskPage(
+    String? server, {
+    String kind = 'upload',
+    String filter = 'all',
+    int offset = 0,
+    int limit = 100,
+  }) async {
+    if (server == null) return {'items': <Object>[], 'total': 0, 'next': null};
+    final upload = kind == 'upload';
+    final table = upload ? 'upload_entries' : 'offline_entries';
+    final key = upload ? 'key' : 'video_id';
+    const failed = "('failed','schedule_failed','error','missing')";
+    const history = "('completed','cancelled')";
+    final predicate = switch (filter) {
+      'failed' => 't.status IN $failed',
+      'history' => 't.status IN $history',
+      'active' => 't.status NOT IN $failed AND t.status NOT IN $history',
+      _ => '1=1',
+    };
+    final from =
+        "FROM $table t JOIN transfer_contexts c ON c.kind=? AND c.task_key=t.$key WHERE c.server=? AND c.account='admin' AND $predicate ${upload ? '' : 'AND NOT EXISTS (SELECT 1 FROM hidden_download_history h WHERE h.task_key=t.video_id)'}";
+    final total = (await customSelect(
+      'SELECT COUNT(*) AS n $from',
+      variables: [Variable(kind), Variable(server)],
+    ).getSingle()).read<int>('n');
+    final columns = upload
+        ? uploadEntries.$columns
+              .map(
+                (c) => c.$name == 'received_json'
+                    ? "'[]' AS received_json"
+                    : 't."${c.$name}"',
+              )
+              .join(',')
+        : 't.*';
+    final start = offset.clamp(0, total);
+    final rows = await customSelect(
+      "SELECT $columns $from ORDER BY CASE WHEN t.status IN ('uploading','downloading','preparing','hashing','creating','verifying','received') THEN 0 WHEN t.status='queued' THEN 1 ELSE 2 END,t.rowid DESC LIMIT ? OFFSET ?",
+      variables: [
+        Variable(kind),
+        Variable(server),
+        Variable(limit.clamp(1, 100)),
+        Variable(start),
+      ],
+    ).get();
+    return {
+      'items': rows
+          .map(
+            (r) => upload
+                ? uploadEntries.map(r.data).toJson()
+                : offlineEntries.map(r.data).toJson(),
+          )
+          .toList(),
+      'historyTotal': upload
+          ? (await customSelect(
+              'SELECT COUNT(*) AS n FROM client_upload_history WHERE server=? AND ${_historyPredicate(filter)}',
+              variables: [Variable(server)],
+            ).getSingle()).read<int>('n')
+          : 0,
+      'total': total,
+      'next': start + rows.length < total ? start + rows.length : null,
+    };
+  }
 
   Future<void> _createDownloadScopes() async {
     await customStatement(
@@ -247,10 +432,23 @@ final class OfflineDatabase extends _$OfflineDatabase {
     return rows.map((r) => r.read<String>('id')).toList();
   }
 
-  Future<List<Map<String, dynamic>>> cachedClientUploads(String server) async =>
+  String _historyPredicate(String filter) => switch (filter) {
+    'failed' =>
+      "json_extract(payload,'\$.status') IN ('failed','schedule_failed','error','missing')",
+    'history' =>
+      "json_extract(payload,'\$.status') IN ('completed','cancelled')",
+    'active' =>
+      "json_extract(payload,'\$.status') NOT IN ('completed','cancelled','failed','schedule_failed','error','missing')",
+    _ => '1=1',
+  };
+  Future<List<Map<String, dynamic>>> cachedClientUploads(
+    String server, {
+    int? limit,
+    String filter = 'all',
+  }) async =>
       (await customSelect(
-            'SELECT payload FROM client_upload_history WHERE server=?',
-            variables: [Variable(server)],
+            'SELECT payload FROM client_upload_history WHERE server=? AND ${_historyPredicate(filter)} ORDER BY rowid DESC ${limit == null ? "" : "LIMIT ?"}',
+            variables: [Variable(server), if (limit != null) Variable(limit)],
           ).get())
           .map(
             (r) => Map<String, dynamic>.from(
@@ -263,7 +461,16 @@ final class OfflineDatabase extends _$OfflineDatabase {
     String server,
     Map<String, dynamic> value,
   ) async {
-    if (!(await localUploadIds(server)).contains(value['id'])) return;
+    final owned = await customSelect(
+      "SELECT 1 FROM client_upload_owners WHERE server=? AND upload_id=? UNION ALL SELECT 1 FROM upload_entries u JOIN transfer_contexts c ON c.kind='upload' AND c.task_key=u.key WHERE c.server=? AND u.upload_id=? LIMIT 1",
+      variables: [
+        Variable(server),
+        Variable('${value['id']}'),
+        Variable(server),
+        Variable('${value['id']}'),
+      ],
+    ).get();
+    if (owned.isEmpty) return;
     await customStatement(
       'INSERT INTO client_upload_history(server,upload_id,payload) VALUES(?,?,?) ON CONFLICT(server,upload_id) DO UPDATE SET payload=excluded.payload',
       [server, value['id'], jsonEncode(value)],
@@ -380,7 +587,8 @@ final class OfflineDatabase extends _$OfflineDatabase {
   ) async {
     await transaction(() async {
       final previous = await progressBatch(server, kind);
-      final keys = previous.map((row) => row['task_key']).toSet();
+      final byKey = {for (final row in previous) row['task_key']: row};
+      final keys = byKey.keys.toSet();
       bool terminal(String status) => {
         'completed',
         'received',
@@ -400,9 +608,16 @@ final class OfflineDatabase extends _$OfflineDatabase {
           [server, kind],
         );
         keys.clear();
+        byKey.clear();
       }
       for (final row in items) {
         final key = '${row['task_key']}';
+        final old = byKey[key];
+        if (old != null &&
+            old['size'] == row['size'] &&
+            old['done'] == row['done'] &&
+            old['status'] == row['status'])
+          continue;
         if (row['status'] == 'cancelled') {
           await customStatement(
             'DELETE FROM transfer_progress WHERE server=? AND kind=? AND task_key=?',
@@ -528,9 +743,38 @@ final class OfflineDatabase extends _$OfflineDatabase {
     uploadEntries,
   )..orderBy([(row) => OrderingTerm.asc(row.createdAt)])).watch();
 
-  Future<List<UploadEntry>> uploadQueue() => (select(
-    uploadEntries,
-  )..orderBy([(row) => OrderingTerm.asc(row.createdAt)])).get();
+  Future<List<UploadEntry>> uploadQueue({
+    bool pendingOnly = false,
+    bool lightweight = false,
+  }) async {
+    final columns = uploadEntries.$columns
+        .map(
+          (c) => lightweight && c.$name == 'received_json'
+              ? "'[]' AS received_json"
+              : '"${c.$name}"',
+        )
+        .join(',');
+    final rows = await customSelect(
+      'SELECT $columns FROM upload_entries ${pendingOnly ? "WHERE status NOT IN ('received','completed','cancelled','paused','failed')" : ''} ORDER BY created_at,rowid',
+    ).get();
+    return rows.map((r) => uploadEntries.map(r.data)).toList();
+  }
+
+  Future<List<OfflineEntry>> downloadQueue({bool pendingOnly = false}) =>
+      (select(offlineEntries)
+            ..where(
+              (r) => pendingOnly
+                  ? r.status.isNotIn(const [
+                      'completed',
+                      'cancelled',
+                      'paused',
+                      'failed',
+                      'missing',
+                    ])
+                  : const Constant(true),
+            )
+            ..orderBy([(r) => OrderingTerm.asc(r.updatedAt)]))
+          .get();
 
   Future<UploadEntry?> uploadFor(String key) => (select(
     uploadEntries,
@@ -539,8 +783,10 @@ final class OfflineDatabase extends _$OfflineDatabase {
   Future<void> saveUpload(UploadEntriesCompanion value) =>
       into(uploadEntries).insertOnConflictUpdate(value);
 
-  Future<void> removeUpload(String key) =>
-      (delete(uploadEntries)..where((row) => row.key.equals(key))).go();
+  Future<void> removeUpload(String key) => transaction(() async {
+    await (delete(uploadEntries)..where((row) => row.key.equals(key))).go();
+    await customStatement('DELETE FROM upload_targets WHERE task_key=?', [key]);
+  });
 
   /// Rows the engine must reconcile on startup or resume.
   Future<List<UploadEntry>> resumableUploads() =>

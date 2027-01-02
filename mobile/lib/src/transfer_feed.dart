@@ -313,6 +313,7 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     required void Function(String uploadId) onHandedOff,
     String? Function()? engineError,
     this.localIds,
+    this.visibleIds,
     this.localKeys,
     this.scopeKey,
     this.cachedItems,
@@ -356,6 +357,8 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
   }
 
   final Future<List<String>> Function()? localIds;
+  final Set<String> Function()? visibleIds;
+  int _pollCursor = 0;
   final Future<List<Map<String, dynamic>>> Function()? cachedItems;
   final Future<void> Function(Map<String, dynamic>)? cacheItem;
   Set<String> _knownIds = {};
@@ -471,13 +474,33 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
       };
       // Fetch only sessions proven to originate on this installation. Never list
       // the server's global transfers, including when local history is empty.
-      final ids = _knownIds
+      final visible = visibleIds?.call();
+      final candidates = _knownIds
+          .where(
+            (id) =>
+                visible == null ||
+                visible.contains(id) ||
+                byId.containsKey(id) ||
+                byId[id] == null,
+          )
           .where(
             (id) =>
                 byId[id] == null ||
                 !{'completed', 'cancelled'}.contains(byId[id]!.status),
           )
           .toList();
+      // Cached metadata appears before slow remote requests. Polling has a
+      // bounded budget and rotates fairly through unfinished visible sessions.
+      _items = byId.values.toList();
+      _statusItems = _items;
+      state = state.copyWith(loading: false);
+      _publish(_deviceTasks());
+      final start = candidates.isEmpty ? 0 : _pollCursor % candidates.length;
+      final ids = [
+        ...candidates.skip(start),
+        ...candidates.take(start),
+      ].take(16).toList();
+      _pollCursor = start + ids.length;
       for (var offset = 0; offset < ids.length; offset += 4) {
         await Future.wait(
           ids.skip(offset).take(4).map((id) async {
@@ -574,12 +597,14 @@ class TransferFeedController extends StateNotifier<TransferFeedState> {
     );
     // Hand-off markers are merged away above, so detect them from the source
     // device rows: the engine can then drop its in-memory copy.
+    final mirroredIds = {
+      ..._statusItems.map((r) => r.id),
+      ..._items.map((r) => r.id),
+    };
     for (final task in devices) {
       final uploadId = task.uploadId;
       if (uploadId == null || uploadId.isEmpty) continue;
-      final mirrored =
-          _statusItems.any((record) => record.id == uploadId) ||
-          _items.any((record) => record.id == uploadId);
+      final mirrored = mirroredIds.contains(uploadId);
       if (mirrored && _acknowledged.add(uploadId)) _onHandedOff(uploadId);
     }
     final previous = {for (final row in state.uploads) row.key: row};
@@ -652,7 +677,8 @@ final transferFeedProvider =
     StateNotifierProvider<TransferFeedController, TransferFeedState>((ref) {
       final controller = TransferFeedController(
         api: () => ref.read(apiProvider),
-        scopeKey: () => '${ref.read(apiProvider).serverRoot}|admin',
+        scopeKey: () =>
+            '${ref.read(apiProvider).serverRoot}|admin|${ref.read(deviceUploadProvider.notifier).pageFilter}',
         localKeys: () => ref
             .read(offlineDatabaseProvider)
             .localTransferKeys(
@@ -664,7 +690,18 @@ final transferFeedProvider =
             .localUploadIds(ref.read(apiProvider).serverRoot ?? ''),
         cachedItems: () => ref
             .read(offlineDatabaseProvider)
-            .cachedClientUploads(ref.read(apiProvider).serverRoot ?? ''),
+            .cachedClientUploads(
+              ref.read(apiProvider).serverRoot ?? '',
+              limit: ref.read(deviceUploadProvider.notifier).remote == null
+                  ? null
+                  : ref.read(deviceUploadProvider.notifier).pageLimit,
+              filter: ref.read(deviceUploadProvider.notifier).pageFilter,
+            ),
+        visibleIds: () => ref
+            .read(deviceUploadProvider)
+            .map((t) => t.uploadId)
+            .whereType<String>()
+            .toSet(),
         cacheItem: (value) => ref
             .read(offlineDatabaseProvider)
             .cacheClientUpload(ref.read(apiProvider).serverRoot ?? '', value),
